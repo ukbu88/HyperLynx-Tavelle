@@ -1,219 +1,416 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
+  MODULE_CATALOG,
+  type BusinessKind,
+  type OrgOverview,
+} from "@tavelle/contracts";
+import {
+  configureBusinessModules,
   createOrg,
-  getBusinessModules,
-  inviteStaff,
+  getOrgOverview,
   seedDemoOrgs,
   seedHyperlynx,
+  updateBusiness,
 } from "../lib/api";
-import { useWorkspace } from "./AppLayout";
-import { Field, PageHeader, monogram } from "./ui";
+import { useOrgWorkspace, useWorkspace } from "./AppLayout";
+import {
+  ConfirmDialog,
+  Field,
+  Icon,
+  PageHeader,
+  Switch,
+  kindLabel,
+} from "./ui";
 
-const MODULE_NAMES: Record<string, string> = {
-  crm: "Customers",
-};
+type OrgBusiness = OrgOverview["businesses"][number];
 
-type ModuleMap = Record<string, Array<{ moduleKey: string; enabled: boolean }> | "error">;
+const AVAILABLE = MODULE_CATALOG.filter((m) => m.status === "available");
+const PLANNED = MODULE_CATALOG.filter((m) => m.status === "planned");
+const KINDS: BusinessKind[] = ["service", "software", "custom"];
 
+/** Business settings for the business you are working in. */
 export function SettingsPage() {
-  const { me, activeOrg, activeBusiness } = useWorkspace();
-  const orgName = activeOrg.displayName ?? activeOrg.orgName;
+  const { activeBusiness } = useWorkspace();
+  return <BusinessSettings businessId={activeBusiness.id} scope="business" />;
+}
 
-  const sections = [
-    { id: "businesses", label: "Businesses" },
-    { id: "team", label: "Team" },
-    ...(me.isPlatformAdmin ? [{ id: "platform", label: "Platform tools" }] : []),
-  ];
+/** The same settings, reached from organisation management for any business. */
+export function OrgBusinessPage() {
+  const { id = "" } = useParams();
+  return <BusinessSettings businessId={id} scope="org" />;
+}
+
+function BusinessSettings({
+  businessId,
+  scope,
+}: {
+  businessId: string;
+  scope: "business" | "org";
+}) {
+  const { canManage, refreshMe, notify, orgName } = useOrgWorkspace();
+  const [business, setBusiness] = useState<OrgBusiness | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    const res = await getOrgOverview();
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    const found = res.data.businesses.find((b) => b.id === businessId) ?? null;
+    setBusiness(found);
+    setMissing(!found);
+  }, [businessId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const crumbs =
+    scope === "org" ? (
+      <>
+        <Link to="/app/org/businesses">Businesses</Link>
+        <Icon name="chevronRight" />
+        <span aria-current="page">{business?.name ?? "Business"}</span>
+      </>
+    ) : undefined;
+
+  if (missing || (error && !business) || !business) {
+    return (
+      <>
+        <PageHeader title={missing ? "Business not found" : "Settings"} crumbs={crumbs} />
+        <div className="frame">
+          <div className="frame__state">
+            {missing && <p>This business isn’t in {orgName}.</p>}
+            {error && !missing && (
+              <>
+                <p>Settings didn’t load. {error}</p>
+                <button type="button" className="btn btn--ghost" onClick={() => void load()}>
+                  Try again
+                </button>
+              </>
+            )}
+            {!missing && !error && <span className="skeleton" style={{ width: "40%" }} />}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  const archived = business.status !== "active";
+  const afterChange = async (next: OrgBusiness, message: string) => {
+    setBusiness(next);
+    notify(message);
+    await refreshMe();
+  };
 
   return (
     <>
-      <PageHeader title="Settings" description={`How ${orgName} is set up in Tavelle.`} />
+      <PageHeader
+        title={scope === "org" ? business.name : "Settings"}
+        crumbs={crumbs}
+        description={
+          scope === "org"
+            ? undefined
+            : `How ${business.name} is set up. People and other businesses are managed under ${orgName}.`
+        }
+        meta={
+          scope === "org" ? (
+            <>
+              <span className={`badge badge--${archived ? "archived" : "active"}`}>
+                <span className="badge__dot" aria-hidden="true" />
+                {archived ? "Archived" : "Active"}
+              </span>
+              <span>{kindLabel(business.kind)}</span>
+              <span>
+                {business.customerCount} {business.customerCount === 1 ? "customer" : "customers"}
+              </span>
+            </>
+          ) : undefined
+        }
+      />
 
       <div className="settings">
         <nav className="settings__nav" aria-label="Settings sections">
-          {sections.map((s) => (
-            <a key={s.id} href={`#${s.id}`} className="settings__nav-link">
-              {s.label}
+          <a href="#details" className="settings__nav-link">
+            Details
+          </a>
+          <a href="#features" className="settings__nav-link">
+            Features
+          </a>
+          {canManage && (
+            <a href="#archive" className="settings__nav-link">
+              {archived ? "Restore" : "Archive"}
             </a>
-          ))}
+          )}
         </nav>
 
         <div className="settings__body">
-          <BusinessesSection
-            businesses={me.businesses}
-            activeBusinessId={activeBusiness.id}
-            orgName={orgName}
+          {!canManage && (
+            <p className="settings__readonly">
+              Only organisation owners and admins can change these settings.
+            </p>
+          )}
+          <DetailsSection
+            business={business}
+            canManage={canManage}
+            onSaved={(b) => afterChange({ ...business, ...b }, "Business saved")}
           />
-          <TeamSection orgName={orgName} />
-          {me.isPlatformAdmin && <PlatformSection />}
+          <FeaturesSection
+            business={business}
+            canManage={canManage && !archived}
+            onChanged={(modules, message) => afterChange({ ...business, modules }, message)}
+          />
+          {canManage && (
+            <ArchiveSection
+              business={business}
+              onChanged={(status, message) => afterChange({ ...business, status }, message)}
+            />
+          )}
         </div>
       </div>
     </>
   );
 }
 
-function BusinessesSection({
-  businesses,
-  activeBusinessId,
-  orgName,
+function DetailsSection({
+  business,
+  canManage,
+  onSaved,
 }: {
-  businesses: Array<{ id: string; name: string; slug: string }>;
-  activeBusinessId: string;
-  orgName: string;
+  business: OrgBusiness;
+  canManage: boolean;
+  onSaved: (patch: { name: string; kind: BusinessKind }) => void | Promise<void>;
 }) {
-  const [modules, setModules] = useState<ModuleMap>({});
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all(
-      businesses.map(async (b) => {
-        const res = await getBusinessModules(b.id);
-        return [b.id, res.ok ? res.data.modules : "error"] as const;
-      }),
-    ).then((entries) => {
-      if (!cancelled) setModules(Object.fromEntries(entries));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [businesses]);
-
-  return (
-    <section id="businesses" className="settings__section">
-      <h2 className="settings__title">Businesses</h2>
-      <p className="settings__desc">
-        Each business in {orgName} keeps its own customers and has its own set of
-        features turned on.
-      </p>
-      <ul className="biz-list">
-        {businesses.map((b) => {
-          const mods = modules[b.id];
-          return (
-            <li key={b.id} className="biz">
-              <span className="plate" aria-hidden="true">
-                {monogram(b.name)}
-              </span>
-              <div className="biz__text">
-                <span className="biz__name">
-                  {b.name}
-                  {b.id === activeBusinessId && <span className="tag">Current</span>}
-                </span>
-                <span className="biz__mods">
-                  {mods === undefined && "Loading features…"}
-                  {mods === "error" && "Features didn’t load"}
-                  {Array.isArray(mods) &&
-                    (mods.length === 0
-                      ? "No features turned on"
-                      : mods
-                          .map(
-                            (m) =>
-                              `${MODULE_NAMES[m.moduleKey] ?? m.moduleKey} ${m.enabled ? "on" : "off"}`,
-                          )
-                          .join(", "))}
-                </span>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-function TeamSection({ orgName }: { orgName: string }) {
-  const { notify } = useWorkspace();
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("member");
+  const [name, setName] = useState(business.name);
+  const [kind, setKind] = useState<BusinessKind>(business.kind);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [invite, setInvite] = useState<{ email: string; url: string } | null>(null);
+  const dirty = name.trim() !== business.name || kind !== business.kind;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const res = await inviteStaff({ email: email.trim(), role });
+    const res = await updateBusiness(business.id, { name: name.trim(), kind });
     setSaving(false);
     if (!res.ok) {
-      setError(`The invite wasn’t created. ${res.error}`);
+      setError(`The business wasn’t saved. ${res.error}`);
       return;
     }
-    setInvite({ email: res.data.email, url: res.data.acceptUrl });
-    setEmail("");
-  }
-
-  async function copy(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      notify("Invite link copied");
-    } catch {
-      notify("Copy didn’t work. Select the link and copy it manually.", "error");
-    }
+    await onSaved({ name: res.data.business.name, kind: res.data.business.kind });
   }
 
   return (
-    <section id="team" className="settings__section">
-      <h2 className="settings__title">Team</h2>
-      <p className="settings__desc">
-        Tavelle is invite-only. Invite someone to {orgName} and they get access to
-        every business in it.
-      </p>
-      <form className="form form--row" onSubmit={(e) => void onSubmit(e)}>
-        <Field label="Email">
+    <section id="details" className="settings__section">
+      <h2 className="settings__title">Details</h2>
+      <p className="settings__desc">The name your team sees in the workspace switcher.</p>
+      <form className="form form--narrow" onSubmit={(e) => void onSubmit(e)}>
+        <Field label="Business name">
           <input
-            type="email"
+            type="text"
             required
-            autoComplete="off"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            maxLength={120}
+            disabled={!canManage}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
         </Field>
-        <Field label="Role">
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="admin">Admin</option>
-            <option value="member">Member</option>
-            <option value="viewer">Viewer</option>
+        <Field label="Type" hint="A label for how the business earns. It doesn’t limit which features you can use.">
+          <select
+            disabled={!canManage}
+            value={kind}
+            onChange={(e) => setKind(e.target.value as BusinessKind)}
+          >
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {kindLabel(k)}
+              </option>
+            ))}
           </select>
         </Field>
-        <button type="submit" className="btn btn--primary" disabled={saving}>
-          {saving ? "Creating…" : "Create invite"}
-        </button>
-      </form>
-      {error && (
-        <p className="form__error" role="alert">
-          {error}
-        </p>
-      )}
-      {invite && (
-        <div className="callout">
-          <p>
-            Invite created for <strong>{invite.email}</strong>. Email isn’t connected
-            yet, so send them this link yourself.
+        {error && (
+          <p className="form__error" role="alert">
+            {error}
           </p>
-          <div className="callout__row">
-            <code className="callout__code">{invite.url}</code>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => void copy(invite.url)}
-            >
-              Copy link
+        )}
+        {canManage && (
+          <div className="form__actions">
+            <button type="submit" className="btn btn--primary" disabled={saving || !dirty}>
+              {saving ? "Saving…" : "Save changes"}
             </button>
           </div>
-        </div>
-      )}
+        )}
+      </form>
     </section>
   );
 }
 
-function PlatformSection() {
-  const { notify, refreshMe } = useWorkspace();
+function FeaturesSection({
+  business,
+  canManage,
+  onChanged,
+}: {
+  business: OrgBusiness;
+  canManage: boolean;
+  onChanged: (modules: string[], message: string) => void | Promise<void>;
+}) {
+  const { notify } = useOrgWorkspace();
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  async function toggle(key: string, name: string, enabled: boolean) {
+    setBusyKey(key);
+    const res = await configureBusinessModules(business.id, { [key]: enabled });
+    setBusyKey(null);
+    if (!res.ok) {
+      notify(`${name} wasn’t changed. ${res.error}`, "error");
+      return;
+    }
+    await onChanged(
+      res.data.business.modules,
+      `${name} turned ${enabled ? "on" : "off"} for ${business.name}`,
+    );
+  }
+
+  return (
+    <section id="features" className="settings__section">
+      <h2 className="settings__title">Features</h2>
+      <p className="settings__desc">
+        What {business.name} uses. Turning a feature off hides it and closes it for
+        this business; its records are kept.
+      </p>
+      <ul className="feature-list">
+        {AVAILABLE.map((m) => (
+          <li key={m.key} className="feature">
+            <span className="feature__text">
+              <span className="feature__name">{m.name}</span>
+              <span className="feature__desc">{m.description}</span>
+            </span>
+            <Switch
+              label={`${m.name} for ${business.name}`}
+              checked={business.modules.includes(m.key)}
+              disabled={!canManage || busyKey === m.key}
+              onChange={(next) => void toggle(m.key, m.name, next)}
+            />
+          </li>
+        ))}
+        {PLANNED.map((m) => (
+          <li key={m.key} className="feature feature--planned">
+            <span className="feature__text">
+              <span className="feature__name">{m.name}</span>
+              <span className="feature__desc">{m.description}</span>
+            </span>
+            <span className="tag">Not built yet</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ArchiveSection({
+  business,
+  onChanged,
+}: {
+  business: OrgBusiness;
+  onChanged: (status: string, message: string) => void | Promise<void>;
+}) {
+  const { notify } = useOrgWorkspace();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const archived = business.status !== "active";
+
+  async function setStatus(status: "active" | "archived") {
+    setBusy(true);
+    const res = await updateBusiness(business.id, { status });
+    setBusy(false);
+    setConfirming(false);
+    if (!res.ok) {
+      notify(
+        `${business.name} wasn’t ${status === "archived" ? "archived" : "restored"}. ${res.error}`,
+        "error",
+      );
+      return;
+    }
+    await onChanged(
+      status,
+      status === "archived" ? `${business.name} archived` : `${business.name} restored`,
+    );
+  }
+
+  return (
+    <section id="archive" className="settings__section settings__section--danger">
+      <h2 className="settings__title">{archived ? "Restore business" : "Archive business"}</h2>
+      <p className="settings__desc">
+        {archived
+          ? `${business.name} is archived. Restoring it puts it back in the workspace switcher with everything intact.`
+          : `Archiving removes ${business.name} from the workspace switcher. Its customers and records are kept and you can restore it at any time.`}
+      </p>
+      {archived ? (
+        <button
+          type="button"
+          className="btn btn--ghost"
+          disabled={busy}
+          onClick={() => void setStatus("active")}
+        >
+          {busy ? "Restoring…" : `Restore ${business.name}`}
+        </button>
+      ) : (
+        <button type="button" className="btn btn--danger-ghost" onClick={() => setConfirming(true)}>
+          Archive {business.name}
+        </button>
+      )}
+      <ConfirmDialog
+        open={confirming}
+        title={`Archive ${business.name}?`}
+        body={
+          <p>
+            It leaves the workspace switcher for everyone. Nothing is deleted, and
+            you can restore it from Businesses.
+          </p>
+        }
+        confirmLabel={`Archive ${business.name}`}
+        busy={busy}
+        onConfirm={() => void setStatus("archived")}
+        onCancel={() => setConfirming(false)}
+      />
+    </section>
+  );
+}
+
+/* ——— Platform administration (Tavelle itself, not an organisation) ——— */
+
+export function PlatformPage() {
+  const { me, notify, refreshMe } = useOrgWorkspace();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(key: string, fn: () => Promise<{ ok: boolean; error?: string }>, done: string) {
+  if (!me.isPlatformAdmin) {
+    return (
+      <>
+        <PageHeader title="Platform administration" />
+        <div className="frame">
+          <div className="frame__state">
+            <p>This area is for Tavelle platform admins.</p>
+            <Link className="btn btn--ghost" to="/app">
+              Back to your workspace
+            </Link>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  async function run(
+    key: string,
+    fn: () => Promise<{ ok: boolean; error?: string }>,
+    done: string,
+  ) {
     setBusy(key);
     setError(null);
     const res = await fn();
@@ -241,65 +438,88 @@ function PlatformSection() {
   }
 
   return (
-    <section id="platform" className="settings__section">
-      <h2 className="settings__title">Platform tools</h2>
-      <p className="settings__desc">
-        Only platform admins see this. Use it to create organisations and load
-        sample data outside production.
-      </p>
+    <>
+      <PageHeader
+        title="Platform administration"
+        description="Tavelle itself: creating organisations and loading sample data. Separate from any organisation’s own settings."
+      />
+      <div className="settings">
+        <nav className="settings__nav" aria-label="Platform sections">
+          <a href="#organisations" className="settings__nav-link">
+            Organisations
+          </a>
+          <a href="#sample-data" className="settings__nav-link">
+            Sample data
+          </a>
+        </nav>
+        <div className="settings__body">
+          <section id="organisations" className="settings__section">
+            <h2 className="settings__title">Create an organisation</h2>
+            <p className="settings__desc">
+              Tavelle is invite-only, so organisations are created here. You become
+              its owner.
+            </p>
+            <form className="form form--row" onSubmit={(e) => void onProvision(e)}>
+              <Field label="Name">
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+              <Field label="Short name" hint="Lowercase letters, numbers and hyphens.">
+                <input
+                  type="text"
+                  required
+                  pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                  minLength={2}
+                  maxLength={64}
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                />
+              </Field>
+              <button type="submit" className="btn btn--primary" disabled={busy !== null}>
+                {busy === "provision" ? "Creating…" : "Create organisation"}
+              </button>
+            </form>
+          </section>
 
-      <div className="settings__actions">
-        <button
-          type="button"
-          className="btn btn--ghost"
-          disabled={busy !== null}
-          onClick={() =>
-            void run("hyperlynx", seedHyperlynx, "HyperLynx businesses are set up")
-          }
-        >
-          {busy === "hyperlynx" ? "Setting up…" : "Set up HyperLynx businesses"}
-        </button>
-        <button
-          type="button"
-          className="btn btn--ghost"
-          disabled={busy !== null}
-          onClick={() => void run("demo", seedDemoOrgs, "Demo organisation added")}
-        >
-          {busy === "demo" ? "Adding…" : "Add a demo organisation"}
-        </button>
+          <section id="sample-data" className="settings__section">
+            <h2 className="settings__title">Sample data</h2>
+            <p className="settings__desc">
+              For local and staging environments. Both are safe to run more than
+              once and are blocked in production.
+            </p>
+            <div className="settings__actions">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={busy !== null}
+                onClick={() =>
+                  void run("hyperlynx", seedHyperlynx, "HyperLynx businesses are set up")
+                }
+              >
+                {busy === "hyperlynx" ? "Setting up…" : "Set up HyperLynx businesses"}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={busy !== null}
+                onClick={() => void run("demo", seedDemoOrgs, "Demo organisation added")}
+              >
+                {busy === "demo" ? "Adding…" : "Add a demo organisation"}
+              </button>
+            </div>
+            {error && (
+              <p className="form__error" role="alert">
+                {error}
+              </p>
+            )}
+          </section>
+        </div>
       </div>
-
-      <h3 className="settings__subtitle">Create an organisation</h3>
-      <form className="form form--row" onSubmit={(e) => void onProvision(e)}>
-        <Field label="Name">
-          <input
-            type="text"
-            required
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Field label="Short name" hint="Lowercase letters, numbers and hyphens.">
-          <input
-            type="text"
-            required
-            pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
-            minLength={2}
-            maxLength={64}
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-          />
-        </Field>
-        <button type="submit" className="btn btn--primary" disabled={busy !== null}>
-          {busy === "provision" ? "Creating…" : "Create organisation"}
-        </button>
-      </form>
-      {error && (
-        <p className="form__error" role="alert">
-          {error}
-        </p>
-      )}
-    </section>
+    </>
   );
 }

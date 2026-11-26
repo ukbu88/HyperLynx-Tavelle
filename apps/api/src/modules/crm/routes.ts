@@ -11,7 +11,8 @@ import {
 } from "@tavelle/contracts";
 import type { AppVariables, Env } from "../../env.js";
 import { requireSessionUser } from "../../middleware/session.js";
-import { requireBusinessTenant } from "../../middleware/tenant.js";
+import { createMiddleware } from "hono/factory";
+import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
 import { can } from "../permissions/can.js";
 import { getDb } from "../orgs/service.js";
 import {
@@ -96,6 +97,37 @@ function serializeClientNote(row: {
 
 function noBusiness() {
   return { error: "no_active_business" as const };
+}
+
+/**
+ * Module gate: when Customers is switched off for the active business the
+ * records are kept but every CRM op is closed, not just hidden in the UI.
+ */
+const crmModuleGate = createMiddleware<{ Bindings: Env; Variables: AppVariables }>(
+  async (c, next) => {
+    const tenant = c.get("tenant");
+    if (tenant?.businessId && !hasModule(tenant, "crm")) {
+      return c.json(
+        {
+          error: "module_disabled",
+          module: "crm",
+          message: "Customers is turned off for this business.",
+        },
+        403,
+      );
+    }
+    await next();
+  },
+);
+
+for (const path of [
+  "/customers",
+  "/customers/*",
+  "/contacts",
+  "/contacts/*",
+  "/client-notes",
+]) {
+  crmRoutes.use(path, crmModuleGate);
 }
 
 /** Domain op: customers.list */

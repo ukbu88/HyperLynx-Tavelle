@@ -5,7 +5,11 @@ import {
   type ReactNode,
   type SVGProps,
 } from "react";
-import type { CustomerStatus } from "@tavelle/contracts";
+import {
+  MODULE_CATALOG,
+  type BusinessKind,
+  type CustomerStatus,
+} from "@tavelle/contracts";
 
 /* ——— Icons (16px grid, 1.5 stroke) ——— */
 
@@ -27,6 +31,10 @@ const PATHS = {
   phone:
     "M3.2 2.5h2.6l1 3-1.6 1.1a8 8 0 0 0 3.2 3.2l1.1-1.6 3 1v2.6c0 .6-.5 1.2-1.2 1.2C6.6 13 3 9.4 2 4.7c0-.7.5-1.2 1.2-1.2z",
   signOut: "M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6.5",
+  businesses: "M2.5 13.5v-8h5v8M7.5 13.5v-11h6v11M1.5 13.5h13M4.5 8h1M4.5 10.5h1M10 5.5h1M10 8h1M10 10.5h1",
+  people:
+    "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5c0-2.3 2.2-4 5-4s5 1.7 5 4",
+  shield: "M8 1.8l5 1.9v3.8c0 3.1-2.1 5.5-5 6.7-2.9-1.2-5-3.6-5-6.7V3.7z",
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -156,7 +164,13 @@ export function SlideOver({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
+    if (open && !el.open) {
+      el.showModal();
+      // showModal focuses the first focusable (the close button); start in the form instead.
+      el.querySelector<HTMLElement>(
+        ".slideover__body input, .slideover__body select, .slideover__body textarea",
+      )?.focus();
+    }
     if (!open && el.open) el.close();
   }, [open]);
 
@@ -210,5 +224,169 @@ export function Field({
       {children}
       {hint && <span className="field__hint">{hint}</span>}
     </label>
+  );
+}
+
+/* ——— Business vocabulary ——— */
+
+const KIND_LABEL: Record<BusinessKind, string> = {
+  service: "Service business",
+  software: "Software business",
+  custom: "Custom business",
+};
+
+export function kindLabel(kind: BusinessKind) {
+  return KIND_LABEL[kind];
+}
+
+export function moduleName(key: string) {
+  return MODULE_CATALOG.find((m) => m.key === key)?.name ?? key;
+}
+
+/** "Customers, Sales pipeline" or a plain fallback when nothing is on. */
+export function moduleSummary(keys: readonly string[]) {
+  return keys.length === 0 ? "No features on" : keys.map(moduleName).join(", ");
+}
+
+/* ——— Pager ——— */
+
+export const PAGE_SIZE = 25;
+
+export function Pager({
+  total,
+  page,
+  onPage,
+  noun,
+  note,
+}: {
+  total: number;
+  page: number;
+  onPage: (page: number) => void;
+  /** Singular noun, e.g. "customer". */
+  noun: string;
+  note?: string;
+}) {
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const current = Math.min(page, pageCount);
+  const from = (current - 1) * PAGE_SIZE + 1;
+  const to = Math.min(current * PAGE_SIZE, total);
+  return (
+    <footer className="pager">
+      <span className="pager__count">
+        {total === 0 ? `0 ${noun}s` : `${from}–${to} of ${total}`}
+        {note ? ` ${note}` : ""}
+      </span>
+      <div className="pager__nav">
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          disabled={current <= 1}
+          onClick={() => onPage(current - 1)}
+        >
+          Previous
+        </button>
+        <span className="pager__page">
+          Page {current} of {pageCount}
+        </span>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          disabled={current >= pageCount}
+          onClick={() => onPage(current + 1)}
+        >
+          Next
+        </button>
+      </div>
+    </footer>
+  );
+}
+
+/* ——— Switch ——— */
+
+export function Switch({
+  checked,
+  onChange,
+  disabled,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className="switch"
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch__track" aria-hidden="true">
+        <span className="switch__thumb" />
+      </span>
+      <span className="switch__state" aria-hidden="true">
+        {checked ? "On" : "Off"}
+      </span>
+    </button>
+  );
+}
+
+/* ——— Confirm dialog ——— */
+
+export function ConfirmDialog({
+  open,
+  title,
+  body,
+  confirmLabel,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean;
+  title: string;
+  body: ReactNode;
+  /** Names the action and its object, e.g. "Archive NexRail". */
+  confirmLabel: string;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+
+  return (
+    <dialog ref={ref} className="confirm" aria-labelledby={titleId} onClose={onCancel}>
+      {open && (
+        <div className="confirm__panel">
+          <h2 id={titleId} className="confirm__title">
+            {title}
+          </h2>
+          <div className="confirm__body">{body}</div>
+          <div className="confirm__actions">
+            <button type="button" className="btn btn--ghost" onClick={onCancel} autoFocus>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--danger"
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </button>
+          </div>
+        </div>
+      )}
+    </dialog>
   );
 }

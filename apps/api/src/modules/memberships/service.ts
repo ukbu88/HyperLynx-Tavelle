@@ -1,8 +1,9 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import {
   invitations,
   memberships,
   organisations,
+  user,
   type TavelleDb,
 } from "@tavelle/db";
 import type { InviteStaffInput } from "@tavelle/contracts";
@@ -105,4 +106,76 @@ export async function acceptStaffInvite(
     orgName: org?.name ?? null,
     role: invite.role,
   };
+}
+
+export async function listMembers(db: TavelleDb, orgId: string) {
+  return db
+    .select({
+      id: memberships.id,
+      userId: memberships.userId,
+      role: memberships.role,
+      joinedAt: memberships.createdAt,
+      name: user.name,
+      email: user.email,
+    })
+    .from(memberships)
+    .innerJoin(user, eq(user.id, memberships.userId))
+    .where(and(eq(memberships.orgId, orgId), eq(memberships.status, "active")))
+    .orderBy(asc(memberships.createdAt))
+    .all();
+}
+
+export async function listPendingInvites(db: TavelleDb, orgId: string) {
+  return db
+    .select({
+      id: invitations.id,
+      email: invitations.email,
+      role: invitations.role,
+      createdAt: invitations.createdAt,
+      expiresAt: invitations.expiresAt,
+    })
+    .from(invitations)
+    .where(
+      and(
+        eq(invitations.orgId, orgId),
+        eq(invitations.kind, "staff"),
+        isNull(invitations.acceptedAt),
+        gt(invitations.expiresAt, new Date()),
+      ),
+    )
+    .orderBy(asc(invitations.createdAt))
+    .all();
+}
+
+/**
+ * Who may change whose role. Owners are locked here (ownership transfer is a
+ * separate, deliberate op) and nobody edits their own role.
+ */
+export function roleChangeBlocker(opts: {
+  actorCanManage: boolean;
+  actorIsTarget: boolean;
+  targetRole: string;
+}): "forbidden" | "cannot_change_own_role" | "owner_locked" | null {
+  if (!opts.actorCanManage) return "forbidden";
+  if (opts.actorIsTarget) return "cannot_change_own_role";
+  if (opts.targetRole === "owner") return "owner_locked";
+  return null;
+}
+
+export async function getMemberInOrg(db: TavelleDb, orgId: string, membershipId: string) {
+  return db
+    .select()
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.id, membershipId),
+        eq(memberships.orgId, orgId),
+        eq(memberships.status, "active"),
+      ),
+    )
+    .get();
+}
+
+export async function setMemberRole(db: TavelleDb, membershipId: string, role: string) {
+  await db.update(memberships).set({ role }).where(eq(memberships.id, membershipId));
 }

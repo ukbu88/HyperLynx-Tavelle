@@ -29,23 +29,96 @@ import "./app.css";
 type Business = MeResponse["businesses"][number];
 type Membership = MeResponse["memberships"][number];
 
-export type Workspace = {
+/** Organisation-level context: there may be no active business yet. */
+export type OrgWorkspace = {
   me: MeResponse;
   activeOrg: Membership;
-  activeBusiness: Business;
+  orgName: string;
+  activeBusiness: Business | null;
+  /** Owner or admin: may create and configure businesses and manage people. */
+  canManage: boolean;
   refreshMe: () => Promise<void>;
+  /** Make a business the active one (server-verified) and refresh. */
+  openBusiness: (businessId: string) => Promise<boolean>;
   notify: (message: string, tone?: "ok" | "error") => void;
 };
 
-export function useWorkspace() {
-  return useOutletContext<Workspace>();
+/** Business-level context: pages under BusinessGate always have a business. */
+export type Workspace = OrgWorkspace & { activeBusiness: Business };
+
+export function useOrgWorkspace() {
+  return useOutletContext<OrgWorkspace>();
 }
 
-const NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
-  { to: "/app", label: "Overview", icon: "overview", end: true },
-  { to: "/app/customers", label: "Customers", icon: "customers" },
-  { to: "/app/settings", label: "Settings", icon: "settings" },
-];
+export function useWorkspace() {
+  const ctx = useOutletContext<OrgWorkspace>();
+  if (!ctx.activeBusiness) {
+    throw new Error("useWorkspace used outside a business route");
+  }
+  return ctx as Workspace;
+}
+
+/** Wraps business routes: with no active business, organisation management is the way in. */
+export function BusinessGate() {
+  const ctx = useOrgWorkspace();
+  if (!ctx.activeBusiness) return <Navigate to="/app/org" replace />;
+  return <Outlet context={ctx} />;
+}
+
+/** Wraps a module's routes: switched off means closed, with a way to turn it on. */
+export function ModuleGate({ module, name }: { module: string; name: string }) {
+  const ctx = useWorkspace();
+  if (ctx.activeBusiness.modules.includes(module)) return <Outlet context={ctx} />;
+  return (
+    <div className="frame">
+      <div className="frame__state">
+        <p className="frame__state-title">
+          {name} is turned off for {ctx.activeBusiness.name}
+        </p>
+        <p>
+          Its records are kept.{" "}
+          {ctx.canManage
+            ? "Turn it back on in this business\u2019s settings."
+            : "Ask an organisation admin to turn it back on."}
+        </p>
+        {ctx.canManage && (
+          <Link className="btn btn--ghost" to="/app/settings#features">
+            Open business settings
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type Env = "business" | "org" | "platform";
+type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+
+function envFor(pathname: string): Env {
+  if (pathname.startsWith("/app/org")) return "org";
+  if (pathname.startsWith("/app/platform")) return "platform";
+  return "business";
+}
+
+function navFor(env: Env, business: Business | null): NavItem[] {
+  if (env === "org") {
+    return [
+      { to: "/app/org", label: "Overview", icon: "overview", end: true },
+      { to: "/app/org/businesses", label: "Businesses", icon: "businesses" },
+      { to: "/app/org/people", label: "People", icon: "people" },
+    ];
+  }
+  if (env === "platform") {
+    return [{ to: "/app/platform", label: "Platform tools", icon: "shield", end: true }];
+  }
+  return [
+    { to: "/app", label: "Overview", icon: "overview", end: true },
+    ...(business?.modules.includes("crm")
+      ? [{ to: "/app/customers", label: "Customers", icon: "customers" as const }]
+      : []),
+    { to: "/app/settings", label: "Settings", icon: "settings" },
+  ];
+}
 
 type Toast = { id: number; message: string; tone: "ok" | "error" };
 
@@ -148,17 +221,14 @@ export function AppLayout() {
     await refreshMe();
   }
 
-  if (!activeOrg || !activeBusiness) {
+  if (!activeOrg) {
     return (
       <>
         <Splash>
-          <h1 className="splash__title">
-            {activeOrg ? "Add your first business" : "You’re not in an organisation yet"}
-          </h1>
+          <h1 className="splash__title">You’re not in an organisation yet</h1>
           <p>
-            {activeOrg
-              ? `${activeOrg.displayName ?? activeOrg.orgName} has no businesses to work in yet.`
-              : "Tavelle is invite-only. Open the invite link you were sent to join your team."}
+            Tavelle is invite-only. Open the invite link you were sent to join your
+            team.
           </p>
           <div className="splash__actions">
             {me.isPlatformAdmin && (
@@ -171,11 +241,9 @@ export function AppLayout() {
                 {seeding ? "Setting up…" : "Set up HyperLynx"}
               </button>
             )}
-            {!activeOrg && (
-              <Link className="btn btn--ghost" to="/accept-invite">
-                Accept an invite
-              </Link>
-            )}
+            <Link className="btn btn--ghost" to="/accept-invite">
+              Accept an invite
+            </Link>
             <button
               type="button"
               className="btn btn--ghost"
@@ -190,19 +258,29 @@ export function AppLayout() {
     );
   }
 
-  async function onSwitchBusiness(business: Business) {
-    setSwitcherOpen(false);
-    if (business.id === me?.activeBusinessId) return;
-    const res = await apiSwitchBusiness(business.id);
+  const env = envFor(location.pathname);
+
+  async function openBusiness(businessId: string) {
+    if (businessId === me?.activeBusinessId) return true;
+    const res = await apiSwitchBusiness(businessId);
     if (!res.ok) {
-      notify(`Couldn’t switch to ${business.name}. ${res.error}`, "error");
-      return;
+      notify(`Couldn’t open that business. ${res.error}`, "error");
+      return false;
     }
     await refreshMe();
+    return true;
+  }
+
+  async function onSwitchBusiness(business: Business) {
+    setSwitcherOpen(false);
     setNavOpen(false);
-    // A record open in one business does not exist in the other.
-    if (/^\/app\/customers\/.+/.test(location.pathname)) navigate("/app/customers");
-    notify(`Now working in ${business.name}`);
+    const wasActive = business.id === me?.activeBusinessId;
+    if (!(await openBusiness(business.id))) return;
+    // Leaving organisation management, or a record that only exists in the other business.
+    if (env !== "business" || /^\/app\/customers\/.+/.test(location.pathname)) {
+      navigate(env === "business" ? "/app/customers" : "/app");
+    }
+    if (!wasActive) notify(`Now working in ${business.name}`);
   }
 
   async function onSwitchOrg(membership: Membership) {
@@ -218,10 +296,27 @@ export function AppLayout() {
   }
 
   const orgName = activeOrg.displayName ?? activeOrg.orgName;
-  const workspace: Workspace = { me, activeOrg, activeBusiness, refreshMe, notify };
+  const canManage = activeOrg.role === "owner" || activeOrg.role === "admin";
+  const workspace: OrgWorkspace = {
+    me,
+    activeOrg,
+    orgName,
+    activeBusiness,
+    canManage,
+    refreshMe,
+    openBusiness,
+    notify,
+  };
+  const nav = navFor(env, activeBusiness);
+  const here =
+    env === "org"
+      ? { name: orgName, sub: "Organisation" }
+      : env === "platform"
+        ? { name: "Tavelle", sub: "Platform administration" }
+        : { name: activeBusiness?.name ?? orgName, sub: orgName };
 
   return (
-    <div className="app">
+    <div className="app" data-env={env}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -237,10 +332,10 @@ export function AppLayout() {
         >
           <Icon name="menu" />
         </button>
-        <span className="plate plate--sm" aria-hidden="true">
-          {monogram(activeBusiness.name)}
+        <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
+          {monogram(here.name)}
         </span>
-        <span className="topbar__name">{activeBusiness.name}</span>
+        <span className="topbar__name">{here.name}</span>
       </header>
 
       {navOpen && (
@@ -267,34 +362,70 @@ export function AppLayout() {
               aria-expanded={switcherOpen}
               onClick={() => setSwitcherOpen((v) => !v)}
             >
-              <span className="plate" aria-hidden="true">
-                {monogram(activeBusiness.name)}
+              <span className={`plate plate--${env}`} aria-hidden="true">
+                {monogram(here.name)}
               </span>
               <span className="switcher__text">
-                <span className="switcher__name">{activeBusiness.name}</span>
-                <span className="switcher__org">{orgName}</span>
+                <span className="switcher__name">{here.name}</span>
+                <span className="switcher__org">{here.sub}</span>
               </span>
               <Icon name="chevronDown" className="switcher__chev" />
             </button>
             {switcherOpen && (
-              <div className="switcher__menu" role="menu" aria-label="Switch business">
-                <p className="switcher__group">Businesses in {orgName}</p>
-                {me.businesses.map((b) => (
+              <div className="switcher__menu" role="menu" aria-label="Switch workspace">
+                <p className="switcher__group">Organisation</p>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={env === "org"}
+                  className="switcher__item"
+                  onClick={() => {
+                    setSwitcherOpen(false);
+                    navigate("/app/org");
+                  }}
+                >
+                  <span className="plate plate--sm plate--org" aria-hidden="true">
+                    {monogram(orgName)}
+                  </span>
+                  <span className="switcher__item-name">{orgName}</span>
+                  {env === "org" && <Icon name="check" />}
+                </button>
+                <p className="switcher__group">Businesses</p>
+                {me.businesses.map((b) => {
+                  const current = env === "business" && b.id === activeBusiness?.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={current}
+                      className="switcher__item"
+                      onClick={() => void onSwitchBusiness(b)}
+                    >
+                      <span className="plate plate--sm" aria-hidden="true">
+                        {monogram(b.name)}
+                      </span>
+                      <span className="switcher__item-name">{b.name}</span>
+                      {current && <Icon name="check" />}
+                    </button>
+                  );
+                })}
+                {canManage && (
                   <button
-                    key={b.id}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={b.id === activeBusiness.id}
-                    className="switcher__item"
-                    onClick={() => void onSwitchBusiness(b)}
+                    role="menuitem"
+                    className="switcher__item switcher__item--add"
+                    onClick={() => {
+                      setSwitcherOpen(false);
+                      navigate("/app/org/businesses?new=1");
+                    }}
                   >
-                    <span className="plate plate--sm" aria-hidden="true">
-                      {monogram(b.name)}
+                    <span className="plate plate--sm plate--add" aria-hidden="true">
+                      <Icon name="plus" />
                     </span>
-                    <span className="switcher__item-name">{b.name}</span>
-                    {b.id === activeBusiness.id && <Icon name="check" />}
+                    <span className="switcher__item-name">New business</span>
                   </button>
-                ))}
+                )}
                 {me.memberships.length > 1 && (
                   <>
                     <p className="switcher__group">Organisations</p>
@@ -329,7 +460,7 @@ export function AppLayout() {
         </div>
 
         <nav className="sidenav" aria-label="Main">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -343,6 +474,19 @@ export function AppLayout() {
             </NavLink>
           ))}
         </nav>
+
+        {me.isPlatformAdmin && env !== "platform" && (
+          <Link className="sidenav__link sidebar__platform" to="/app/platform">
+            <Icon name="shield" />
+            Platform admin
+          </Link>
+        )}
+        {env === "platform" && (
+          <Link className="sidenav__link sidebar__platform" to="/app/org">
+            <Icon name="chevronRight" style={{ transform: "rotate(180deg)" }} />
+            Back to {orgName}
+          </Link>
+        )}
 
         <div className="sidebar__foot">
           <span className="sidebar__user" title={me.user.email}>
@@ -360,7 +504,7 @@ export function AppLayout() {
         </div>
       </aside>
 
-      <main id="main" className="page" key={activeBusiness.id}>
+      <main id="main" className="page" key={`${env}:${activeBusiness?.id ?? "none"}`}>
         <Outlet context={workspace} />
       </main>
 

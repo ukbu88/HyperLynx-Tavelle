@@ -22,6 +22,8 @@ export const businesses = sqliteTable(
     name: text("name").notNull(),
     slug: text("slug").notNull(),
     status: text("status").notNull().default("active"),
+    /** Preset the business was created from: service | software | custom. */
+    kind: text("kind").notNull().default("custom"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

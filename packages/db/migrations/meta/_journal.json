@@ -36,6 +36,13 @@
       "when": 1795669434613,
       "tag": "0004_strange_valkyrie",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795673076092,
+      "tag": "0005_cold_machine_man",
+      "breakpoints": true
     }
   ]
 }

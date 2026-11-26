@@ -29,6 +29,8 @@ export type TenantContext = {
   orgId: string;
   /** Active business workspace — null when org has no businesses yet. */
   businessId: string | null;
+  /** Enabled module keys for the active business (empty when none). */
+  modules: readonly string[];
   actorUserId: string;
   actorKind: "staff";
   role: "owner" | "admin" | "member" | "viewer";

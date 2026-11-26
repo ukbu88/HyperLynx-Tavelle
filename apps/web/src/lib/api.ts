@@ -1,8 +1,13 @@
 import type {
+  Business,
+  BusinessKind,
   ClientNote,
   Contact,
   Customer,
+  Member,
   MeResponse,
+  OrgOverview,
+  PendingInvite,
   WorkspaceNote,
 } from "@tavelle/contracts";
 
@@ -220,4 +225,54 @@ export function getBusinessModules(businessId: string) {
     op: string;
     modules: Array<{ moduleKey: string; enabled: boolean }>;
   }>(`/api/businesses/${businessId}/modules`);
+}
+
+/* ——— Organisation management ——— */
+
+export function getOrgOverview() {
+  return api<OrgOverview>("/api/org/overview");
+}
+
+export function createBusiness(input: {
+  name: string;
+  kind: BusinessKind;
+  modules: string[];
+}) {
+  return api<{ op: string; business: Business }>("/api/businesses", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateBusiness(
+  id: string,
+  input: { name?: string; kind?: BusinessKind; status?: "active" | "archived" },
+) {
+  return api<{ op: string; business: Business }>(`/api/businesses/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function configureBusinessModules(
+  id: string,
+  modules: Record<string, boolean>,
+) {
+  return api<{ op: string; business: Business }>(`/api/businesses/${id}/modules`, {
+    method: "PUT",
+    body: JSON.stringify({ modules }),
+  });
+}
+
+export function listMembers() {
+  return api<{ op: string; members: Member[]; invites: PendingInvite[] }>(
+    "/api/members",
+  );
+}
+
+export function updateMemberRole(id: string, role: "admin" | "member" | "viewer") {
+  return api<{ op: string; id: string; role: string }>(`/api/members/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ role }),
+  });
 }

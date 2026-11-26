@@ -11,7 +11,10 @@ import {
   ACTIVE_BUSINESS_COOKIE,
   ACTIVE_ORG_COOKIE,
 } from "../../middleware/tenant.js";
-import { listBusinessesForOrg } from "../businesses/service.js";
+import {
+  enabledModulesByBusiness,
+  listBusinessesForOrg,
+} from "../businesses/service.js";
 import { isPlatformAdmin } from "./platform.js";
 import {
   getDb,
@@ -43,6 +46,9 @@ orgRoutes.get("/me", async (c) => {
   const orgBusinesses = tenant
     ? await listBusinessesForOrg(db, tenant.orgId)
     : [];
+  const modulesByBusiness = tenant
+    ? await enabledModulesByBusiness(db, tenant.orgId)
+    : new Map<string, string[]>();
 
   const body = MeResponseSchema.parse({
     user: { id: user.id, email: user.email, name: user.name },
@@ -55,6 +61,8 @@ orgRoutes.get("/me", async (c) => {
       name: b.name,
       slug: b.slug,
       status: b.status,
+      kind: b.kind,
+      modules: modulesByBusiness.get(b.id) ?? [],
     })),
     isPlatformAdmin: isPlatformAdmin(c.env, user.email, user.emailVerified),
   });

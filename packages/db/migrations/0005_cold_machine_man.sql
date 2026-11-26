@@ -1,0 +1,1 @@
+ALTER TABLE `businesses` ADD `kind` text DEFAULT 'custom' NOT NULL;

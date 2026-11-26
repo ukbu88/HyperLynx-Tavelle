@@ -77,9 +77,38 @@ export const MeResponseSchema = z.object({
         name: z.string(),
         slug: z.string(),
         status: z.string(),
+        kind: z.enum(["service", "software", "custom"]).default("custom"),
+        /** Enabled module keys for this business. */
+        modules: z.array(z.string()).default([]),
       }),
     )
     .default([]),
   isPlatformAdmin: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
+
+export const MemberSchema = z.object({
+  id: z.string(),
+  userId: z.string(),
+  name: z.string(),
+  email: z.string(),
+  role: StaffRoleSchema,
+  joinedAt: z.string(),
+  isYou: z.boolean(),
+});
+export type Member = z.infer<typeof MemberSchema>;
+
+export const PendingInviteSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+});
+export type PendingInvite = z.infer<typeof PendingInviteSchema>;
+
+/** Ownership is not assignable here; transfer is a separate, deliberate op. */
+export const UpdateMemberRoleSchema = z.object({
+  role: z.enum(["admin", "member", "viewer"]),
+});
+export type UpdateMemberRoleInput = z.infer<typeof UpdateMemberRoleSchema>;

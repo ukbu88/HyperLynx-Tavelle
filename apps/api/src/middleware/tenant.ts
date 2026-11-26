@@ -1,6 +1,11 @@
 import { createMiddleware } from "hono/factory";
 import { and, asc, eq } from "drizzle-orm";
-import { businesses, createDb, memberships } from "@tavelle/db";
+import {
+  businessModuleConfig,
+  businesses,
+  createDb,
+  memberships,
+} from "@tavelle/db";
 import type { StaffRole } from "@tavelle/contracts";
 import type {
   AppVariables,
@@ -105,9 +110,23 @@ export const tenantMiddleware = createMiddleware<{
     setCookie(c, ACTIVE_BUSINESS_COOKIE, activeBusiness.id, opts);
   }
 
+  const moduleRows = activeBusiness
+    ? await db
+        .select({ moduleKey: businessModuleConfig.moduleKey })
+        .from(businessModuleConfig)
+        .where(
+          and(
+            eq(businessModuleConfig.businessId, activeBusiness.id),
+            eq(businessModuleConfig.enabled, true),
+          ),
+        )
+        .all()
+    : [];
+
   const tenant: TenantContext = {
     orgId: membership.orgId,
     businessId: activeBusiness?.id ?? null,
+    modules: moduleRows.map((r) => r.moduleKey),
     actorUserId: user.id,
     actorKind: "staff",
     role: membership.role,
@@ -129,4 +148,12 @@ export function requireBusinessTenant(c: {
   const tenant = c.get("tenant");
   if (!tenant?.businessId) return null;
   return tenant as BusinessTenantContext;
+}
+
+/** A module that is switched off for the active business is closed at the API, not just hidden. */
+export function hasModule(
+  tenant: Pick<TenantContext, "modules"> | null,
+  moduleKey: string,
+): boolean {
+  return Boolean(tenant?.modules.includes(moduleKey));
 }

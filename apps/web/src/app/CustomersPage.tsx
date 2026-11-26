@@ -13,14 +13,15 @@ import { useWorkspace } from "./AppLayout";
 import {
   Field,
   Icon,
+  PAGE_SIZE,
   PageHeader,
+  Pager,
   SlideOver,
   StatusBadge,
   formatDate,
   statusLabel,
 } from "./ui";
 
-const PAGE_SIZE = 25;
 const STATUSES: CustomerStatus[] = ["active", "inactive", "archived"];
 type SortKey = "name" | "updatedAt";
 
@@ -298,34 +299,13 @@ export function CustomersPage() {
           </div>
         )}
 
-        <footer className="pager">
-          <span className="pager__count">
-            {visible.length === 0
-              ? "0 customers"
-              : `${(current - 1) * PAGE_SIZE + 1}–${Math.min(current * PAGE_SIZE, visible.length)} of ${visible.length}${filtering && customers ? ` (filtered from ${customers.length})` : ""}`}
-          </span>
-          <div className="pager__nav">
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              disabled={current <= 1}
-              onClick={() => setPage(current - 1)}
-            >
-              Previous
-            </button>
-            <span className="pager__page">
-              Page {current} of {pageCount}
-            </span>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              disabled={current >= pageCount}
-              onClick={() => setPage(current + 1)}
-            >
-              Next
-            </button>
-          </div>
-        </footer>
+        <Pager
+          total={visible.length}
+          page={current}
+          onPage={setPage}
+          noun="customer"
+          note={filtering && customers ? `(filtered from ${customers.length})` : undefined}
+        />
       </section>
 
       <SlideOver open={creating} title="New customer" onClose={() => setCreating(false)}>

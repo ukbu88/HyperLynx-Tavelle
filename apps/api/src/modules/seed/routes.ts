@@ -30,8 +30,8 @@ const HYPERLYNX = {
 };
 
 const HYPERLYNX_BUSINESSES = [
-  { name: "Dispatch Sites", slug: "dispatch-sites" },
-  { name: "NexRail", slug: "nexrail" },
+  { name: "Dispatch Sites", slug: "dispatch-sites", kind: "service" },
+  { name: "NexRail", slug: "nexrail", kind: "software" },
 ] as const;
 
 async function ensureMembership(

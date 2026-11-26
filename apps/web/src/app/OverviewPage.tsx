@@ -8,16 +8,18 @@ import { Icon, PageHeader, StatusBadge, formatDate } from "./ui";
 const THIRTY_DAYS = 1000 * 60 * 60 * 24 * 30;
 
 export function OverviewPage() {
-  const { activeBusiness, activeOrg } = useWorkspace();
+  const { activeBusiness, orgName, canManage } = useWorkspace();
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hasCustomers = activeBusiness.modules.includes("crm");
 
   const load = useCallback(async () => {
+    if (!hasCustomers) return;
     setError(null);
     const res = await listCustomers();
     if (res.ok) setCustomers(res.data.customers);
     else setError(res.error);
-  }, []);
+  }, [hasCustomers]);
 
   useEffect(() => {
     void load();
@@ -43,11 +45,36 @@ export function OverviewPage() {
 
   const figure = (n: number | undefined) => (n === undefined ? "–" : String(n));
 
+  if (!hasCustomers) {
+    return (
+      <>
+        <PageHeader
+          title={activeBusiness.name}
+          description={`Where things stand in this ${orgName} business.`}
+        />
+        <div className="frame">
+          <div className="frame__state">
+            <p className="frame__state-title">No features are turned on</p>
+            <p>
+              {activeBusiness.name} has nothing to show until a feature such as
+              Customers is on.
+            </p>
+            {canManage && (
+              <Link className="btn btn--primary" to="/app/settings#features">
+                Choose features
+              </Link>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeader
         title={activeBusiness.name}
-        description={`Where things stand in this ${activeOrg.displayName ?? activeOrg.orgName} business.`}
+        description={`Where things stand in this ${orgName} business.`}
       />
 
       <dl className="kpis">
