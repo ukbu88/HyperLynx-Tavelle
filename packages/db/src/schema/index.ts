@@ -27,3 +27,4 @@ export {
   clientNotes,
   activityEvents,
 } from "./crm.js";
+export { portalAccess } from "./portal.js";

@@ -12,6 +12,7 @@ import { noteRoutes } from "./modules/notes/routes.js";
 import { crmRoutes } from "./modules/crm/routes.js";
 import { businessRoutes } from "./modules/businesses/routes.js";
 import { seedRoutes } from "./modules/seed/routes.js";
+import { portalRoutes } from "./modules/portal/routes.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -37,6 +38,7 @@ app.route("/api", membershipRoutes);
 app.route("/api", noteRoutes);
 app.route("/api", businessRoutes);
 app.route("/api", crmRoutes);
+app.route("/api", portalRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {

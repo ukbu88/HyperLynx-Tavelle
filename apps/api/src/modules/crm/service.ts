@@ -400,6 +400,7 @@ export async function createClientNote(
     clientId: input.clientId,
     authorUserId: tenant.actorUserId,
     body: input.body,
+    visibility: input.visibility ?? "internal",
     createdAt: now,
     updatedAt: now,
   });
@@ -418,8 +419,41 @@ export async function createClientNote(
       businessId: tenant.businessId,
       clientId: input.clientId,
       body: input.body,
+      visibility: input.visibility ?? "internal",
       authorUserId: tenant.actorUserId,
       createdAt: now,
     },
   };
+}
+
+/** Domain op: clientNotes.setVisibility — share a note with the customer, or take it back. */
+export async function setClientNoteVisibility(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  noteId: string,
+  visibility: "internal" | "customer",
+) {
+  const note = await db
+    .select()
+    .from(clientNotes)
+    .where(
+      and(
+        eq(clientNotes.id, noteId),
+        eq(clientNotes.orgId, tenant.orgId),
+        eq(clientNotes.businessId, tenant.businessId),
+      ),
+    )
+    .get();
+  if (!note) return null;
+  await db
+    .update(clientNotes)
+    .set({ visibility, updatedAt: new Date() })
+    .where(eq(clientNotes.id, note.id));
+  await recordActivity(db, tenant, {
+    action: ClientNoteOps.setVisibility,
+    entityType: "client_note",
+    entityId: note.id,
+    metadata: { clientId: note.clientId, visibility },
+  });
+  return { ...note, visibility };
 }

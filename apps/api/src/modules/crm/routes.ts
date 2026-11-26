@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import {
   ClientNoteSchema,
   ClientNotesCreateInputSchema,
+  ClientNotesUpdateInputSchema,
   ContactSchema,
   ContactsCreateInputSchema,
   ContactsUpdateInputSchema,
@@ -23,6 +24,7 @@ import {
   listClientNotes,
   listContactsForCustomer,
   listCustomers,
+  setClientNoteVisibility,
   updateContact,
   updateCustomer,
 } from "./service.js";
@@ -81,6 +83,7 @@ function serializeClientNote(row: {
   businessId: string;
   clientId: string;
   body: string;
+  visibility: string;
   authorUserId: string | null;
   createdAt: Date;
 }) {
@@ -90,6 +93,7 @@ function serializeClientNote(row: {
     businessId: row.businessId,
     clientId: row.clientId,
     body: row.body,
+    visibility: row.visibility,
     authorUserId: row.authorUserId,
     createdAt: row.createdAt.toISOString(),
   });
@@ -126,6 +130,7 @@ for (const path of [
   "/contacts",
   "/contacts/*",
   "/client-notes",
+  "/client-notes/*",
 ]) {
   crmRoutes.use(path, crmModuleGate);
 }
@@ -305,4 +310,28 @@ crmRoutes.post("/client-notes", async (c) => {
     { op: "clientNotes.create", note: serializeClientNote(result.note) },
     201,
   );
+});
+
+/** Domain op: clientNotes.setVisibility */
+crmRoutes.patch("/client-notes/:id", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return c.json(noBusiness(), 400);
+  if (!can(tenant.role, "client:write")) return c.json({ error: "forbidden" }, 403);
+
+  const parsed = ClientNotesUpdateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", details: parsed.error.flatten() }, 400);
+  }
+
+  const db = getDb(c.env);
+  const note = await setClientNoteVisibility(
+    db,
+    tenant,
+    c.req.param("id"),
+    parsed.data.visibility,
+  );
+  if (!note) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: "clientNotes.setVisibility", note: serializeClientNote(note) });
 });

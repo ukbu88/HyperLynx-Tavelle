@@ -1945,3 +1945,235 @@
     flex: 1;
   }
 }
+
+/* ——— Customer accounts: staff controls ——— */
+
+.contact__sub {
+  font-size: 0.875rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.contact__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.access {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.access__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink-3);
+}
+
+.access--active .access__dot {
+  background: var(--ok);
+  box-shadow: none;
+}
+
+.access--invited .access__dot {
+  background: var(--signal);
+  box-shadow: none;
+}
+
+.access--suspended {
+  color: var(--danger);
+}
+
+.access--suspended .access__dot {
+  background: var(--danger);
+  box-shadow: none;
+}
+
+.callout--flush {
+  margin-top: 0;
+  max-width: none;
+}
+
+.preview-note {
+  margin: 0 0 var(--s-4);
+  padding: var(--s-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.composer__actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+}
+
+.composer__share {
+  margin-right: auto;
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.timeline__content {
+  display: grid;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.timeline__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-3);
+}
+
+.timeline__meta .tag {
+  margin-left: 0;
+}
+
+.tag--shared {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.tag--internal {
+  color: var(--ink-3);
+}
+
+.link-btn--sm {
+  min-height: 32px;
+  font-size: 0.8125rem;
+}
+
+.link-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ——— Customer portal: plain, single-column, no workspace chrome ——— */
+
+.portal {
+  min-height: 100dvh;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.portal__bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  min-height: var(--header-h);
+  padding: var(--s-2) clamp(16px, 4vw, 40px);
+  border-bottom: 1px solid var(--line);
+  background: rgb(247 247 244 / 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.portal__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.portal__business {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal__account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+
+.portal__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 0.875rem;
+  color: var(--ink-2);
+}
+
+.portal__email {
+  font-size: 0.875rem;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.portal__main {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: var(--s-6) clamp(16px, 4vw, 40px) var(--s-8);
+}
+
+.portal :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.portal-home {
+  display: grid;
+  gap: var(--s-5);
+}
+
+.portal-home__title {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.4vw, 2rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.portal-home__lede {
+  margin: var(--s-2) 0 0;
+  color: var(--ink-2);
+}
+
+/* Inside the staff preview panel the same view sits in a narrower column. */
+.slideover .portal-home__title {
+  font-size: 1.25rem;
+}
+
+.slideover .timeline__item {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-1);
+}
+
+@media (pointer: coarse) {
+  .link-btn--sm {
+    min-height: var(--hit);
+  }
+}
+
+@media (max-width: 767.98px) {
+  .contact__actions,
+  .contact__actions .btn {
+    width: 100%;
+  }
+
+  .portal__email {
+    display: none;
+  }
+}

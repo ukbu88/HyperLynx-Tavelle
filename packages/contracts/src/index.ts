@@ -47,6 +47,8 @@ export {
   ContactsUpdateInputSchema,
   ClientNoteSchema,
   ClientNotesCreateInputSchema,
+  ClientNotesUpdateInputSchema,
+  NoteVisibilitySchema,
   ActivityEventSchema,
   type CustomerStatus,
   type Customer,
@@ -57,6 +59,8 @@ export {
   type ContactsUpdateInput,
   type ClientNote,
   type ClientNotesCreateInput,
+  type ClientNotesUpdateInput,
+  type NoteVisibility,
   type ActivityEvent,
 } from "./crm.js";
 
@@ -88,3 +92,22 @@ export {
   type BusinessModuleConfig,
   type CoreModuleKey,
 } from "./businesses.js";
+
+export {
+  PortalOps,
+  PortalAccessStatusSchema,
+  PortalAccessSchema,
+  PortalInviteInputSchema,
+  PortalSetStatusInputSchema,
+  PortalAcceptInputSchema,
+  PortalHomeSchema,
+  PortalAccountSchema,
+  PortalMeSchema,
+  type PortalAccessStatus,
+  type PortalAccess,
+  type PortalInviteInput,
+  type PortalSetStatusInput,
+  type PortalHome,
+  type PortalAccount,
+  type PortalMe,
+} from "./portal.js";

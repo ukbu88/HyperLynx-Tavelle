@@ -19,6 +19,7 @@ import type { MeResponse } from "@tavelle/contracts";
 import { authClient } from "../lib/auth-client";
 import {
   fetchMe,
+  fetchPortalMe,
   seedHyperlynx,
   switchBusiness as apiSwitchBusiness,
   switchOrg as apiSwitchOrg,
@@ -130,6 +131,20 @@ export function AppLayout() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [isCustomer, setIsCustomer] = useState(false);
+  const hasNoOrg = me !== null && me.memberships.length === 0;
+
+  // Someone with no organisation may be a customer: their place is the portal.
+  useEffect(() => {
+    if (!hasNoOrg) return;
+    let cancelled = false;
+    void fetchPortalMe().then((res) => {
+      if (!cancelled && res.ok && res.data.accounts.length > 0) setIsCustomer(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasNoOrg]);
   const switcherRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
@@ -220,6 +235,8 @@ export function AppLayout() {
     }
     await refreshMe();
   }
+
+  if (!activeOrg && isCustomer) return <Navigate to="/portal" replace />;
 
   if (!activeOrg) {
     return (

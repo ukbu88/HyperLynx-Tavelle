@@ -19,7 +19,10 @@ describe("resolveInitialModules", () => {
   const input = (v: unknown) => BusinessesCreateInputSchema.parse(v);
 
   it("applies the kind preset, limited to modules that exist today", () => {
-    expect(resolveInitialModules(input({ name: "A", kind: "service" }))).toEqual(["crm"]);
+    expect(resolveInitialModules(input({ name: "A", kind: "service" }))).toEqual([
+      "crm",
+      "portal",
+    ]);
     expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual(["crm"]);
   });
 

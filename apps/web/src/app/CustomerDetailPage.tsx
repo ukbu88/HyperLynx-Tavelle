@@ -12,9 +12,11 @@ import {
   getCustomer,
   listClientNotes,
   listContacts,
+  setClientNoteVisibility,
   updateContact,
   updateCustomer,
 } from "../lib/api";
+import { CustomerPortalTab } from "./CustomerPortalTab";
 import { useWorkspace } from "./AppLayout";
 import {
   Field,
@@ -27,19 +29,27 @@ import {
   statusLabel,
 } from "./ui";
 
-type Tab = "notes" | "contacts";
+type Tab = "notes" | "contacts" | "portal";
+const TAB_LABEL: Record<Tab, string> = {
+  notes: "Notes",
+  contacts: "Contacts",
+  portal: "Portal access",
+};
 const STATUSES: CustomerStatus[] = ["active", "inactive", "archived"];
 
 export function CustomerDetailPage() {
   const { id = "" } = useParams();
   const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "contacts" ? "contacts" : "notes";
+  const hasPortal = activeBusiness.modules.includes("portal");
+  const tabs: Tab[] = hasPortal ? ["notes", "contacts", "portal"] : ["notes", "contacts"];
+  const wanted = params.get("tab") as Tab | null;
+  const tab: Tab = wanted && tabs.includes(wanted) ? wanted : "notes";
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [counts, setCounts] = useState<{ notes?: number; contacts?: number }>({});
+  const [counts, setCounts] = useState<{ notes?: number; contacts?: number; portal?: number }>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -139,7 +149,7 @@ export function CustomerDetailPage() {
       />
 
       <div className="tabs" role="tablist" aria-label="Customer sections">
-        {(["notes", "contacts"] as const).map((t) => (
+        {tabs.map((t) => (
           <button
             key={t}
             type="button"
@@ -150,21 +160,30 @@ export function CustomerDetailPage() {
             className={tab === t ? "tab tab--active" : "tab"}
             onClick={() => setParams(t === "notes" ? {} : { tab: t }, { replace: true })}
           >
-            {t === "notes" ? "Notes" : "Contacts"}
+            {TAB_LABEL[t]}
             {counts[t] !== undefined && <span className="tab__count">{counts[t]}</span>}
           </button>
         ))}
       </div>
 
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tabpanel">
-        {tab === "notes" ? (
-          <NotesTab customerId={customer.id} onCount={onNotesCount} />
-        ) : (
+        {tab === "notes" && (
+          <NotesTab
+            customerId={customer.id}
+            customerName={customer.name}
+            canShare={hasPortal}
+            onCount={onNotesCount}
+          />
+        )}
+        {tab === "contacts" && (
           <ContactsTab
             customerId={customer.id}
             customerName={customer.name}
             onCount={onContactsCount}
           />
+        )}
+        {tab === "portal" && (
+          <CustomerPortalTab customerId={customer.id} customerName={customer.name} />
         )}
       </div>
 
@@ -187,11 +206,19 @@ export function CustomerDetailPage() {
 
 function NotesTab({
   customerId,
+  customerName,
+  canShare,
   onCount,
 }: {
   customerId: string;
+  customerName: string;
+  /** Client portal is on for this business, so notes can be shared with the customer. */
+  canShare: boolean;
   onCount: (n: number) => void;
 }) {
+  const { notify } = useWorkspace();
+  const [share, setShare] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [notes, setNotes] = useState<ClientNote[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [body, setBody] = useState("");
@@ -219,13 +246,35 @@ function NotesTab({
     if (!body.trim()) return;
     setSaving(true);
     setSaveError(null);
-    const res = await createClientNote({ clientId: customerId, body: body.trim() });
+    const res = await createClientNote({
+      clientId: customerId,
+      body: body.trim(),
+      visibility: canShare && share ? "customer" : "internal",
+    });
     setSaving(false);
     if (!res.ok) {
       setSaveError(`The note wasn’t saved. ${res.error}`);
       return;
     }
     setBody("");
+    setShare(false);
+    await load();
+  }
+
+  async function toggleShared(note: ClientNote) {
+    const next = note.visibility === "customer" ? "internal" : "customer";
+    setBusyId(note.id);
+    const res = await setClientNoteVisibility(note.id, next);
+    setBusyId(null);
+    if (!res.ok) {
+      notify(`The note wasn’t changed. ${res.error}`, "error");
+      return;
+    }
+    notify(
+      next === "customer"
+        ? `Shared with ${customerName} in their portal`
+        : `No longer shared with ${customerName}`,
+    );
     await load();
   }
 
@@ -253,6 +302,16 @@ function NotesTab({
           </p>
         )}
         <div className="composer__actions">
+          {canShare && (
+            <label className="check composer__share">
+              <input
+                type="checkbox"
+                checked={share}
+                onChange={(e) => setShare(e.target.checked)}
+              />
+              <span>Share with {customerName} in their portal</span>
+            </label>
+          )}
           <button type="submit" className="btn btn--primary" disabled={saving || !body.trim()}>
             {saving ? "Saving…" : "Save note"}
           </button>
@@ -286,7 +345,28 @@ function NotesTab({
                 <time className="timeline__time num" dateTime={n.createdAt}>
                   {formatDateTime(n.createdAt)}
                 </time>
-                <p className="timeline__body">{n.body}</p>
+                <div className="timeline__content">
+                  <p className="timeline__body">{n.body}</p>
+                  {canShare && (
+                    <div className="timeline__meta">
+                      <span
+                        className={
+                          n.visibility === "customer" ? "tag tag--shared" : "tag tag--internal"
+                        }
+                      >
+                        {n.visibility === "customer" ? "Shared with customer" : "Internal only"}
+                      </span>
+                      <button
+                        type="button"
+                        className="link-btn link-btn--sm"
+                        disabled={busyId === n.id}
+                        onClick={() => void toggleShared(n)}
+                      >
+                        {n.visibility === "customer" ? "Stop sharing" : "Share with customer"}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </li>
             ))}
           </ol>

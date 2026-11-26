@@ -21,6 +21,7 @@ export const ContactOps = {
 export const ClientNoteOps = {
   create: "clientNotes.create",
   list: "clientNotes.list",
+  setVisibility: "clientNotes.setVisibility",
 } as const;
 
 export const CustomerStatusSchema = z.enum(["active", "inactive", "archived"]);
@@ -86,15 +87,26 @@ export const ClientNoteSchema = z.object({
   businessId: z.string(),
   clientId: z.string(),
   body: z.string(),
+  /** internal = staff only; customer = also shown in the customer's portal. */
+  visibility: z.enum(["internal", "customer"]).default("internal"),
   authorUserId: z.string().nullable(),
   createdAt: z.string(),
 });
 export type ClientNote = z.infer<typeof ClientNoteSchema>;
 
+export const NoteVisibilitySchema = z.enum(["internal", "customer"]);
+export type NoteVisibility = z.infer<typeof NoteVisibilitySchema>;
+
 export const ClientNotesCreateInputSchema = z.object({
   clientId: z.string().min(1),
   body: z.string().min(1).max(4000),
+  visibility: NoteVisibilitySchema.optional().default("internal"),
 });
+
+export const ClientNotesUpdateInputSchema = z.object({
+  visibility: NoteVisibilitySchema,
+});
+export type ClientNotesUpdateInput = z.infer<typeof ClientNotesUpdateInputSchema>;
 export type ClientNotesCreateInput = z.infer<typeof ClientNotesCreateInputSchema>;
 
 export const ActivityEventSchema = z.object({

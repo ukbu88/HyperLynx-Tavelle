@@ -62,8 +62,8 @@ export const MODULE_CATALOG = [
   {
     key: "portal",
     name: "Client portal",
-    description: "What customers see and act on.",
-    status: "planned",
+    description: "Customer logins and what you share with them.",
+    status: "available",
   },
   {
     key: "financials",

@@ -8,6 +8,7 @@ import { OverviewPage } from "./app/OverviewPage";
 import { CustomersPage } from "./app/CustomersPage";
 import { CustomerDetailPage } from "./app/CustomerDetailPage";
 import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage";
+import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
 import {
   OrgBusinessesPage,
   OrgOverviewPage,
@@ -22,6 +23,9 @@ export function App() {
         <Route path="/sign-in" element={<SignInPage />} />
         <Route path="/sign-up" element={<SignUpPage />} />
         <Route path="/accept-invite" element={<AcceptInvitePage />} />
+        {/* Customer-facing portal: separate from the staff workspace */}
+        <Route path="/portal" element={<PortalPage />} />
+        <Route path="/portal/accept" element={<PortalAcceptPage />} />
         <Route path="/app" element={<AppLayout />}>
           {/* Organisation management */}
           <Route path="org" element={<OrgOverviewPage />} />

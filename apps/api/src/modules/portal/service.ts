@@ -1,0 +1,381 @@
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import {
+  businessModuleConfig,
+  businesses,
+  clientNotes,
+  clients,
+  contacts,
+  portalAccess,
+  type TavelleDb,
+} from "@tavelle/db";
+import type { PortalAccessStatus, PortalHome } from "@tavelle/contracts";
+import type { BusinessTenantContext } from "../../env.js";
+import { sha256Hex } from "../../lib/hash.js";
+import { newId, newToken } from "../../lib/ids.js";
+
+const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+
+type AccessRow = typeof portalAccess.$inferSelect;
+
+export function serializeAccess(row: AccessRow) {
+  return {
+    id: row.id,
+    clientId: row.clientId,
+    contactId: row.contactId,
+    name: row.name,
+    email: row.email,
+    status: row.status as PortalAccessStatus,
+    hasAccount: row.userId !== null,
+    inviteExpiresAt: row.inviteExpiresAt?.toISOString() ?? null,
+    acceptedAt: row.acceptedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+async function customerInTenant(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  clientId: string,
+) {
+  return db
+    .select()
+    .from(clients)
+    .where(
+      and(
+        eq(clients.id, clientId),
+        eq(clients.orgId, tenant.orgId),
+        eq(clients.businessId, tenant.businessId),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .get();
+}
+
+/** Access rows are always resolved inside the staff member's active business. */
+async function accessInTenant(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  accessId: string,
+) {
+  return db
+    .select()
+    .from(portalAccess)
+    .where(
+      and(
+        eq(portalAccess.id, accessId),
+        eq(portalAccess.orgId, tenant.orgId),
+        eq(portalAccess.businessId, tenant.businessId),
+      ),
+    )
+    .get();
+}
+
+async function freshInvite() {
+  const rawToken = newToken(32);
+  return {
+    rawToken,
+    inviteTokenHash: await sha256Hex(rawToken),
+    inviteExpiresAt: new Date(Date.now() + INVITE_TTL_MS),
+  };
+}
+
+export async function listAccessForCustomer(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  clientId: string,
+) {
+  if (!(await customerInTenant(db, tenant, clientId))) return null;
+  return db
+    .select()
+    .from(portalAccess)
+    .where(
+      and(
+        eq(portalAccess.orgId, tenant.orgId),
+        eq(portalAccess.businessId, tenant.businessId),
+        eq(portalAccess.clientId, clientId),
+      ),
+    )
+    .orderBy(asc(portalAccess.createdAt))
+    .all();
+}
+
+export async function inviteContact(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  clientId: string,
+  contactId: string,
+) {
+  if (!(await customerInTenant(db, tenant, clientId))) {
+    return { error: "not_found" as const };
+  }
+  const contact = await db
+    .select()
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.id, contactId),
+        eq(contacts.clientId, clientId),
+        eq(contacts.orgId, tenant.orgId),
+        eq(contacts.businessId, tenant.businessId),
+      ),
+    )
+    .get();
+  if (!contact) return { error: "not_found" as const };
+  if (!contact.email) return { error: "contact_needs_email" as const };
+
+  const email = contact.email.trim().toLowerCase();
+  const existing = await db
+    .select()
+    .from(portalAccess)
+    .where(and(eq(portalAccess.clientId, clientId), eq(portalAccess.email, email)))
+    .get();
+  if (existing && existing.status !== "invited") {
+    return { error: "already_has_access" as const };
+  }
+
+  const invite = await freshInvite();
+  const now = new Date();
+  if (existing) {
+    const patch = {
+      inviteTokenHash: invite.inviteTokenHash,
+      inviteExpiresAt: invite.inviteExpiresAt,
+      contactId: contact.id,
+      name: contact.name,
+      updatedAt: now,
+    };
+    await db.update(portalAccess).set(patch).where(eq(portalAccess.id, existing.id));
+    return { access: { ...existing, ...patch }, rawToken: invite.rawToken };
+  }
+
+  const row: AccessRow = {
+    id: newId(),
+    orgId: tenant.orgId,
+    businessId: tenant.businessId,
+    clientId,
+    contactId: contact.id,
+    email,
+    name: contact.name,
+    userId: null,
+    status: "invited",
+    inviteTokenHash: invite.inviteTokenHash,
+    inviteExpiresAt: invite.inviteExpiresAt,
+    invitedByUserId: tenant.actorUserId,
+    acceptedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.insert(portalAccess).values(row);
+  return { access: row, rawToken: invite.rawToken };
+}
+
+export async function resendInvite(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  accessId: string,
+) {
+  const row = await accessInTenant(db, tenant, accessId);
+  if (!row) return { error: "not_found" as const };
+  if (row.status !== "invited") return { error: "already_has_access" as const };
+  const invite = await freshInvite();
+  const patch = {
+    inviteTokenHash: invite.inviteTokenHash,
+    inviteExpiresAt: invite.inviteExpiresAt,
+    updatedAt: new Date(),
+  };
+  await db.update(portalAccess).set(patch).where(eq(portalAccess.id, row.id));
+  return { access: { ...row, ...patch }, rawToken: invite.rawToken };
+}
+
+/**
+ * Suspend pauses an accepted account; restore re-opens it. A pending invite has
+ * no account to pause — remove it instead.
+ */
+export function statusChangeBlocker(
+  current: string,
+  next: "active" | "suspended",
+): "not_accepted_yet" | "no_change" | null {
+  if (current === "invited") return "not_accepted_yet";
+  if (current === next) return "no_change";
+  return null;
+}
+
+export async function setAccessStatus(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  accessId: string,
+  status: "active" | "suspended",
+) {
+  const row = await accessInTenant(db, tenant, accessId);
+  if (!row) return { error: "not_found" as const };
+  const blocker = statusChangeBlocker(row.status, status);
+  if (blocker === "not_accepted_yet") return { error: blocker };
+  if (blocker === null) {
+    await db
+      .update(portalAccess)
+      .set({ status, updatedAt: new Date() })
+      .where(eq(portalAccess.id, row.id));
+  }
+  return { access: { ...row, status } };
+}
+
+export async function removeAccess(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  accessId: string,
+) {
+  const row = await accessInTenant(db, tenant, accessId);
+  if (!row) return null;
+  await db.delete(portalAccess).where(eq(portalAccess.id, row.id));
+  return row;
+}
+
+/**
+ * The one place that decides what a customer can see. Used by the portal itself
+ * and by the staff preview, so the preview can never drift from the truth.
+ * Only notes explicitly marked `customer` are included.
+ */
+export async function buildPortalHome(
+  db: TavelleDb,
+  scope: { orgId: string; businessId: string; clientId: string },
+): Promise<PortalHome | null> {
+  const [business, customer] = await Promise.all([
+    db.select().from(businesses).where(eq(businesses.id, scope.businessId)).get(),
+    db
+      .select()
+      .from(clients)
+      .where(
+        and(
+          eq(clients.id, scope.clientId),
+          eq(clients.orgId, scope.orgId),
+          eq(clients.businessId, scope.businessId),
+          isNull(clients.deletedAt),
+        ),
+      )
+      .get(),
+  ]);
+  if (!business || !customer) return null;
+
+  const [people, updates] = await Promise.all([
+    db
+      .select()
+      .from(contacts)
+      .where(
+        and(eq(contacts.clientId, scope.clientId), eq(contacts.businessId, scope.businessId)),
+      )
+      .orderBy(desc(contacts.isPrimary), asc(contacts.name))
+      .all(),
+    db
+      .select()
+      .from(clientNotes)
+      .where(
+        and(
+          eq(clientNotes.clientId, scope.clientId),
+          eq(clientNotes.businessId, scope.businessId),
+          eq(clientNotes.visibility, "customer"),
+        ),
+      )
+      .orderBy(desc(clientNotes.createdAt))
+      .all(),
+  ]);
+
+  return {
+    business: { name: business.name },
+    customer: { name: customer.name },
+    contacts: people.map((p) => ({
+      name: p.name,
+      email: p.email,
+      phone: p.phone,
+      isPrimary: p.isPrimary,
+    })),
+    updates: updates.map((u) => ({
+      id: u.id,
+      body: u.body,
+      createdAt: u.createdAt.toISOString(),
+    })),
+  };
+}
+
+export async function previewForCustomer(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  clientId: string,
+) {
+  return buildPortalHome(db, {
+    orgId: tenant.orgId,
+    businessId: tenant.businessId,
+    clientId,
+  });
+}
+
+/* ——— Customer side ——— */
+
+export async function acceptPortalInvite(
+  db: TavelleDb,
+  opts: { token: string; userId: string; userEmail: string },
+) {
+  const tokenHash = await sha256Hex(opts.token);
+  const row = await db
+    .select()
+    .from(portalAccess)
+    .where(
+      and(eq(portalAccess.inviteTokenHash, tokenHash), eq(portalAccess.status, "invited")),
+    )
+    .get();
+  if (!row) return { ok: false as const, error: "invalid_invite" };
+  if (!row.inviteExpiresAt || row.inviteExpiresAt.getTime() < Date.now()) {
+    return { ok: false as const, error: "expired_invite" };
+  }
+  if (row.email !== opts.userEmail.trim().toLowerCase()) {
+    return { ok: false as const, error: "email_mismatch" };
+  }
+  const now = new Date();
+  await db
+    .update(portalAccess)
+    .set({
+      userId: opts.userId,
+      status: "active",
+      inviteTokenHash: null,
+      inviteExpiresAt: null,
+      acceptedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(portalAccess.id, row.id));
+  return { ok: true as const, accessId: row.id };
+}
+
+/**
+ * Accounts a signed-in person can open: access must be active, the business
+ * active, the Client portal feature on, and the customer not deleted.
+ */
+export async function listAccountsForUser(db: TavelleDb, userId: string) {
+  return db
+    .select({
+      accessId: portalAccess.id,
+      orgId: portalAccess.orgId,
+      businessId: portalAccess.businessId,
+      clientId: portalAccess.clientId,
+      businessName: businesses.name,
+      customerName: clients.name,
+    })
+    .from(portalAccess)
+    .innerJoin(businesses, eq(businesses.id, portalAccess.businessId))
+    .innerJoin(clients, eq(clients.id, portalAccess.clientId))
+    .innerJoin(
+      businessModuleConfig,
+      and(
+        eq(businessModuleConfig.businessId, portalAccess.businessId),
+        eq(businessModuleConfig.moduleKey, "portal"),
+        eq(businessModuleConfig.enabled, true),
+      ),
+    )
+    .where(
+      and(
+        eq(portalAccess.userId, userId),
+        eq(portalAccess.status, "active"),
+        eq(businesses.status, "active"),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .orderBy(asc(businesses.name), asc(clients.name))
+    .all();
+}

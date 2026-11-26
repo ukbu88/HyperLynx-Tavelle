@@ -8,6 +8,9 @@ import type {
   MeResponse,
   OrgOverview,
   PendingInvite,
+  PortalAccess,
+  PortalHome,
+  PortalMe,
   WorkspaceNote,
 } from "@tavelle/contracts";
 
@@ -198,7 +201,11 @@ export function listClientNotes(customerId: string) {
   );
 }
 
-export function createClientNote(input: { clientId: string; body: string }) {
+export function createClientNote(input: {
+  clientId: string;
+  body: string;
+  visibility?: "internal" | "customer";
+}) {
   return api<{ op: string; note: ClientNote }>("/api/client-notes", {
     method: "POST",
     body: JSON.stringify(input),
@@ -274,5 +281,78 @@ export function updateMemberRole(id: string, role: "admin" | "member" | "viewer"
   return api<{ op: string; id: string; role: string }>(`/api/members/${id}`, {
     method: "PATCH",
     body: JSON.stringify({ role }),
+  });
+}
+
+export function setClientNoteVisibility(
+  id: string,
+  visibility: "internal" | "customer",
+) {
+  return api<{ op: string; note: ClientNote }>(`/api/client-notes/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ visibility }),
+  });
+}
+
+/* ——— Customer accounts: staff control ——— */
+
+export function listPortalAccess(customerId: string) {
+  return api<{ op: string; access: PortalAccess[] }>(
+    `/api/customers/${customerId}/portal`,
+  );
+}
+
+export function invitePortalContact(customerId: string, contactId: string) {
+  return api<{ op: string; access: PortalAccess; acceptUrl: string }>(
+    `/api/customers/${customerId}/portal/invites`,
+    { method: "POST", body: JSON.stringify({ contactId }) },
+  );
+}
+
+export function resendPortalInvite(accessId: string) {
+  return api<{ op: string; access: PortalAccess; acceptUrl: string }>(
+    `/api/portal-access/${accessId}/resend`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+export function setPortalAccessStatus(
+  accessId: string,
+  status: "active" | "suspended",
+) {
+  return api<{ op: string; access: PortalAccess }>(`/api/portal-access/${accessId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
+}
+
+export function removePortalAccess(accessId: string) {
+  return api<{ op: string; id: string }>(`/api/portal-access/${accessId}`, {
+    method: "DELETE",
+  });
+}
+
+export function previewPortal(customerId: string) {
+  return api<{ op: string; home: PortalHome }>(
+    `/api/customers/${customerId}/portal/preview`,
+  );
+}
+
+/* ——— Customer accounts: the customer's own side ——— */
+
+export function fetchPortalMe() {
+  return api<PortalMe>("/api/portal/me");
+}
+
+export function fetchPortalHome(accessId: string) {
+  return api<{ op: string; home: PortalHome }>(
+    `/api/portal/accounts/${accessId}/home`,
+  );
+}
+
+export function acceptPortalInvite(token: string) {
+  return api<{ op: string; accessId: string }>("/api/portal/accept", {
+    method: "POST",
+    body: JSON.stringify({ token }),
   });
 }
