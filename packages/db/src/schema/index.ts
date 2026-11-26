@@ -34,3 +34,4 @@ export {
   customerRequests,
   onboardingTemplates,
 } from "./portal.js";
+export { pipelines, pipelineStages, opportunities } from "./sales.js";

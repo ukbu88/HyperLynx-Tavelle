@@ -87,7 +87,7 @@ function detailPatch(input: CustomersCreateInput | CustomersUpdateInput) {
 }
 
 /** An owner must be an active member of the organisation — never trust the id alone. */
-async function ownerIsMember(db: TavelleDb, orgId: string, userId: string) {
+export async function ownerIsMember(db: TavelleDb, orgId: string, userId: string) {
   const row = await db
     .select({ id: memberships.id })
     .from(memberships)

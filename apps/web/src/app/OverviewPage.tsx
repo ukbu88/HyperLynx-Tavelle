@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Customer } from "@tavelle/contracts";
-import { listCustomers, listOpenRequests, type OpenRequest } from "../lib/api";
+import { formatAud, type Opportunity } from "@tavelle/contracts";
+import {
+  listCustomers,
+  listOpenRequests,
+  listOpportunities,
+  type OpenRequest,
+} from "../lib/api";
+import { todayIso } from "./SalesPages";
 import { useWorkspace } from "./AppLayout";
 import { Icon, PageHeader, StatusBadge, formatDate, formatDateTime } from "./ui";
 
@@ -14,6 +21,23 @@ export function OverviewPage() {
   const hasCustomers = activeBusiness.modules.includes("crm");
   const hasPortal = hasCustomers && activeBusiness.modules.includes("portal");
   const [waiting, setWaiting] = useState<OpenRequest[]>([]);
+  const hasSales = hasCustomers && activeBusiness.modules.includes("sales");
+  const [openOpps, setOpenOpps] = useState<Opportunity[] | null>(null);
+
+  useEffect(() => {
+    if (!hasSales) return;
+    let cancelled = false;
+    void listOpportunities({}).then((res) => {
+      if (!cancelled && res.ok) {
+        setOpenOpps(res.data.opportunities.filter((o) => o.status === "open"));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasSales]);
+
+  const overdue = (openOpps ?? []).filter((o) => o.nextFollowUp && o.nextFollowUp <= todayIso());
 
   useEffect(() => {
     if (!hasPortal) return;
@@ -90,7 +114,7 @@ export function OverviewPage() {
         description={`Where things stand in this ${orgName} business.`}
       />
 
-      <dl className="kpis">
+      <dl className={hasSales ? "kpis kpis--4" : "kpis"}>
         <div className="kpi">
           <dt>Customers</dt>
           <dd className="num">{figure(stats?.total)}</dd>
@@ -103,7 +127,50 @@ export function OverviewPage() {
           <dt>Added in the last 30 days</dt>
           <dd className="num">{figure(stats?.recent)}</dd>
         </div>
+        {hasSales && (
+          <div className="kpi">
+            <dt>
+              Open pipeline
+              {openOpps ? ` · ${openOpps.length} ${openOpps.length === 1 ? "opportunity" : "opportunities"}` : ""}
+            </dt>
+            <dd className="num">
+              {openOpps ? formatAud(openOpps.reduce((t, o) => t + o.valueCents, 0)) : "–"}
+            </dd>
+          </div>
+        )}
       </dl>
+
+      {overdue.length > 0 && (
+        <section className="frame frame--attention" aria-labelledby="followups-heading">
+          <div className="frame__head">
+            <h2 id="followups-heading" className="frame__title">
+              Follow-ups due
+            </h2>
+            <Link className="link-btn" to="/app/pipeline">
+              Open pipeline
+            </Link>
+          </div>
+          <ul className="rows">
+            {overdue.slice(0, 6).map((o) => (
+              <li key={o.id}>
+                <Link
+                  className="rows__link rows__link--request"
+                  to={`/app/customers/${o.clientId}?tab=sales`}
+                >
+                  <span className="rows__stack">
+                    <span className="rows__name">{o.title}</span>
+                    <span className="rows__sub">{o.customerName}</span>
+                  </span>
+                  <span className="rows__date num">
+                    {o.nextFollowUp === todayIso() ? "Today" : `Due ${formatDate(o.nextFollowUp!)}`}
+                  </span>
+                  <Icon name="chevronRight" className="row-link__chev" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {waiting.length > 0 && (
         <section className="frame frame--attention" aria-labelledby="waiting-heading">

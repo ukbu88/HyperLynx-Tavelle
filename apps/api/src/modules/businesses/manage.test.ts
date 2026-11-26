@@ -21,15 +21,19 @@ describe("resolveInitialModules", () => {
   it("applies the kind preset, limited to modules that exist today", () => {
     expect(resolveInitialModules(input({ name: "A", kind: "service" }))).toEqual([
       "crm",
+      "sales",
       "portal",
     ]);
-    expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual(["crm"]);
+    expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual([
+      "crm",
+      "sales",
+    ]);
   });
 
   it("honours an explicit selection, including none", () => {
     expect(resolveInitialModules(input({ name: "A", modules: [] }))).toEqual([]);
     expect(
-      resolveInitialModules(input({ name: "A", modules: ["crm", "crm", "sales", "made-up"] })),
+      resolveInitialModules(input({ name: "A", modules: ["crm", "crm", "tasks", "made-up"] })),
     ).toEqual(["crm"]);
   });
 });

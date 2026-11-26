@@ -1,24 +1,29 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
   PORTAL_SECTIONS,
   type BusinessKind,
+  MAX_STAGES,
   type OnboardingTemplate,
   type OrgOverview,
+  type Pipeline,
   type PortalSettings,
 } from "@tavelle/contracts";
 import {
   configureBusinessModules,
   createOrg,
   getOrgOverview,
+  createPipeline,
   getPortalSettings,
+  listPipelines,
   listTemplates,
   removeTemplate,
   savePortalSettings,
   seedDemoOrgs,
   seedHyperlynx,
   updateBusiness,
+  updatePipeline,
 } from "../lib/api";
 import { useOrgWorkspace, useWorkspace } from "./AppLayout";
 import {
@@ -26,6 +31,7 @@ import {
   Field,
   Icon,
   PageHeader,
+  SlideOver,
   Switch,
   kindLabel,
 } from "./ui";
@@ -153,6 +159,11 @@ function BusinessSettings({
               Customer portal
             </a>
           )}
+          {scope === "business" && business.modules.includes("sales") && (
+            <a href="#pipelines" className="settings__nav-link">
+              Pipelines
+            </a>
+          )}
           {scope === "business" && (
             <a href="#templates" className="settings__nav-link">
               Onboarding templates
@@ -183,6 +194,9 @@ function BusinessSettings({
           />
           {business.modules.includes("portal") && (
             <PortalSection business={business} canManage={canManage && !archived} />
+          )}
+          {scope === "business" && business.modules.includes("sales") && (
+            <PipelinesSection businessName={business.name} canManage={canManage && !archived} />
           )}
           {scope === "business" && <TemplatesSection businessName={business.name} />}
           {canManage && (
@@ -438,6 +452,241 @@ function PortalSection({
         </>
       )}
     </section>
+  );
+}
+
+type StageDraft = { key: string; id?: string; name: string };
+
+function PipelinesSection({
+  businessName,
+  canManage,
+}: {
+  businessName: string;
+  canManage: boolean;
+}) {
+  const { notify } = useOrgWorkspace();
+  const [pipelines, setPipelines] = useState<Pipeline[] | null>(null);
+  const [editing, setEditing] = useState<Pipeline | null>(null);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await listPipelines();
+    setPipelines(res.ok ? res.data.pipelines : []);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function onCreate(e: FormEvent) {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    setBusy(true);
+    const res = await createPipeline(newName.trim());
+    setBusy(false);
+    if (!res.ok) return notify(`The pipeline wasn’t created. ${res.error}`, "error");
+    notify(`${res.data.pipeline.name} pipeline created`);
+    setNewName("");
+    await load();
+  }
+
+  return (
+    <section id="pipelines" className="settings__section">
+      <h2 className="settings__title">Pipelines</h2>
+      <p className="settings__desc">
+        The sales processes {businessName} runs and the stages each one moves through.
+        Won and lost are outcomes, so they aren’t stages.
+      </p>
+      {pipelines === null && <span className="skeleton" style={{ width: "40%" }} />}
+      {pipelines !== null && (
+        <ul className="feature-list">
+          {pipelines.map((p) => (
+            <li key={p.id} className="feature">
+              <span className="feature__text">
+                <span className="feature__name">{p.name}</span>
+                <span className="feature__desc">{p.stages.map((s) => s.name).join(" → ")}</span>
+              </span>
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => setEditing(p)}
+                >
+                  Edit stages
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage && (
+        <form className="form form--row form--pipeline" onSubmit={(e) => void onCreate(e)}>
+          <Field label="New pipeline" hint="Starts with the standard stages; edit them after.">
+            <input
+              type="text"
+              maxLength={80}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Automation services"
+            />
+          </Field>
+          <button type="submit" className="btn btn--ghost" disabled={busy || !newName.trim()}>
+            Create pipeline
+          </button>
+        </form>
+      )}
+
+      <SlideOver
+        open={editing !== null}
+        title={editing ? `Edit ${editing.name}` : "Edit pipeline"}
+        onClose={() => setEditing(null)}
+      >
+        {editing && (
+          <StageEditor
+            key={editing.id}
+            pipeline={editing}
+            onCancel={() => setEditing(null)}
+            onSaved={async (p) => {
+              setEditing(null);
+              notify(`${p.name} pipeline saved`);
+              await load();
+            }}
+          />
+        )}
+      </SlideOver>
+    </section>
+  );
+}
+
+function StageEditor({
+  pipeline,
+  onCancel,
+  onSaved,
+}: {
+  pipeline: Pipeline;
+  onCancel: () => void;
+  onSaved: (pipeline: Pipeline) => void | Promise<void>;
+}) {
+  const [name, setName] = useState(pipeline.name);
+  const [stages, setStages] = useState<StageDraft[]>(() =>
+    pipeline.stages.map((s) => ({ key: s.id, id: s.id, name: s.name })),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const nextKey = useRef(0);
+
+  function move(index: number, by: -1 | 1) {
+    setStages((list) => {
+      const to = index + by;
+      if (to < 0 || to >= list.length) return list;
+      const next = [...list];
+      const [item] = next.splice(index, 1);
+      next.splice(to, 0, item!);
+      return next;
+    });
+  }
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    const res = await updatePipeline(pipeline.id, {
+      name: name.trim(),
+      stages: stages.map((s) => ({ ...(s.id ? { id: s.id } : {}), name: s.name.trim() })),
+    });
+    setSaving(false);
+    if (!res.ok) return setError(`The pipeline wasn’t saved. ${res.error}`);
+    await onSaved(res.data.pipeline);
+  }
+
+  return (
+    <form className="form" onSubmit={(e) => void onSubmit(e)}>
+      <Field label="Pipeline name">
+        <input
+          type="text"
+          required
+          maxLength={80}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </Field>
+      <fieldset className="form__group">
+        <legend>Stages, in order</legend>
+        <ol className="stage-editor">
+          {stages.map((s, i) => (
+            <li key={s.key} className="stage-editor__row">
+              <input
+                type="text"
+                required
+                maxLength={60}
+                aria-label={`Stage ${i + 1} name`}
+                value={s.name}
+                onChange={(e) =>
+                  setStages((list) =>
+                    list.map((x) => (x.key === s.key ? { ...x, name: e.target.value } : x)),
+                  )
+                }
+              />
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Move ${s.name || "stage"} earlier`}
+                disabled={i === 0}
+                onClick={() => move(i, -1)}
+              >
+                <Icon name="arrowUp" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Move ${s.name || "stage"} later`}
+                disabled={i === stages.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <Icon name="arrowDown" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Remove ${s.name || "stage"}`}
+                disabled={stages.length === 1}
+                onClick={() => setStages((list) => list.filter((x) => x.key !== s.key))}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          ))}
+        </ol>
+        <button
+          type="button"
+          className="btn btn--ghost btn--sm"
+          disabled={stages.length >= MAX_STAGES}
+          onClick={() =>
+            setStages((list) => [...list, { key: `new-${nextKey.current++}`, name: "" }])
+          }
+        >
+          <Icon name="plus" />
+          Add stage
+        </button>
+        <p className="form__note">
+          A stage with open opportunities in it can’t be removed until they’re moved.
+        </p>
+      </fieldset>
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form__actions">
+        <button type="submit" className="btn btn--primary" disabled={saving}>
+          {saving ? "Saving…" : "Save pipeline"}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 

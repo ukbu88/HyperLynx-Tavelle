@@ -117,6 +117,9 @@ function navFor(env: Env, business: Business | null): NavItem[] {
     ...(business?.modules.includes("crm")
       ? [{ to: "/app/customers", label: "Customers", icon: "customers" as const }]
       : []),
+    ...(business?.modules.includes("crm") && business.modules.includes("sales")
+      ? [{ to: "/app/pipeline", label: "Pipeline", icon: "pipeline" as const }]
+      : []),
     { to: "/app/settings", label: "Settings", icon: "settings" },
   ];
 }

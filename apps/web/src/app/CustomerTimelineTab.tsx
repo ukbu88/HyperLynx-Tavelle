@@ -69,6 +69,18 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return text("fileName")
         ? `Customer uploaded ${text("fileName")}`
         : "Customer uploaded a file";
+    case "opportunities.create":
+      return named("Opportunity added", "title");
+    case "opportunities.moveStage":
+      return `${text("title") || "Opportunity"} moved to ${text("to") || "a new stage"}`;
+    case "opportunities.markWon":
+      return named("Opportunity won", "title");
+    case "opportunities.markLost":
+      return `${named("Opportunity lost", "title")}${text("reason") ? ` (${text("reason")})` : ""}`;
+    case "opportunities.reopen":
+      return named("Opportunity reopened", "title");
+    case "opportunities.update":
+      return named("Opportunity updated", "title");
     case "requests.customerCreate":
       return "Customer sent a request";
     case "requests.reply":

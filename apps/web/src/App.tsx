@@ -9,6 +9,7 @@ import { CustomersPage } from "./app/CustomersPage";
 import { CustomerDetailPage } from "./app/CustomerDetailPage";
 import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage";
 import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
+import { PipelinePage } from "./app/SalesPages";
 import {
   OrgBusinessesPage,
   OrgOverviewPage,
@@ -40,6 +41,9 @@ export function App() {
             <Route element={<ModuleGate module="crm" name="Customers" />}>
               <Route path="customers" element={<CustomersPage />} />
               <Route path="customers/:id" element={<CustomerDetailPage />} />
+              <Route element={<ModuleGate module="sales" name="Sales pipeline" />}>
+                <Route path="pipeline" element={<PipelinePage />} />
+              </Route>
             </Route>
             <Route path="settings" element={<SettingsPage />} />
           </Route>

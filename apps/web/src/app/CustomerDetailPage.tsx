@@ -12,6 +12,7 @@ import {
 } from "../lib/api";
 import { CustomerEditForm, CustomerFacts } from "./CustomerEditForm";
 import { TimelineTab } from "./CustomerTimelineTab";
+import { CustomerSalesTab } from "./SalesPages";
 import { CustomerPortalTab } from "./CustomerPortalTab";
 import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
@@ -25,13 +26,13 @@ import {
   formatDate,
 } from "./ui";
 
-type Tab = "notes" | "contacts" | "onboarding" | "requests" | "portal";
+type Tab = "notes" | "contacts" | "sales" | "onboarding" | "portal";
 const TAB_LABEL: Record<Tab, string> = {
   notes: "Timeline",
   contacts: "Contacts",
+  sales: "Sales",
   onboarding: "Onboarding",
-  requests: "Requests",
-  portal: "Portal access",
+  portal: "Portal",
 };
 
 export function CustomerDetailPage() {
@@ -39,10 +40,17 @@ export function CustomerDetailPage() {
   const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const hasPortal = activeBusiness.modules.includes("portal");
-  const tabs: Tab[] = hasPortal
-    ? ["notes", "contacts", "onboarding", "requests", "portal"]
-    : ["notes", "contacts", "onboarding"];
-  const wanted = params.get("tab") as Tab | null;
+  const hasSales = activeBusiness.modules.includes("sales");
+  const tabs: Tab[] = [
+    "notes",
+    "contacts",
+    ...(hasSales ? (["sales"] as const) : []),
+    "onboarding",
+    ...(hasPortal ? (["portal"] as const) : []),
+  ];
+  // Requests used to be a tab of their own; old links still land in the right place.
+  const requested = params.get("tab");
+  const wanted = (requested === "requests" ? "portal" : requested) as Tab | null;
   const tab: Tab = wanted && tabs.includes(wanted) ? wanted : "notes";
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [missing, setMissing] = useState(false);
@@ -86,17 +94,15 @@ export function CustomerDetailPage() {
     (n: number) => setCount("contacts", n),
     [setCount],
   );
-  const onRequestsCount = useCallback(
-    (n: number) => setCount("requests", n),
-    [setCount],
-  );
+  const onRequestsCount = useCallback((n: number) => setCount("portal", n), [setCount]);
+  const onSalesCount = useCallback((n: number) => setCount("sales", n), [setCount]);
 
   // Open requests show on the tab before it is opened, so nothing waits unseen.
   useEffect(() => {
     if (!hasPortal || !id) return;
     let cancelled = false;
     void openRequestCounts([id]).then((res) => {
-      if (!cancelled && res.ok) setCount("requests", res.data.counts[id] ?? 0);
+      if (!cancelled && res.ok) setCount("portal", res.data.counts[id] ?? 0);
     });
     return () => {
       cancelled = true;
@@ -193,8 +199,8 @@ export function CustomerDetailPage() {
             onClick={() => setParams(t === "notes" ? {} : { tab: t }, { replace: true })}
           >
             {TAB_LABEL[t]}
-            {counts[t] !== undefined && (t !== "requests" || counts[t] !== 0) && (
-              <span className={t === "requests" ? "tab__count tab__count--alert" : "tab__count"}>
+            {counts[t] !== undefined && (t !== "portal" || counts[t] !== 0) && (
+              <span className={t === "portal" ? "tab__count tab__count--alert" : "tab__count"}>
                 {counts[t]}
               </span>
             )}
@@ -225,15 +231,32 @@ export function CustomerDetailPage() {
             portalOn={hasPortal}
           />
         )}
-        {tab === "requests" && (
-          <RequestsTab
+        {tab === "sales" && (
+          <CustomerSalesTab
             customerId={customer.id}
             customerName={customer.name}
-            onOpenCount={onRequestsCount}
+            onCount={onSalesCount}
           />
         )}
         {tab === "portal" && (
-          <CustomerPortalTab customerId={customer.id} customerName={customer.name} />
+          <div className="stack stack--sections">
+            <section aria-labelledby="portal-requests-heading">
+              <h2 id="portal-requests-heading" className="section-heading">
+                Requests
+              </h2>
+              <RequestsTab
+                customerId={customer.id}
+                customerName={customer.name}
+                onOpenCount={onRequestsCount}
+              />
+            </section>
+            <section aria-labelledby="portal-access-heading">
+              <h2 id="portal-access-heading" className="section-heading">
+                Portal access
+              </h2>
+              <CustomerPortalTab customerId={customer.id} customerName={customer.name} />
+            </section>
+          </div>
         )}
       </div>
 

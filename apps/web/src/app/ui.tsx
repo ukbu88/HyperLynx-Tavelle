@@ -34,6 +34,9 @@ const PATHS = {
   businesses: "M2.5 13.5v-8h5v8M7.5 13.5v-11h6v11M1.5 13.5h13M4.5 8h1M4.5 10.5h1M10 5.5h1M10 8h1M10 10.5h1",
   people:
     "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5c0-2.3 2.2-4 5-4s5 1.7 5 4",
+  pipeline: "M2.5 2.5h3v11h-3zM6.5 2.5h3v7h-3zM10.5 2.5h3v9h-3z",
+  arrowUp: "M8 13V3M4 7l4-4 4 4",
+  arrowDown: "M8 3v10M4 9l4 4 4-4",
   shield: "M8 1.8l5 1.9v3.8c0 3.1-2.1 5.5-5 6.7-2.9-1.2-5-3.6-5-6.7V3.7z",
 } as const;
 

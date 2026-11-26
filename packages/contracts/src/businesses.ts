@@ -39,7 +39,7 @@ export const MODULE_CATALOG = [
     key: "sales",
     name: "Sales pipeline",
     description: "Opportunities, stages and outcomes.",
-    status: "planned",
+    status: "available",
   },
   {
     key: "tasks",
