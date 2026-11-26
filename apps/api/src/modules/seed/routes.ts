@@ -16,6 +16,7 @@ import {
   listBusinessesForOrg,
 } from "../businesses/service.js";
 import { newId } from "../../lib/ids.js";
+import { allowsSeedTools } from "../../lib/runtime.js";
 
 /**
  * Staging/local helpers for tenancy demos.
@@ -76,7 +77,7 @@ async function ensureOrgBranding(
 
 /** Seed HyperLynx org + Dispatch Sites + NexRail with CRM module enabled. */
 seedRoutes.post("/seed/hyperlynx", async (c) => {
-  if (c.env.ENVIRONMENT === "production") {
+  if (!allowsSeedTools(c.env)) {
     return c.json({ error: "forbidden" }, 403);
   }
 
@@ -143,7 +144,7 @@ seedRoutes.post("/seed/hyperlynx", async (c) => {
 });
 
 seedRoutes.post("/seed/demo-orgs", async (c) => {
-  if (c.env.ENVIRONMENT === "production") {
+  if (!allowsSeedTools(c.env)) {
     return c.json({ error: "forbidden" }, 403);
   }
 

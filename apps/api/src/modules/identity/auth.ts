@@ -4,6 +4,7 @@ import { magicLink } from "better-auth/plugins";
 import { createDb } from "@tavelle/db";
 import * as schema from "@tavelle/db/schema";
 import type { Env } from "../../env.js";
+import { runtimeOf } from "../../lib/runtime.js";
 import { sendTransactionalEmail } from "./email.js";
 
 export type AuthInstance = ReturnType<typeof createAuth>;
@@ -17,11 +18,12 @@ function resolveBaseURL(env: Env): string {
   return "http://127.0.0.1:5173";
 }
 
-function resolveSecret(env: Env): string {
+export function resolveSecret(env: Env): string {
   const secret = env.BETTER_AUTH_SECRET;
   if (secret && secret.length >= 32) return secret;
-  if (env.ENVIRONMENT === "development" || !env.ENVIRONMENT) {
+  if (runtimeOf(env) === "development") {
     // Local-only fallback so `wrangler dev` works before secrets are set.
+    // Never reached when ENVIRONMENT is missing: that counts as production.
     return "dev-only-tavelle-better-auth-secret-change-me";
   }
   throw new Error("BETTER_AUTH_SECRET is required (min 32 chars)");

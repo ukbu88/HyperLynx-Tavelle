@@ -1,6 +1,11 @@
+import { allowsLoggedLinks } from "../../lib/runtime.js";
+
 /**
- * Transactional email port — logs magic/invite links when no provider is wired.
- * Never log secrets other than single-use links needed for local/staging stub.
+ * Transactional email port. Until a provider is wired, messages are logged so
+ * sign-in and invite links can be read from Worker logs on local and staging.
+ *
+ * In production (or when ENVIRONMENT is missing or unrecognised) the body is
+ * never logged: those links are single-use credentials.
  */
 export type SendEmailInput = {
   to: string;
@@ -11,29 +16,28 @@ export type SendEmailInput = {
 export async function sendTransactionalEmail(
   env: { EMAIL_API_KEY?: string; EMAIL_FROM?: string; ENVIRONMENT?: string },
   input: SendEmailInput,
-): Promise<"logged" | "sent"> {
-  if (!env.EMAIL_API_KEY) {
-    console.info(
+): Promise<"logged" | "sent" | "undelivered"> {
+  if (!allowsLoggedLinks(env)) {
+    // No provider adapter exists yet, so this message cannot be delivered.
+    // Surface that loudly without leaking the link.
+    console.error(
       JSON.stringify({
-        type: "email_stub",
+        type: "email_undelivered",
         to: input.to,
         subject: input.subject,
-        text: input.text,
-        environment: env.ENVIRONMENT ?? "unknown",
+        reason: "no email provider configured",
       }),
     );
-    return "logged";
+    return "undelivered";
   }
 
-  // Provider wiring (Resend/Postmark) is a Prince follow-up — keep stub until key exists.
   console.info(
     JSON.stringify({
-      type: "email_provider_pending",
+      type: env.EMAIL_API_KEY ? "email_provider_pending" : "email_stub",
       to: input.to,
       subject: input.subject,
-      from: env.EMAIL_FROM ?? null,
-      note: "EMAIL_API_KEY set but provider adapter not implemented; logging body",
       text: input.text,
+      environment: env.ENVIRONMENT ?? "unknown",
     }),
   );
   return "logged";

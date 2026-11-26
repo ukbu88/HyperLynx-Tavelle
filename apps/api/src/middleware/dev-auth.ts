@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { createDb, user as userTable } from "@tavelle/db";
 import type { AppSessionUser, Env } from "../env.js";
 import { newId } from "../lib/ids.js";
+import { runtimeOf } from "../lib/runtime.js";
 import { parsePlatformAdminEmails } from "../modules/orgs/platform.js";
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -13,9 +14,10 @@ const FALLBACK_DEV_EMAIL = "dev@tavelle.test";
  *   2. DEV_AUTH_BYPASS is exactly "1" (lives in gitignored .dev.vars, never in wrangler.toml)
  *   3. the request arrived on a loopback host
  * Staging and production can never satisfy (1), and a deployed Worker never satisfies (3).
+ * A missing or misspelt ENVIRONMENT counts as production (see lib/runtime.ts).
  */
 export function isDevAuthBypass(env: Env, requestUrl: string): boolean {
-  if (env.ENVIRONMENT !== "development") return false;
+  if (runtimeOf(env) !== "development") return false;
   if (env.DEV_AUTH_BYPASS !== "1") return false;
   try {
     return LOCAL_HOSTS.has(new URL(requestUrl).hostname);

@@ -1,5 +1,7 @@
 # Copy to .dev.vars (gitignored). Never commit real secrets.
 
+# Required for local dev. Anything other than exactly "development" or "staging"
+# (including leaving this out) is treated as production.
 ENVIRONMENT=development
 BETTER_AUTH_URL=http://127.0.0.1:5173
 BETTER_AUTH_SECRET=dev-only-tavelle-better-auth-secret-change-me

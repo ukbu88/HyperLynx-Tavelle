@@ -19,8 +19,11 @@ binding = "FILES"
 bucket_name = "tavelle-files"
 preview_bucket_name = "tavelle-files-preview"
 
+# ENVIRONMENT is deliberately not set here. Local dev sets ENVIRONMENT=development
+# in the gitignored .dev.vars (copy .dev.vars.example). A deploy without an
+# explicit environment therefore has none, which the Worker treats as production:
+# no dev auth bypass, no fallback auth secret, no seed tools, no links in logs.
 [vars]
-ENVIRONMENT = "development"
 BETTER_AUTH_URL = "http://127.0.0.1:5173"
 # Comma-separated platform operator emails (org provisioning). Override in .dev.vars.
 PLATFORM_ADMIN_EMAILS = ""
