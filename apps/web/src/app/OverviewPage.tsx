@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Customer } from "@tavelle/contracts";
-import { listCustomers } from "../lib/api";
+import { listCustomers, listOpenRequests, type OpenRequest } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { Icon, PageHeader, StatusBadge, formatDate } from "./ui";
+import { Icon, PageHeader, StatusBadge, formatDate, formatDateTime } from "./ui";
 
 const THIRTY_DAYS = 1000 * 60 * 60 * 24 * 30;
 
@@ -12,6 +12,19 @@ export function OverviewPage() {
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hasCustomers = activeBusiness.modules.includes("crm");
+  const hasPortal = hasCustomers && activeBusiness.modules.includes("portal");
+  const [waiting, setWaiting] = useState<OpenRequest[]>([]);
+
+  useEffect(() => {
+    if (!hasPortal) return;
+    let cancelled = false;
+    void listOpenRequests().then((res) => {
+      if (!cancelled && res.ok) setWaiting(res.data.requests);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPortal]);
 
   const load = useCallback(async () => {
     if (!hasCustomers) return;
@@ -91,6 +104,32 @@ export function OverviewPage() {
           <dd className="num">{figure(stats?.recent)}</dd>
         </div>
       </dl>
+
+      {waiting.length > 0 && (
+        <section className="frame frame--attention" aria-labelledby="waiting-heading">
+          <div className="frame__head frame__head--plain">
+            <h2 id="waiting-heading" className="frame__title">
+              Customers waiting on a reply
+            </h2>
+          </div>
+          <ul className="rows">
+            {waiting.map((r) => (
+              <li key={r.id}>
+                <Link className="rows__link rows__link--request" to={`/app/customers/${r.clientId}?tab=requests`}>
+                  <span className="rows__stack">
+                    <span className="rows__name">{r.customerName}</span>
+                    <span className="rows__sub">
+                      {r.authorName}: {r.body}
+                    </span>
+                  </span>
+                  <span className="rows__date num">{formatDateTime(r.createdAt)}</span>
+                  <Icon name="chevronRight" className="row-link__chev" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="frame" aria-labelledby="recent-heading">
         <div className="frame__head">

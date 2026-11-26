@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import {
+  CustomerRequestSchema,
+  CustomerStepSchema,
+  OnboardingOps,
+  OnboardingTemplateSchema,
   PortalAcceptInputSchema,
   PortalAccessSchema,
   PortalHomeSchema,
@@ -7,10 +11,47 @@ import {
   PortalMeSchema,
   PortalOps,
   PortalSetStatusInputSchema,
+  PortalSettingsSchema,
+  RequestCreateInputSchema,
+  RequestOps,
+  RequestUpdateInputSchema,
+  StepCreateInputSchema,
+  StepUpdateInputSchema,
+  TemplateApplyInputSchema,
+  TemplateSaveInputSchema,
+  stepRuleError,
 } from "@tavelle/contracts";
 import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
 import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import { hasModule, requireBusinessTenant, requireTenant } from "../../middleware/tenant.js";
+import { getBusinessInOrgAnyStatus } from "../businesses/service.js";
+import {
+  applyTemplate,
+  createRequest,
+  createStep,
+  customerExists,
+  downloadResponse,
+  getFile,
+  getFileInBusiness,
+  getPortalSettings,
+  getRequestInBusiness,
+  getStepInBusiness,
+  listOpenRequests,
+  listRequests,
+  listSteps,
+  listTemplates,
+  openRequestCounts,
+  removeStep,
+  removeTemplate,
+  saveTemplateFromCustomer,
+  serializeRequest,
+  serializeStep,
+  setPortalSettings,
+  storeCustomerUpload,
+  updateRequest,
+  updateStep,
+  type CustomerScope,
+} from "./onboarding.js";
 import { recordActivity } from "../activity/service.js";
 import { sendTransactionalEmail } from "../identity/email.js";
 import { getDb } from "../orgs/service.js";
@@ -38,15 +79,26 @@ type Guard =
   | { tenant: BusinessTenantContext }
   | { status: 400 | 401 | 403; body: { error: string; message?: string } };
 
-/** Session + active business + Client portal feature on + role permission. */
+/**
+ * Session + active business + Customers on + role permission, and (unless
+ * `portal: false`) the Client portal feature on. The checklist is useful to
+ * staff on its own, so it only needs Customers.
+ */
 function staffGuard(
   c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
   permission: Permission,
+  opts: { portal: boolean } = { portal: true },
 ): Guard {
   if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
   const tenant = requireBusinessTenant(c);
   if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "portal")) {
+  if (!hasModule(tenant, "crm")) {
+    return {
+      status: 403,
+      body: { error: "module_disabled", message: "Customers is turned off for this business." },
+    };
+  }
+  if (opts.portal && !hasModule(tenant, "portal")) {
     return {
       status: 403,
       body: {
@@ -205,6 +257,223 @@ portalRoutes.get("/customers/:id/portal/preview", async (c) => {
   return c.json({ op: PortalOps.preview, home: PortalHomeSchema.parse(home) });
 });
 
+/* ——— Staff side: checklist, templates, files, requests, portal settings ——— */
+
+const CHECKLIST = { portal: false };
+
+function scopeOf(tenant: BusinessTenantContext, clientId: string): CustomerScope {
+  return { orgId: tenant.orgId, businessId: tenant.businessId, clientId };
+}
+
+/** Domain op: onboarding.steps.list */
+portalRoutes.get("/customers/:id/onboarding", async (c) => {
+  const guard = staffGuard(c, "client:read", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const { steps, files } = await listSteps(db, scope);
+  return c.json({
+    op: OnboardingOps.list,
+    steps: steps.map((s) => CustomerStepSchema.parse(serializeStep(s, files))),
+  });
+});
+
+/** Domain op: onboarding.steps.create */
+portalRoutes.post("/customers/:id/onboarding", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = StepCreateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const ruleError = stepRuleError(parsed.data);
+  if (ruleError) return c.json({ error: "invalid_step", message: ruleError }, 400);
+
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const step = await createStep(db, scope, parsed.data);
+  return c.json(
+    { op: OnboardingOps.create, step: CustomerStepSchema.parse(serializeStep(step, [])) },
+    201,
+  );
+});
+
+/** Domain op: onboarding.steps.update — rename, hide, tick off or reopen. */
+portalRoutes.patch("/customer-steps/:id", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = StepUpdateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+
+  const db = getDb(c.env);
+  const step = await getStepInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!step) return c.json({ error: "not_found" }, 404);
+  const result = await updateStep(db, step, parsed.data, "staff");
+  if ("error" in result) return c.json({ error: "invalid_step", message: result.error }, 400);
+  const { files } = await listSteps(db, scopeOf(guard.tenant, step.clientId));
+  return c.json({
+    op: OnboardingOps.update,
+    step: CustomerStepSchema.parse(serializeStep(result.step, files)),
+  });
+});
+
+/** Domain op: onboarding.steps.remove — uploaded files stay on the customer. */
+portalRoutes.delete("/customer-steps/:id", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const step = await getStepInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!step) return c.json({ error: "not_found" }, 404);
+  await removeStep(db, step);
+  return c.json({ op: OnboardingOps.remove, id: step.id });
+});
+
+/** Domain op: onboarding.templates.list */
+portalRoutes.get("/onboarding-templates", async (c) => {
+  const guard = staffGuard(c, "client:read", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const templates = await listTemplates(getDb(c.env), guard.tenant);
+  return c.json({
+    op: OnboardingOps.listTemplates,
+    templates: templates.map((t) => OnboardingTemplateSchema.parse(t)),
+  });
+});
+
+/** Domain op: onboarding.templates.save — from a customer's current checklist. */
+portalRoutes.post("/onboarding-templates", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = TemplateSaveInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, parsed.data.fromCustomerId);
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const result = await saveTemplateFromCustomer(db, scope, parsed.data.name);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "Add at least one step before saving a template." },
+      409,
+    );
+  }
+  return c.json(
+    { op: OnboardingOps.saveTemplate, template: OnboardingTemplateSchema.parse(result.template) },
+    201,
+  );
+});
+
+/** Domain op: onboarding.templates.remove — checklists already made from it are unaffected. */
+portalRoutes.delete("/onboarding-templates/:id", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const removed = await removeTemplate(getDb(c.env), guard.tenant, c.req.param("id"));
+  if (!removed) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: OnboardingOps.removeTemplate, id: c.req.param("id") });
+});
+
+/** Domain op: onboarding.applyTemplate */
+portalRoutes.post("/customers/:id/onboarding/apply-template", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = TemplateApplyInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const added = await applyTemplate(db, scope, parsed.data.templateId);
+  if (added === null) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: OnboardingOps.applyTemplate, added });
+});
+
+/** Staff download of a customer's file. */
+portalRoutes.get("/files/:id/download", async (c) => {
+  const guard = staffGuard(c, "client:read", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const file = await getFileInBusiness(getDb(c.env), guard.tenant, c.req.param("id"));
+  if (!file) return c.json({ error: "not_found" }, 404);
+  return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
+});
+
+/** Domain op: requests.list */
+portalRoutes.get("/customers/:id/requests", async (c) => {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const rows = await listRequests(db, scope);
+  return c.json({
+    op: RequestOps.list,
+    requests: rows.map((r) => CustomerRequestSchema.parse(serializeRequest(r))),
+  });
+});
+
+/** Everything customers are waiting on, across the business. */
+portalRoutes.get("/customer-requests/open", async (c) => {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const rows = await listOpenRequests(getDb(c.env), guard.tenant);
+  return c.json({
+    op: RequestOps.list,
+    requests: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+  });
+});
+
+/** Open request counts for a set of customers (badges). ?ids=a,b,c */
+portalRoutes.get("/customer-requests/open-counts", async (c) => {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const ids = (c.req.query("ids") ?? "").split(",").filter(Boolean).slice(0, 200);
+  const counts = await openRequestCounts(getDb(c.env), guard.tenant, ids);
+  return c.json({ counts: Object.fromEntries(counts) });
+});
+
+/** Domain ops: requests.reply / requests.setStatus */
+portalRoutes.patch("/customer-requests/:id", async (c) => {
+  const guard = staffGuard(c, "client:write");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = RequestUpdateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  const request = await getRequestInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!request) return c.json({ error: "not_found" }, 404);
+  const updated = await updateRequest(db, request, parsed.data, guard.tenant.actorUserId);
+  await recordActivity(db, guard.tenant, {
+    action: parsed.data.reply !== undefined ? RequestOps.reply : RequestOps.setStatus,
+    entityType: "customer_request",
+    entityId: updated.id,
+    metadata: { clientId: updated.clientId, status: updated.status },
+  });
+  return c.json({
+    op: RequestOps.reply,
+    request: CustomerRequestSchema.parse(serializeRequest(updated)),
+  });
+});
+
+/** What this business shows its customers. Readable by staff, changed by owners and admins. */
+portalRoutes.get("/businesses/:id/portal-settings", async (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+  const db = getDb(c.env);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  if (!business) return c.json({ error: "not_found" }, 404);
+  return c.json({ settings: await getPortalSettings(db, tenant.orgId, business.id) });
+});
+
+portalRoutes.put("/businesses/:id/portal-settings", async (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+  if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
+  const parsed = PortalSettingsSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  if (!business) return c.json({ error: "not_found" }, 404);
+  const settings = await setPortalSettings(db, tenant.orgId, business.id, parsed.data);
+  return c.json({ settings });
+});
+
 /* ——— Customer side: resolved from the session only, never from staff tenancy ——— */
 
 portalRoutes.get("/portal/me", async (c) => {
@@ -260,4 +529,109 @@ portalRoutes.post("/portal/accept", async (c) => {
     return c.json({ error: result.error, message }, 400);
   }
   return c.json({ op: PortalOps.accept, accessId: result.accessId });
+});
+
+/* ——— Customer actions. Each resolves the account from the session, then acts inside it. ——— */
+
+type CustomerCtx = {
+  user: NonNullable<AppVariables["sessionUser"]>;
+  scope: CustomerScope;
+  personName: string;
+};
+
+async function customerGuard(c: {
+  env: Env;
+  get: <K extends keyof AppVariables>(key: K) => AppVariables[K];
+  req: { param: (name: string) => string };
+}): Promise<CustomerCtx | { status: 401 | 404; body: { error: string } }> {
+  const user = requireSessionUser(c);
+  if (!user) return { status: 401, body: { error: "unauthorized" } };
+  const account = (await listAccountsForUser(getDb(c.env), user.id)).find(
+    (a) => a.accessId === c.req.param("accessId"),
+  );
+  // Suspended, removed, another person's account or a made-up id all look the same.
+  if (!account) return { status: 404, body: { error: "not_found" } };
+  return {
+    user,
+    scope: { orgId: account.orgId, businessId: account.businessId, clientId: account.clientId },
+    personName: account.personName,
+  };
+}
+
+const sectionOff = { error: "section_off", message: "This isn’t available in your portal." };
+
+/** Domain op: onboarding.steps.customerComplete — only their own, visible, tick-off steps. */
+portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/complete", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.onboarding) {
+    return c.json(sectionOff, 403);
+  }
+  const step = await getStepInBusiness(db, ctx.scope, c.req.param("stepId"));
+  if (
+    !step ||
+    step.clientId !== ctx.scope.clientId ||
+    !step.customerVisible ||
+    step.assignee !== "customer" ||
+    step.kind !== "check"
+  ) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  await updateStep(db, step, { status: "done" }, "customer");
+  return c.json({ op: OnboardingOps.customerComplete, id: step.id });
+});
+
+/** Domain op: onboarding.steps.customerUpload — a file for a step that asks for one. */
+portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/files", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.onboarding) {
+    return c.json(sectionOff, 403);
+  }
+  const step = await getStepInBusiness(db, ctx.scope, c.req.param("stepId"));
+  if (!step || step.clientId !== ctx.scope.clientId || !step.customerVisible) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) {
+    return c.json({ error: "invalid_body", message: "Choose a file to upload." }, 400);
+  }
+  const result = await storeCustomerUpload(db, c.env.FILES, ctx.scope, {
+    step,
+    file,
+    userId: ctx.user.id,
+  });
+  if ("error" in result) return c.json({ error: "upload_rejected", message: result.error }, 400);
+  return c.json({ op: OnboardingOps.customerUpload, id: result.file.id }, 201);
+});
+
+/** A customer can download only files they supplied on this account. */
+portalRoutes.get("/portal/accounts/:accessId/files/:fileId", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const file = await getFile(getDb(c.env), ctx.scope, c.req.param("fileId"));
+  if (!file || file.uploadedByKind !== "customer") return c.json({ error: "not_found" }, 404);
+  return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
+});
+
+/** Domain op: requests.customerCreate */
+portalRoutes.post("/portal/accounts/:accessId/requests", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const parsed = RequestCreateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.requests) {
+    return c.json(sectionOff, 403);
+  }
+  const request = await createRequest(
+    db,
+    ctx.scope,
+    { userId: ctx.user.id, name: ctx.personName },
+    parsed.data.body,
+  );
+  return c.json({ op: RequestOps.customerCreate, id: request.id }, 201);
 });

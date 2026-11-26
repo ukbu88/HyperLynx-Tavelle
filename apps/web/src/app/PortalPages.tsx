@@ -43,19 +43,17 @@ export function PortalPage() {
     if (userId) void loadMe();
   }, [userId, loadMe]);
 
-  useEffect(() => {
+  const loadHome = useCallback(async () => {
     if (!accessId) return;
-    let cancelled = false;
-    setHome(null);
-    void fetchPortalHome(accessId).then((res) => {
-      if (cancelled) return;
-      if (res.ok) setHome(res.data.home);
-      else setError(res.error);
-    });
-    return () => {
-      cancelled = true;
-    };
+    const res = await fetchPortalHome(accessId);
+    if (res.ok) setHome(res.data.home);
+    else setError(res.error);
   }, [accessId]);
+
+  useEffect(() => {
+    setHome(null);
+    void loadHome();
+  }, [loadHome]);
 
   if (isPending) return <PortalSplash>Loading…</PortalSplash>;
   if (!session?.user) return <Navigate to={withNextParam("/sign-in", "/portal")} replace />;
@@ -145,7 +143,9 @@ export function PortalPage() {
             </div>
           </div>
         )}
-        {home && <PortalHomeView home={home} />}
+        {home && (
+          <PortalHomeView home={home} accessId={account.accessId} onChanged={loadHome} />
+        )}
       </main>
     </div>
   );

@@ -2,13 +2,20 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
+  PORTAL_SECTIONS,
   type BusinessKind,
+  type OnboardingTemplate,
   type OrgOverview,
+  type PortalSettings,
 } from "@tavelle/contracts";
 import {
   configureBusinessModules,
   createOrg,
   getOrgOverview,
+  getPortalSettings,
+  listTemplates,
+  removeTemplate,
+  savePortalSettings,
   seedDemoOrgs,
   seedHyperlynx,
   updateBusiness,
@@ -141,6 +148,16 @@ function BusinessSettings({
           <a href="#features" className="settings__nav-link">
             Features
           </a>
+          {business.modules.includes("portal") && (
+            <a href="#portal" className="settings__nav-link">
+              Customer portal
+            </a>
+          )}
+          {scope === "business" && (
+            <a href="#templates" className="settings__nav-link">
+              Onboarding templates
+            </a>
+          )}
           {canManage && (
             <a href="#archive" className="settings__nav-link">
               {archived ? "Restore" : "Archive"}
@@ -164,6 +181,10 @@ function BusinessSettings({
             canManage={canManage && !archived}
             onChanged={(modules, message) => afterChange({ ...business, modules }, message)}
           />
+          {business.modules.includes("portal") && (
+            <PortalSection business={business} canManage={canManage && !archived} />
+          )}
+          {scope === "business" && <TemplatesSection businessName={business.name} />}
           {canManage && (
             <ArchiveSection
               business={business}
@@ -307,6 +328,192 @@ function FeaturesSection({
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function PortalSection({
+  business,
+  canManage,
+}: {
+  business: OrgBusiness;
+  canManage: boolean;
+}) {
+  const { notify } = useOrgWorkspace();
+  const [settings, setSettings] = useState<PortalSettings | null>(null);
+  const [welcome, setWelcome] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getPortalSettings(business.id).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setSettings(res.data.settings);
+        setWelcome(res.data.settings.welcome);
+      } else setError(res.error);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [business.id]);
+
+  async function save(next: PortalSettings, key: string, message: string) {
+    setBusy(key);
+    const res = await savePortalSettings(business.id, next);
+    setBusy(null);
+    if (!res.ok) return notify(`Portal settings weren’t saved. ${res.error}`, "error");
+    setSettings(res.data.settings);
+    setWelcome(res.data.settings.welcome);
+    notify(message);
+  }
+
+  return (
+    <section id="portal" className="settings__section">
+      <h2 className="settings__title">Customer portal</h2>
+      <p className="settings__desc">
+        What {business.name}’s customers see when they sign in. Who can sign in is set
+        on each customer’s record.
+      </p>
+      {error && <p className="form__error">Portal settings didn’t load. {error}</p>}
+      {!settings && !error && <span className="skeleton" style={{ width: "40%" }} />}
+      {settings && (
+        <>
+          <form
+            className="form form--wide"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save({ ...settings, welcome: welcome.trim() }, "welcome", "Welcome message saved");
+            }}
+          >
+            <Field
+              label="Welcome message"
+              hint="Shown at the top of the portal. Leave empty for none."
+            >
+              <textarea
+                rows={3}
+                maxLength={600}
+                disabled={!canManage}
+                value={welcome}
+                onChange={(e) => setWelcome(e.target.value)}
+              />
+            </Field>
+            {canManage && (
+              <div className="form__actions">
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  disabled={busy === "welcome" || welcome.trim() === settings.welcome}
+                >
+                  {busy === "welcome" ? "Saving…" : "Save message"}
+                </button>
+              </div>
+            )}
+          </form>
+
+          <h3 className="settings__subtitle">Sections customers can see</h3>
+          <ul className="feature-list">
+            {PORTAL_SECTIONS.map((sec) => (
+              <li key={sec.key} className="feature">
+                <span className="feature__text">
+                  <span className="feature__name">{sec.name}</span>
+                  <span className="feature__desc">{sec.description}</span>
+                </span>
+                <Switch
+                  label={`${sec.name} in ${business.name}’s portal`}
+                  checked={settings.sections[sec.key]}
+                  disabled={!canManage || busy === sec.key}
+                  onChange={(next) =>
+                    void save(
+                      { ...settings, sections: { ...settings.sections, [sec.key]: next } },
+                      sec.key,
+                      `${sec.name} ${next ? "shown to" : "hidden from"} customers`,
+                    )
+                  }
+                />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+function TemplatesSection({ businessName }: { businessName: string }) {
+  const { notify } = useOrgWorkspace();
+  const [templates, setTemplates] = useState<OnboardingTemplate[] | null>(null);
+  const [removing, setRemoving] = useState<OnboardingTemplate | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const res = await listTemplates();
+    setTemplates(res.ok ? res.data.templates : []);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function confirmRemove() {
+    if (!removing) return;
+    setBusy(true);
+    const res = await removeTemplate(removing.id);
+    setBusy(false);
+    const name = removing.name;
+    setRemoving(null);
+    if (!res.ok) return notify(`The template wasn’t removed. ${res.error}`, "error");
+    notify(`Template “${name}” removed`);
+    await load();
+  }
+
+  return (
+    <section id="templates" className="settings__section">
+      <h2 className="settings__title">Onboarding templates</h2>
+      <p className="settings__desc">
+        Reusable checklists for {businessName}. To make one, build the checklist on a
+        customer’s Onboarding tab and choose “Save as template”.
+      </p>
+      {templates === null && <span className="skeleton" style={{ width: "40%" }} />}
+      {templates !== null && templates.length === 0 && (
+        <p className="settings__readonly">No templates yet.</p>
+      )}
+      {templates !== null && templates.length > 0 && (
+        <ul className="feature-list">
+          {templates.map((t) => (
+            <li key={t.id} className="feature">
+              <span className="feature__text">
+                <span className="feature__name">{t.name}</span>
+                <span className="feature__desc">
+                  {t.steps.length} {t.steps.length === 1 ? "step" : "steps"}:{" "}
+                  {t.steps
+                    .slice(0, 3)
+                    .map((s) => s.title)
+                    .join(", ")}
+                  {t.steps.length > 3 ? "…" : ""}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn--danger-ghost btn--sm"
+                onClick={() => setRemoving(t)}
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ConfirmDialog
+        open={removing !== null}
+        title={`Remove the template “${removing?.name ?? ""}”?`}
+        body={<p>Checklists already started from it stay exactly as they are.</p>}
+        confirmLabel="Remove template"
+        busy={busy}
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setRemoving(null)}
+      />
     </section>
   );
 }

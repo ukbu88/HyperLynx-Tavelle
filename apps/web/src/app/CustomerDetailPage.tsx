@@ -16,7 +16,9 @@ import {
   updateContact,
   updateCustomer,
 } from "../lib/api";
+import { openRequestCounts } from "../lib/api";
 import { CustomerPortalTab } from "./CustomerPortalTab";
+import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
   Field,
@@ -29,10 +31,12 @@ import {
   statusLabel,
 } from "./ui";
 
-type Tab = "notes" | "contacts" | "portal";
+type Tab = "notes" | "contacts" | "onboarding" | "requests" | "portal";
 const TAB_LABEL: Record<Tab, string> = {
   notes: "Notes",
   contacts: "Contacts",
+  onboarding: "Onboarding",
+  requests: "Requests",
   portal: "Portal access",
 };
 const STATUSES: CustomerStatus[] = ["active", "inactive", "archived"];
@@ -42,14 +46,16 @@ export function CustomerDetailPage() {
   const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const hasPortal = activeBusiness.modules.includes("portal");
-  const tabs: Tab[] = hasPortal ? ["notes", "contacts", "portal"] : ["notes", "contacts"];
+  const tabs: Tab[] = hasPortal
+    ? ["notes", "contacts", "onboarding", "requests", "portal"]
+    : ["notes", "contacts", "onboarding"];
   const wanted = params.get("tab") as Tab | null;
   const tab: Tab = wanted && tabs.includes(wanted) ? wanted : "notes";
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
-  const [counts, setCounts] = useState<{ notes?: number; contacts?: number; portal?: number }>({});
+  const [counts, setCounts] = useState<Partial<Record<Tab, number>>>({});
 
   const load = useCallback(async () => {
     setError(null);
@@ -72,6 +78,22 @@ export function CustomerDetailPage() {
     (n: number) => setCount("contacts", n),
     [setCount],
   );
+  const onRequestsCount = useCallback(
+    (n: number) => setCount("requests", n),
+    [setCount],
+  );
+
+  // Open requests show on the tab before it is opened, so nothing waits unseen.
+  useEffect(() => {
+    if (!hasPortal || !id) return;
+    let cancelled = false;
+    void openRequestCounts([id]).then((res) => {
+      if (!cancelled && res.ok) setCount("requests", res.data.counts[id] ?? 0);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPortal, id, setCount]);
 
   const crumbs = (
     <>
@@ -161,7 +183,11 @@ export function CustomerDetailPage() {
             onClick={() => setParams(t === "notes" ? {} : { tab: t }, { replace: true })}
           >
             {TAB_LABEL[t]}
-            {counts[t] !== undefined && <span className="tab__count">{counts[t]}</span>}
+            {counts[t] !== undefined && (t !== "requests" || counts[t] !== 0) && (
+              <span className={t === "requests" ? "tab__count tab__count--alert" : "tab__count"}>
+                {counts[t]}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -180,6 +206,20 @@ export function CustomerDetailPage() {
             customerId={customer.id}
             customerName={customer.name}
             onCount={onContactsCount}
+          />
+        )}
+        {tab === "onboarding" && (
+          <OnboardingTab
+            customerId={customer.id}
+            customerName={customer.name}
+            portalOn={hasPortal}
+          />
+        )}
+        {tab === "requests" && (
+          <RequestsTab
+            customerId={customer.id}
+            customerName={customer.name}
+            onOpenCount={onRequestsCount}
           />
         )}
         {tab === "portal" && (

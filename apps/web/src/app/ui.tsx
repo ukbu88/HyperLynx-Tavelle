@@ -390,3 +390,34 @@ export function ConfirmDialog({
     </dialog>
   );
 }
+
+/** 1.2 MB, 340 KB, 12 B */
+export function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function Progress({ done, total, label }: { done: number; total: number; label: string }) {
+  const pct = total === 0 ? 0 : Math.round((done / total) * 100);
+  return (
+    <div className="progress">
+      <div className="progress__text">
+        <span className="progress__label">{label}</span>
+        <span className="num">
+          {done} of {total} done
+        </span>
+      </div>
+      <div
+        className="progress__track"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+      >
+        <div className="progress__bar" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}

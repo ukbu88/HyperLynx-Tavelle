@@ -303,7 +303,8 @@ export function CustomerPortalTab({
         {preview && preview !== "loading" && (
           <>
             <p className="preview-note">
-              A preview of their portal. Only notes you’ve shared appear under Updates.
+              A read-only preview of their portal. They see only what you’ve shared,
+              in the sections this business has switched on.
             </p>
             <PortalHomeView home={preview} />
           </>

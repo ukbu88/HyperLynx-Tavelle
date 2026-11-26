@@ -59,3 +59,133 @@ export const portalAccess = sqliteTable(
     uniqueIndex("portal_access_client_email_uidx").on(table.clientId, table.email),
   ],
 );
+
+/**
+ * A customer's checklist: onboarding steps and things the business has asked for.
+ * assignee: business | customer. kind: check (tick it off) | upload (customer
+ * supplies a file). customer_visible=false keeps a step internal.
+ */
+export const customerSteps = sqliteTable(
+  "customer_steps",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    assignee: text("assignee").notNull().default("business"),
+    kind: text("kind").notNull().default("check"),
+    customerVisible: integer("customer_visible", { mode: "boolean" })
+      .notNull()
+      .default(true),
+    status: text("status").notNull().default("open"),
+    position: integer("position").notNull().default(0),
+    doneAt: integer("done_at", { mode: "timestamp_ms" }),
+    doneByKind: text("done_by_kind"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+  },
+  (table) => [
+    index("customer_steps_client_idx").on(table.businessId, table.clientId, table.position),
+  ],
+);
+
+/** Files stored in R2 for a customer. Bytes live in R2 under r2_key; this row is the index. */
+export const customerFiles = sqliteTable(
+  "customer_files",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    stepId: text("step_id").references(() => customerSteps.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    contentType: text("content_type").notNull(),
+    size: integer("size").notNull(),
+    r2Key: text("r2_key").notNull(),
+    uploadedByKind: text("uploaded_by_kind").notNull(),
+    uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_files_client_idx").on(table.businessId, table.clientId),
+    index("customer_files_step_idx").on(table.stepId),
+  ],
+);
+
+/** Something a customer asked for from their portal. status: open | answered | closed */
+export const customerRequests = sqliteTable(
+  "customer_requests",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    authorName: text("author_name").notNull(),
+    authorUserId: text("author_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    body: text("body").notNull(),
+    status: text("status").notNull().default("open"),
+    reply: text("reply"),
+    repliedByUserId: text("replied_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    repliedAt: integer("replied_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_requests_client_idx").on(table.businessId, table.clientId, table.createdAt),
+    index("customer_requests_status_idx").on(table.businessId, table.status),
+  ],
+);
+
+/** A reusable checklist for a business. steps is JSON: TemplateStep[]. */
+export const onboardingTemplates = sqliteTable(
+  "onboarding_templates",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    steps: text("steps").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [index("onboarding_templates_business_idx").on(table.businessId)],
+);

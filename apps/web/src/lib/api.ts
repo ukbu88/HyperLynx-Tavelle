@@ -6,11 +6,15 @@ import type {
   Customer,
   Member,
   MeResponse,
+  CustomerRequest,
+  CustomerStep,
+  OnboardingTemplate,
   OrgOverview,
   PendingInvite,
   PortalAccess,
   PortalHome,
   PortalMe,
+  PortalSettings,
   WorkspaceNote,
 } from "@tavelle/contracts";
 
@@ -355,4 +359,157 @@ export function acceptPortalInvite(token: string) {
     method: "POST",
     body: JSON.stringify({ token }),
   });
+}
+
+/* ——— Checklist, templates, requests, portal settings (staff) ——— */
+
+export function listOnboarding(customerId: string) {
+  return api<{ op: string; steps: CustomerStep[] }>(
+    `/api/customers/${customerId}/onboarding`,
+  );
+}
+
+export function createStep(
+  customerId: string,
+  input: {
+    title: string;
+    assignee: "business" | "customer";
+    kind: "check" | "upload";
+    customerVisible: boolean;
+  },
+) {
+  return api<{ op: string; step: CustomerStep }>(
+    `/api/customers/${customerId}/onboarding`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export function updateStep(
+  stepId: string,
+  input: { title?: string; customerVisible?: boolean; status?: "open" | "done" },
+) {
+  return api<{ op: string; step: CustomerStep }>(`/api/customer-steps/${stepId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function removeStep(stepId: string) {
+  return api<{ op: string; id: string }>(`/api/customer-steps/${stepId}`, {
+    method: "DELETE",
+  });
+}
+
+export function listTemplates() {
+  return api<{ op: string; templates: OnboardingTemplate[] }>(
+    "/api/onboarding-templates",
+  );
+}
+
+export function saveTemplate(name: string, fromCustomerId: string) {
+  return api<{ op: string; template: OnboardingTemplate }>("/api/onboarding-templates", {
+    method: "POST",
+    body: JSON.stringify({ name, fromCustomerId }),
+  });
+}
+
+export function removeTemplate(id: string) {
+  return api<{ op: string; id: string }>(`/api/onboarding-templates/${id}`, {
+    method: "DELETE",
+  });
+}
+
+export function applyTemplate(customerId: string, templateId: string) {
+  return api<{ op: string; added: number }>(
+    `/api/customers/${customerId}/onboarding/apply-template`,
+    { method: "POST", body: JSON.stringify({ templateId }) },
+  );
+}
+
+export function staffFileUrl(fileId: string) {
+  return `/api/files/${fileId}/download`;
+}
+
+export function listRequests(customerId: string) {
+  return api<{ op: string; requests: CustomerRequest[] }>(
+    `/api/customers/${customerId}/requests`,
+  );
+}
+
+export function openRequestCounts(customerIds: string[]) {
+  return api<{ counts: Record<string, number> }>(
+    `/api/customer-requests/open-counts?ids=${customerIds.map(encodeURIComponent).join(",")}`,
+  );
+}
+
+export function updateRequest(
+  id: string,
+  input: { reply?: string; status?: "open" | "answered" | "closed" },
+) {
+  return api<{ op: string; request: CustomerRequest }>(`/api/customer-requests/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getPortalSettings(businessId: string) {
+  return api<{ settings: PortalSettings }>(`/api/businesses/${businessId}/portal-settings`);
+}
+
+export function savePortalSettings(businessId: string, settings: PortalSettings) {
+  return api<{ settings: PortalSettings }>(`/api/businesses/${businessId}/portal-settings`, {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  });
+}
+
+/* ——— Customer actions in the portal ——— */
+
+export function completePortalStep(accessId: string, stepId: string) {
+  return api<{ op: string; id: string }>(
+    `/api/portal/accounts/${accessId}/steps/${stepId}/complete`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+/** Multipart upload: the browser sets the content type and boundary itself. */
+export async function uploadPortalFile(
+  accessId: string,
+  stepId: string,
+  file: File,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`/api/portal/accounts/${accessId}/steps/${stepId}/files`, {
+    method: "POST",
+    credentials: "include",
+    body: form,
+  });
+  if (res.ok) return { ok: true };
+  const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+  return { ok: false, error: body.message ?? body.error ?? `HTTP ${res.status}` };
+}
+
+export function portalFileUrl(accessId: string, fileId: string) {
+  return `/api/portal/accounts/${accessId}/files/${fileId}`;
+}
+
+export function createPortalRequest(accessId: string, body: string) {
+  return api<{ op: string; id: string }>(`/api/portal/accounts/${accessId}/requests`, {
+    method: "POST",
+    body: JSON.stringify({ body }),
+  });
+}
+
+export type OpenRequest = {
+  id: string;
+  clientId: string;
+  customerName: string;
+  authorName: string;
+  body: string;
+  createdAt: string;
+};
+
+export function listOpenRequests() {
+  return api<{ op: string; requests: OpenRequest[] }>("/api/customer-requests/open");
 }

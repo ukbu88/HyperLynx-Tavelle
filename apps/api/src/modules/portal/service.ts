@@ -12,6 +12,7 @@ import type { PortalAccessStatus, PortalHome } from "@tavelle/contracts";
 import type { BusinessTenantContext } from "../../env.js";
 import { sha256Hex } from "../../lib/hash.js";
 import { newId, newToken } from "../../lib/ids.js";
+import { getPortalSettings, listRequests, listSteps } from "./onboarding.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -232,7 +233,10 @@ export async function removeAccess(
 /**
  * The one place that decides what a customer can see. Used by the portal itself
  * and by the staff preview, so the preview can never drift from the truth.
- * Only notes explicitly marked `customer` are included.
+ *
+ * - Only notes explicitly marked `customer` are included.
+ * - Steps hidden from the customer are left out, and so do not count in progress.
+ * - A section the business has switched off is null.
  */
 export async function buildPortalHome(
   db: TavelleDb,
@@ -255,43 +259,91 @@ export async function buildPortalHome(
   ]);
   if (!business || !customer) return null;
 
-  const [people, updates] = await Promise.all([
-    db
-      .select()
-      .from(contacts)
-      .where(
-        and(eq(contacts.clientId, scope.clientId), eq(contacts.businessId, scope.businessId)),
-      )
-      .orderBy(desc(contacts.isPrimary), asc(contacts.name))
-      .all(),
-    db
-      .select()
-      .from(clientNotes)
-      .where(
-        and(
-          eq(clientNotes.clientId, scope.clientId),
-          eq(clientNotes.businessId, scope.businessId),
-          eq(clientNotes.visibility, "customer"),
-        ),
-      )
-      .orderBy(desc(clientNotes.createdAt))
-      .all(),
+  const settings = await getPortalSettings(db, scope.orgId, scope.businessId);
+  const show = settings.sections;
+
+  const [people, updates, checklist, requests] = await Promise.all([
+    show.people
+      ? db
+          .select()
+          .from(contacts)
+          .where(
+            and(eq(contacts.clientId, scope.clientId), eq(contacts.businessId, scope.businessId)),
+          )
+          .orderBy(desc(contacts.isPrimary), asc(contacts.name))
+          .all()
+      : null,
+    show.updates
+      ? db
+          .select()
+          .from(clientNotes)
+          .where(
+            and(
+              eq(clientNotes.clientId, scope.clientId),
+              eq(clientNotes.businessId, scope.businessId),
+              eq(clientNotes.visibility, "customer"),
+            ),
+          )
+          .orderBy(desc(clientNotes.createdAt))
+          .all()
+      : null,
+    show.onboarding || show.documents ? listSteps(db, scope) : null,
+    show.requests ? listRequests(db, scope) : null,
   ]);
+
+  const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
+  // Customers only ever see files they supplied.
+  const customerFiles = (checklist?.files ?? []).filter((f) => f.uploadedByKind === "customer");
+  const fileView = (f: (typeof customerFiles)[number]) => ({
+    id: f.id,
+    name: f.name,
+    size: f.size,
+    createdAt: f.createdAt.toISOString(),
+  });
 
   return {
     business: { name: business.name },
     customer: { name: customer.name },
-    contacts: people.map((p) => ({
-      name: p.name,
-      email: p.email,
-      phone: p.phone,
-      isPrimary: p.isPrimary,
-    })),
-    updates: updates.map((u) => ({
-      id: u.id,
-      body: u.body,
-      createdAt: u.createdAt.toISOString(),
-    })),
+    welcome: settings.welcome,
+    onboarding:
+      show.onboarding && checklist
+        ? {
+            done: visibleSteps.filter((s) => s.status === "done").length,
+            total: visibleSteps.length,
+            steps: visibleSteps.map((s) => ({
+              id: s.id,
+              title: s.title,
+              description: s.description,
+              assignee: s.assignee as "business" | "customer",
+              kind: s.kind as "check" | "upload",
+              status: s.status as "open" | "done",
+              files: customerFiles.filter((f) => f.stepId === s.id).map(fileView),
+            })),
+          }
+        : null,
+    updates: updates
+      ? updates.map((u) => ({ id: u.id, body: u.body, createdAt: u.createdAt.toISOString() }))
+      : null,
+    requests: requests
+      ? requests.map((r) => ({
+          id: r.id,
+          authorName: r.authorName,
+          body: r.body,
+          status: r.status as "open" | "answered" | "closed",
+          reply: r.reply,
+          repliedAt: r.repliedAt?.toISOString() ?? null,
+          createdAt: r.createdAt.toISOString(),
+        }))
+      : null,
+    documents: show.documents ? customerFiles.map(fileView) : null,
+    contacts: people
+      ? people.map((p) => ({
+          name: p.name,
+          email: p.email,
+          phone: p.phone,
+          isPrimary: p.isPrimary,
+        }))
+      : null,
   };
 }
 
@@ -356,6 +408,7 @@ export async function listAccountsForUser(db: TavelleDb, userId: string) {
       clientId: portalAccess.clientId,
       businessName: businesses.name,
       customerName: clients.name,
+      personName: portalAccess.name,
     })
     .from(portalAccess)
     .innerJoin(businesses, eq(businesses.id, portalAccess.businessId))
