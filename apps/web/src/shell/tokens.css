@@ -74,3 +74,16 @@
     --t-arrive: 0.01ms;
   }
 }
+
+/* App workspace additions */
+:root {
+  --surface: var(--white);
+  --ok: #1f7a4d;
+  --wash: rgb(20 22 26 / 0.04);
+  --vp-narrow: 375px;
+  --vp-medium: 768px;
+  --vp-wide: 1280px;
+  --sidebar-w: 256px;
+  --topbar-h: 56px;
+  --hit: 44px;
+}

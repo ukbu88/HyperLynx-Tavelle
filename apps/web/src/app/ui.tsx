@@ -1,0 +1,214 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ReactNode,
+  type SVGProps,
+} from "react";
+import type { CustomerStatus } from "@tavelle/contracts";
+
+/* ——— Icons (16px grid, 1.5 stroke) ——— */
+
+const PATHS = {
+  menu: "M2 4.5h12M2 8h12M2 11.5h12",
+  close: "M3.5 3.5l9 9M12.5 3.5l-9 9",
+  search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",
+  plus: "M8 3v10M3 8h10",
+  chevronRight: "M6 3.5L10.5 8 6 12.5",
+  chevronDown: "M3.5 6L8 10.5 12.5 6",
+  check: "M3 8.5l3.2 3.2L13 4.8",
+  overview: "M2.5 2.5h4.5v6H2.5zM9 2.5h4.5v3.5H9zM9 8h4.5v5.5H9zM2.5 10.5h4.5v3H2.5z",
+  customers:
+    "M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.5 13.5c0-2.2 2-3.8 4.5-3.8s4.5 1.6 4.5 3.8M11 7.2a2.2 2.2 0 0 0 0-4.4M12.2 9.9c1.4.5 2.3 1.8 2.3 3.6",
+  settings:
+    "M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7M10.5 6.2a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4zM5.5 13.2a1.7 1.7 0 1 0 0-3.4 1.7 1.7 0 0 0 0 3.4z",
+  filter: "M2 3.5h12M4.5 8h7M6.5 12.5h3",
+  mail: "M2 3.5h12v9H2zM2 4l6 5 6-5",
+  phone:
+    "M3.2 2.5h2.6l1 3-1.6 1.1a8 8 0 0 0 3.2 3.2l1.1-1.6 3 1v2.6c0 .6-.5 1.2-1.2 1.2C6.6 13 3 9.4 2 4.7c0-.7.5-1.2 1.2-1.2z",
+  signOut: "M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6.5",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export function Icon({
+  name,
+  ...rest
+}: { name: IconName } & SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}
+
+/* ——— Formatting ——— */
+
+const DATE = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const DATE_TIME = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+export function formatDate(iso: string) {
+  return DATE.format(new Date(iso));
+}
+
+export function formatDateTime(iso: string) {
+  return DATE_TIME.format(new Date(iso));
+}
+
+/** Two-letter monogram for a business or organisation plate. */
+export function monogram(name: string) {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "–";
+  const first = words[0] ?? "";
+  if (words.length === 1) {
+    const caps = first.replace(/[^A-Z]/g, "");
+    return (caps.length >= 2 ? caps.slice(0, 2) : first.slice(0, 2)).toUpperCase();
+  }
+  return ((first[0] ?? "") + (words[1]?.[0] ?? "")).toUpperCase();
+}
+
+/* ——— Status ——— */
+
+const STATUS_LABEL: Record<CustomerStatus, string> = {
+  active: "Active",
+  inactive: "Inactive",
+  archived: "Archived",
+};
+
+export function statusLabel(status: CustomerStatus) {
+  return STATUS_LABEL[status];
+}
+
+export function StatusBadge({ status }: { status: CustomerStatus }) {
+  return (
+    <span className={`badge badge--${status}`}>
+      <span className="badge__dot" aria-hidden="true" />
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+/* ——— Page header ——— */
+
+export function PageHeader({
+  title,
+  description,
+  crumbs,
+  meta,
+  actions,
+}: {
+  title: string;
+  description?: string;
+  crumbs?: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <header className="page-head">
+      <div className="page-head__text">
+        {crumbs && <nav className="crumbs" aria-label="Breadcrumb">{crumbs}</nav>}
+        <h1 className="page-head__title">{title}</h1>
+        {description && <p className="page-head__desc">{description}</p>}
+        {meta && <div className="page-head__meta">{meta}</div>}
+      </div>
+      {actions && <div className="page-head__actions">{actions}</div>}
+    </header>
+  );
+}
+
+/* ——— Slide-over (native dialog: focus trap, Esc, inert background) ——— */
+
+export function SlideOver({
+  open,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) el.showModal();
+    if (!open && el.open) el.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      className="slideover"
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={(e) => {
+        // Click on the backdrop (the dialog element itself) closes.
+        if (e.target === ref.current) onClose();
+      }}
+    >
+      {open && (
+        <div className="slideover__panel">
+          <div className="slideover__head">
+            <h2 id={titleId} className="slideover__title">
+              {title}
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onClose}
+              aria-label="Close"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="slideover__body">{children}</div>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/* ——— Field ——— */
+
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      {children}
+      {hint && <span className="field__hint">{hint}</span>}
+    </label>
+  );
+}

@@ -199,3 +199,25 @@ export function createClientNote(input: { clientId: string; body: string }) {
     body: JSON.stringify(input),
   });
 }
+
+export function updateContact(
+  id: string,
+  input: {
+    name?: string;
+    email?: string | null;
+    phone?: string | null;
+    isPrimary?: boolean;
+  },
+) {
+  return api<{ op: string; contact: Contact }>(`/api/contacts/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getBusinessModules(businessId: string) {
+  return api<{
+    op: string;
+    modules: Array<{ moduleKey: string; enabled: boolean }>;
+  }>(`/api/businesses/${businessId}/modules`);
+}

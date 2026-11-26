@@ -3,7 +3,11 @@ import { HomePage } from "./pages/HomePage";
 import { SignInPage } from "./pages/SignInPage";
 import { SignUpPage } from "./pages/SignUpPage";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage";
-import { WorkspacePage } from "./pages/WorkspacePage";
+import { AppLayout } from "./app/AppLayout";
+import { OverviewPage } from "./app/OverviewPage";
+import { CustomersPage } from "./app/CustomersPage";
+import { CustomerDetailPage } from "./app/CustomerDetailPage";
+import { SettingsPage } from "./app/SettingsPage";
 
 export function App() {
   return (
@@ -13,7 +17,13 @@ export function App() {
         <Route path="/sign-in" element={<SignInPage />} />
         <Route path="/sign-up" element={<SignUpPage />} />
         <Route path="/accept-invite" element={<AcceptInvitePage />} />
-        <Route path="/app" element={<WorkspacePage />} />
+        <Route path="/app" element={<AppLayout />}>
+          <Route index element={<OverviewPage />} />
+          <Route path="customers" element={<CustomersPage />} />
+          <Route path="customers/:id" element={<CustomerDetailPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/app" replace />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
