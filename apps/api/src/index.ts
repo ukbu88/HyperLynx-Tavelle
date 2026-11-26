@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppVariables, Env } from "./env.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
 import { sessionMiddleware } from "./middleware/session.js";
+import { devSessionPayload, isDevAuthBypass } from "./middleware/dev-auth.js";
 import { tenantMiddleware } from "./middleware/tenant.js";
 import { createAuth } from "./modules/identity/auth.js";
 import { healthRoutes } from "./modules/health/routes.js";
@@ -17,6 +18,13 @@ const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 app.use("*", requestIdMiddleware);
 app.use("/api/*", sessionMiddleware);
 app.use("/api/*", tenantMiddleware);
+
+// Local dev bypass: tell the SPA's auth client it has a session (see middleware/dev-auth.ts).
+app.get("/api/auth/get-session", async (c, next) => {
+  const user = c.get("sessionUser");
+  if (!user || !isDevAuthBypass(c.env, c.req.url)) return next();
+  return c.json(devSessionPayload(user));
+});
 
 app.all("/api/auth/*", (c) => {
   const auth = createAuth(c.env);

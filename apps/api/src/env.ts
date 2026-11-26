@@ -9,6 +9,10 @@ export type Env = {
   BETTER_AUTH_URL?: string;
   /** Comma-separated emails allowed to provision orgs (invite-only ops). */
   PLATFORM_ADMIN_EMAILS?: string;
+  /** Local-only: "1" signs every loopback request in as the dev user (see middleware/dev-auth.ts). */
+  DEV_AUTH_BYPASS?: string;
+  /** Local-only: email for the bypass user. Defaults to the first PLATFORM_ADMIN_EMAILS entry. */
+  DEV_AUTH_EMAIL?: string;
   /** Optional transactional email (stubbed when unset). */
   EMAIL_FROM?: string;
   EMAIL_API_KEY?: string;

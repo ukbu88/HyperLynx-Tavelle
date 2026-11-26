@@ -12,3 +12,9 @@ PLATFORM_ADMIN_EMAILS=ukbu88@proton.me
 # EMAIL_FROM=noreply@example.com
 # EMAIL_API_KEY=
 
+
+# Local-only auth bypass for UI work: every request on 127.0.0.1/localhost is signed in
+# as the dev user (first PLATFORM_ADMIN_EMAILS entry unless DEV_AUTH_EMAIL is set).
+# Ignored unless ENVIRONMENT=development. Never add this to wrangler.toml.
+# DEV_AUTH_BYPASS=1
+# DEV_AUTH_EMAIL=you@example.com
