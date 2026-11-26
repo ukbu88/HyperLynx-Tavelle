@@ -24,6 +24,7 @@ import {
   switchBusiness as apiSwitchBusiness,
   switchOrg as apiSwitchOrg,
 } from "../lib/api";
+import { useAmbient } from "../shell/Ambient";
 import { Icon, monogram, type IconName } from "./ui";
 import "./app.css";
 
@@ -152,6 +153,16 @@ export function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const userId = session?.user?.id;
+
+  // The background shows only the layers you are inside: organisation, then
+  // business, then the customer whose record is open.
+  const openCustomerId = /^\/app\/customers\/([^/?#]+)/.exec(location.pathname)?.[1] ?? null;
+  const inBusiness = envFor(location.pathname) === "business" && Boolean(me?.activeBusinessId);
+  useAmbient(
+    inBusiness ? (openCustomerId ? 3 : 2) : 1,
+    me?.activeBusinessId ?? null,
+    openCustomerId,
+  );
 
   const refreshMe = useCallback(async () => {
     const res = await fetchMe();

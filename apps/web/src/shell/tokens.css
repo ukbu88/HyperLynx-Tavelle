@@ -41,10 +41,13 @@
   --danger-bg: rgb(180 35 24 / 0.08);
   --neutral-bg: rgb(20 22 26 / 0.06);
 
-  /* Ambient background (light through glass). RGB triplets, 0–1, read by the shader. */
-  --ambient-shade: 0.52 0.52 0.5;
-  --ambient-light: 1 0.997 0.99;
-  --ambient-strength: 1;
+  /* Ambient background: three layered sheets (organisation, business, customer). */
+  --sheet-1: rgb(20 22 26 / 0.022); /* furthest: a shade below the page */
+  --sheet-2: rgb(255 255 255 / 0.55); /* nearer: catching light */
+  --sheet-3: rgb(255 255 255 / 0.92); /* nearest */
+  --sheet-line: rgb(20 22 26 / 0.05);
+  --sheet-shadow-2: -18px 22px 60px -22px rgb(20 22 26 / 0.14);
+  --sheet-shadow-3: -22px 28px 70px -20px rgb(20 22 26 / 0.2);
 
   /* Registered Space (available; not default chrome) */
   --mist: #ebeeed;

@@ -4,6 +4,7 @@ import type { PortalHome, PortalMe } from "@tavelle/contracts";
 import { authClient } from "../lib/auth-client";
 import { acceptPortalInvite, fetchPortalHome, fetchPortalMe } from "../lib/api";
 import { withNextParam } from "../lib/auth-redirect";
+import { useAmbient } from "../shell/Ambient";
 import { PortalHomeView } from "./PortalHomeView";
 import { monogram } from "./ui";
 import "./app.css";
@@ -31,6 +32,9 @@ export function PortalPage() {
   const wanted = params.get("account");
   const account = accounts.find((a) => a.accessId === wanted) ?? accounts[0] ?? null;
   const accessId = account?.accessId ?? null;
+
+  // A customer in their portal is inside all three layers.
+  useAmbient(account ? 3 : 1, account?.businessName ?? null, account?.customerName ?? null);
 
   const loadMe = useCallback(async () => {
     setError(null);
