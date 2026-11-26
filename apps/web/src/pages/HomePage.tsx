@@ -1,41 +1,50 @@
 import { Link } from "react-router-dom";
-import { AppHeader } from "../shell/AppHeader";
 import { authClient } from "../lib/auth-client";
+import { useAmbient } from "../shell/Ambient";
+import { Splash } from "../shell/Splash";
 
 export function HomePage() {
+  useAmbient(1);
   const { data: session } = authClient.useSession();
   const email = session?.user?.email ?? null;
 
   return (
-    <>
-      <AppHeader email={email} />
-      <main className="shell">
-        <header className="shell__intro">
-          <p className="shell__eyebrow">HyperLynx</p>
-          <h1 className="shell__title">Tavelle</h1>
-          <p className="shell__tagline">
-            Multi-tenant CRM and client portal. Sign in with password or magic
-            link — organisations are invite-provisioned.
-          </p>
-        </header>
-
-        <section className="auth-cta" aria-label="Get started">
-          {email ? (
-            <Link className="auth-btn auth-btn--primary" to="/app">
+    <Splash>
+      <h1 className="splash__title">Tavelle</h1>
+      <p>
+        Customer management and client portals for the businesses you run. Access is
+        by invitation.
+      </p>
+      {email && (
+        <p>
+          You’re signed in as <strong>{email}</strong>.
+        </p>
+      )}
+      <div className="splash__actions">
+        {email ? (
+          <>
+            <Link className="btn btn--primary" to="/app">
               Open workspace
             </Link>
-          ) : (
-            <>
-              <Link className="auth-btn auth-btn--primary" to="/sign-in">
-                Sign in
-              </Link>
-              <Link className="auth-btn auth-btn--ghost" to="/sign-up">
-                Create account
-              </Link>
-            </>
-          )}
-        </section>
-      </main>
-    </>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => void authClient.signOut()}
+            >
+              Sign out
+            </button>
+          </>
+        ) : (
+          <>
+            <Link className="btn btn--primary" to="/sign-in">
+              Sign in
+            </Link>
+            <Link className="btn btn--ghost" to="/sign-up">
+              Create account
+            </Link>
+          </>
+        )}
+      </div>
+    </Splash>
   );
 }

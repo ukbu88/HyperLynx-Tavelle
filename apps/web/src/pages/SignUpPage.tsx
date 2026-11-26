@@ -1,10 +1,13 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AppHeader } from "../shell/AppHeader";
+import { Field } from "../app/ui";
 import { authClient } from "../lib/auth-client";
 import { sanitizeNextPath, withNextParam } from "../lib/auth-redirect";
+import { useAmbient } from "../shell/Ambient";
+import { Splash } from "../shell/Splash";
 
 export function SignUpPage() {
+  useAmbient(1);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const nextPath = useMemo(
@@ -28,7 +31,7 @@ export function SignUpPage() {
         password,
       });
       if (err) {
-        setError(err.message ?? "Could not create account");
+        setError(err.message ?? "Your account wasn’t created. Try again in a moment.");
         return;
       }
       navigate(nextPath);
@@ -38,69 +41,62 @@ export function SignUpPage() {
   }
 
   return (
-    <>
-      <AppHeader />
-      <main className="shell auth-shell">
-        <header className="shell__intro">
-          <p className="shell__eyebrow">Account</p>
-          <h1 className="shell__title">Create account</h1>
-          <p className="shell__tagline">
-            Creates your user identity only — organisation creation stays
-            invite-only for platform admins.
-          </p>
-        </header>
-
-        <form className="auth-form" onSubmit={(e) => void onSubmit(e)}>
-          <label className="auth-field">
-            <span>Name</span>
-            <input
-              type="text"
-              autoComplete="name"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <label className="auth-field">
-            <span>Email</span>
-            <input
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          <label className="auth-field">
-            <span>Password</span>
-            <input
-              type="password"
-              autoComplete="new-password"
-              required
-              minLength={8}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </label>
-
-          {error && <p className="shell__error">{error}</p>}
-
-          <button
-            type="submit"
-            className="auth-btn auth-btn--primary"
-            disabled={pending}
-          >
-            {pending ? "Creating…" : "Create account"}
-          </button>
-        </form>
-
-        <p className="auth-footer">
+    <Splash
+      footer={
+        <>
           Already have an account?{" "}
           <Link to={withNextParam("/sign-in", nextPath === "/app" ? null : nextPath)}>
             Sign in
           </Link>
-        </p>
-      </main>
-    </>
+        </>
+      }
+    >
+      <h1 className="splash__title">Create account</h1>
+      <p>
+        Tavelle is invite-only. Use the email address your invitation was sent to, so
+        it can be matched to you.
+      </p>
+
+      <form className="form" onSubmit={(e) => void onSubmit(e)}>
+        <Field label="Name">
+          <input
+            type="text"
+            autoComplete="name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <Field label="Email">
+          <input
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </Field>
+        <Field label="Password" hint="At least 8 characters.">
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            minLength={8}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </Field>
+
+        {error && (
+          <p className="form__error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <button type="submit" className="btn btn--primary btn--block" disabled={pending}>
+          {pending ? "Creating…" : "Create account"}
+        </button>
+      </form>
+    </Splash>
   );
 }

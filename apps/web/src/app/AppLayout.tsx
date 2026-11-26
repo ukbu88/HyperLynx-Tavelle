@@ -25,6 +25,7 @@ import {
   switchOrg as apiSwitchOrg,
 } from "../lib/api";
 import { useAmbient } from "../shell/Ambient";
+import { Splash } from "../shell/Splash";
 import { Icon, monogram, type IconName } from "./ui";
 import "./app.css";
 
@@ -540,20 +541,6 @@ export function AppLayout() {
       </main>
 
       <ToastRegion toast={toast} />
-    </div>
-  );
-}
-
-function Splash({ children }: { children: ReactNode }) {
-  return (
-    <div className="splash">
-      <div className="splash__inner">
-        <span className="splash__brand">
-          <span className="shell-header__mark" aria-hidden="true" />
-          Tavelle
-        </span>
-        {children}
-      </div>
     </div>
   );
 }

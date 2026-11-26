@@ -1,12 +1,15 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AppHeader } from "../shell/AppHeader";
+import { Field } from "../app/ui";
 import { authClient } from "../lib/auth-client";
 import { sanitizeNextPath, withNextParam } from "../lib/auth-redirect";
+import { useAmbient } from "../shell/Ambient";
+import { Splash } from "../shell/Splash";
 
 type Mode = "password" | "magic";
 
 export function SignInPage() {
+  useAmbient(1);
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const nextPath = useMemo(
@@ -16,14 +19,20 @@ export function SignInPage() {
   const [mode, setMode] = useState<Mode>("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  function choose(next: Mode) {
+    setMode(next);
+    setError(null);
+    setSentTo(null);
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    setMessage(null);
+    setSentTo(null);
     setPending(true);
     try {
       if (mode === "password") {
@@ -32,7 +41,9 @@ export function SignInPage() {
           password,
         });
         if (err) {
-          setError(err.message ?? "Sign in failed");
+          setError(
+            err.message ?? "That didn’t sign you in. Check the email and password and try again.",
+          );
           return;
         }
         navigate(nextPath);
@@ -44,102 +55,94 @@ export function SignInPage() {
         callbackURL: nextPath,
       });
       if (err) {
-        setError(err.message ?? "Could not send magic link");
+        setError(err.message ?? "The sign-in link wasn’t sent. Try again in a moment.");
         return;
       }
-      setMessage(
-        "Magic link sent. Check your email — or Worker logs if email is stubbed.",
-      );
+      setSentTo(email);
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <>
-      <AppHeader />
-      <main className="shell auth-shell">
-        <header className="shell__intro">
-          <p className="shell__eyebrow">Account</p>
-          <h1 className="shell__title">Sign in</h1>
-          <p className="shell__tagline">
-            Password or magic link. Org access still requires membership or an
-            invite.
-          </p>
-        </header>
-
-        <div className="auth-tabs" role="tablist" aria-label="Sign-in method">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "password"}
-            className={
-              mode === "password" ? "auth-tab auth-tab--active" : "auth-tab"
-            }
-            onClick={() => setMode("password")}
-          >
-            Password
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "magic"}
-            className={mode === "magic" ? "auth-tab auth-tab--active" : "auth-tab"}
-            onClick={() => setMode("magic")}
-          >
-            Magic link
-          </button>
-        </div>
-
-        <form className="auth-form" onSubmit={(e) => void onSubmit(e)}>
-          <label className="auth-field">
-            <span>Email</span>
-            <input
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-
-          {mode === "password" && (
-            <label className="auth-field">
-              <span>Password</span>
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-            </label>
-          )}
-
-          {error && <p className="shell__error">{error}</p>}
-          {message && <p className="auth-message">{message}</p>}
-
-          <button
-            type="submit"
-            className="auth-btn auth-btn--primary"
-            disabled={pending}
-          >
-            {pending
-              ? "Working…"
-              : mode === "password"
-                ? "Sign in"
-                : "Send magic link"}
-          </button>
-        </form>
-
-        <p className="auth-footer">
+    <Splash
+      footer={
+        <>
           No account yet?{" "}
           <Link to={withNextParam("/sign-up", nextPath === "/app" ? null : nextPath)}>
             Create one
           </Link>
-        </p>
-      </main>
-    </>
+        </>
+      }
+    >
+      <h1 className="splash__title">Sign in</h1>
+      <p>Use your password, or get a sign-in link by email.</p>
+
+      <div className="views views--inline" role="group" aria-label="How to sign in">
+        <button
+          type="button"
+          aria-pressed={mode === "password"}
+          className={mode === "password" ? "view view--active" : "view"}
+          onClick={() => choose("password")}
+        >
+          Password
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === "magic"}
+          className={mode === "magic" ? "view view--active" : "view"}
+          onClick={() => choose("magic")}
+        >
+          Email link
+        </button>
+      </div>
+
+      <form className="form" onSubmit={(e) => void onSubmit(e)}>
+        <Field label="Email">
+          <input
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </Field>
+
+        {mode === "password" && (
+          <Field label="Password">
+            <input
+              type="password"
+              autoComplete="current-password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+        )}
+
+        {error && (
+          <p className="form__error" role="alert">
+            {error}
+          </p>
+        )}
+        {sentTo && (
+          <p className="form__ok" role="status">
+            Sign-in link sent to {sentTo}. Open it on this device to finish signing in.
+            {import.meta.env.DEV && " Local development: the link is printed in the API log."}
+          </p>
+        )}
+
+        <button type="submit" className="btn btn--primary btn--block" disabled={pending}>
+          {pending
+            ? mode === "password"
+              ? "Signing in…"
+              : "Sending…"
+            : mode === "password"
+              ? "Sign in"
+              : "Send sign-in link"}
+        </button>
+      </form>
+    </Splash>
   );
 }

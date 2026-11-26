@@ -1,21 +1,14 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import type { PortalHome, PortalMe } from "@tavelle/contracts";
 import { authClient } from "../lib/auth-client";
 import { acceptPortalInvite, fetchPortalHome, fetchPortalMe } from "../lib/api";
 import { withNextParam } from "../lib/auth-redirect";
 import { useAmbient } from "../shell/Ambient";
+import { Splash } from "../shell/Splash";
 import { PortalHomeView } from "./PortalHomeView";
 import { monogram } from "./ui";
 import "./app.css";
-
-function PortalSplash({ children }: { children: ReactNode }) {
-  return (
-    <div className="splash">
-      <div className="splash__inner">{children}</div>
-    </div>
-  );
-}
 
 /**
  * The customer-facing environment. Deliberately simpler than the workspace:
@@ -59,24 +52,24 @@ export function PortalPage() {
     void loadHome();
   }, [loadHome]);
 
-  if (isPending) return <PortalSplash>Loading…</PortalSplash>;
+  if (isPending) return <Splash>Loading…</Splash>;
   if (!session?.user) return <Navigate to={withNextParam("/sign-in", "/portal")} replace />;
 
   if (error && !me) {
     return (
-      <PortalSplash>
+      <Splash>
         <p>Your portal didn’t load. {error}</p>
         <button type="button" className="btn btn--primary" onClick={() => void loadMe()}>
           Try again
         </button>
-      </PortalSplash>
+      </Splash>
     );
   }
-  if (!me) return <PortalSplash>Loading…</PortalSplash>;
+  if (!me) return <Splash>Loading…</Splash>;
 
   if (!account) {
     return (
-      <PortalSplash>
+      <Splash>
         <h1 className="splash__title">No portal access for {me.user.email}</h1>
         <p>
           If you were invited, open the link in your invitation while signed in with
@@ -92,7 +85,7 @@ export function PortalPage() {
             Sign out
           </button>
         </div>
-      </PortalSplash>
+      </Splash>
     );
   }
 
@@ -177,20 +170,20 @@ export function PortalAcceptPage() {
     navigate(`/portal?account=${res.data.accessId}`, { replace: true });
   }
 
-  if (isPending) return <PortalSplash>Loading…</PortalSplash>;
+  if (isPending) return <Splash>Loading…</Splash>;
 
   if (!token) {
     return (
-      <PortalSplash>
+      <Splash>
         <h1 className="splash__title">This invite link is incomplete</h1>
         <p>Open the full link from your invitation, or ask for a new one.</p>
-      </PortalSplash>
+      </Splash>
     );
   }
 
   if (!session?.user) {
     return (
-      <PortalSplash>
+      <Splash>
         <h1 className="splash__title">You’ve been invited to a customer portal</h1>
         <p>
           Sign in, or create an account, with the email address the invitation was
@@ -204,12 +197,12 @@ export function PortalAcceptPage() {
             Create account
           </Link>
         </div>
-      </PortalSplash>
+      </Splash>
     );
   }
 
   return (
-    <PortalSplash>
+    <Splash>
       <h1 className="splash__title">Accept your portal invitation</h1>
       <p>
         You’re signed in as <strong>{session.user.email}</strong>.
@@ -236,6 +229,6 @@ export function PortalAcceptPage() {
           Use a different email
         </button>
       </div>
-    </PortalSplash>
+    </Splash>
   );
 }

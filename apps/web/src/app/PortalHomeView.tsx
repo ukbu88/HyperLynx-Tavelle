@@ -26,161 +26,205 @@ export function PortalHomeView({
 }) {
   const live = Boolean(accessId);
   const business = home.business.name;
+  const hasSteps = Boolean(home.onboarding && home.onboarding.total > 0);
+  const hasFiles = Boolean(home.documents && home.documents.length > 0);
+  const hasPeople = Boolean(home.contacts && home.contacts.length > 0);
+  const hasMain = hasSteps || Boolean(home.updates) || Boolean(home.requests);
+  const hasRail = hasFiles || hasPeople;
+
+  const people = hasPeople && home.contacts && (
+    <section className="frame" aria-labelledby="portal-people">
+      <div className="frame__head">
+        <h2 id="portal-people" className="frame__title">
+          People on your account
+        </h2>
+      </div>
+      <ul className="contact-list">
+        {home.contacts.map((ct, i) => (
+          <li key={`${ct.name}-${i}`} className="contact">
+            <div className="contact__main">
+              <span className="contact__name">
+                {ct.name}
+                {ct.isPrimary && <span className="tag">Primary</span>}
+              </span>
+              <span className="contact__links contact__links--stacked">
+                {ct.email && (
+                  <span className="contact__link">
+                    <Icon name="mail" />
+                    {ct.email}
+                  </span>
+                )}
+                {ct.phone && (
+                  <span className="contact__link">
+                    <Icon name="phone" />
+                    {ct.phone}
+                  </span>
+                )}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
+  const files = hasFiles && home.documents && (
+    <section className="frame" aria-labelledby="portal-docs">
+      <div className="frame__head">
+        <h2 id="portal-docs" className="frame__title">
+          Files you’ve sent
+        </h2>
+      </div>
+      <ul className="filelist filelist--rows">
+        {home.documents.map((f) => (
+          <li key={f.id}>
+            {accessId ? (
+              <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
+                {f.name}
+              </a>
+            ) : (
+              <span className="filelist__link">{f.name}</span>
+            )}
+            <span className="filelist__meta num">
+              {formatBytes(f.size)} · {formatDateTime(f.createdAt)}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 
   return (
     <div className="portal-home">
       <header className="portal-home__head">
         <h1 className="portal-home__title">{home.customer.name}</h1>
         <p className="portal-home__lede">Your account with {business}.</p>
-        {home.welcome && <p className="portal-home__welcome">{home.welcome}</p>}
       </header>
 
-      {home.onboarding && home.onboarding.total > 0 && (
-        <section className="portal-section" aria-labelledby="portal-steps">
-          <h2 id="portal-steps" className="portal-section__title">
-            Getting set up
-          </h2>
-          <Progress done={home.onboarding.done} total={home.onboarding.total} label="Progress" />
-          <div className="frame">
-            <ul className="steps">
-              {home.onboarding.steps.map((s) => (
-                <PortalStep key={s.id} step={s} accessId={accessId} onChanged={onChanged} business={business} />
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
+      {/* With nothing else in the main column, the welcome stands on its own. */}
+      {home.welcome && !hasMain && <p className="portal-home__welcome">{home.welcome}</p>}
 
-      {home.updates && (
-        <section className="portal-section" aria-labelledby="portal-updates">
-          <h2 id="portal-updates" className="portal-section__title">
-            Updates from {business}
-          </h2>
-          <div className="frame">
-            {home.updates.length === 0 ? (
-              <div className="frame__state">
-                <p className="frame__state-title">No updates yet</p>
-                <p>Anything {business} shares with you will appear here.</p>
-              </div>
-            ) : (
-              <ol className="timeline">
-                {home.updates.map((u) => (
-                  <li key={u.id} className="timeline__item">
-                    <time className="timeline__time num" dateTime={u.createdAt}>
-                      {formatDateTime(u.createdAt)}
-                    </time>
-                    <p className="timeline__body">{u.body}</p>
-                  </li>
-                ))}
-              </ol>
+      <div
+        className={
+          hasMain && hasRail ? "portal-home__grid portal-home__grid--split" : "portal-home__grid"
+        }
+      >
+        {hasMain && (
+          <div className="portal-home__main">
+            {home.welcome && <p className="portal-home__welcome">{home.welcome}</p>}
+            {hasSteps && home.onboarding && (
+              <section className="frame" aria-labelledby="portal-steps">
+                <div className="frame__head">
+                  <h2 id="portal-steps" className="frame__title">
+                    Getting set up
+                  </h2>
+                </div>
+                <div className="portal-home__block">
+                  <Progress
+                    done={home.onboarding.done}
+                    total={home.onboarding.total}
+                    label="Progress"
+                  />
+                </div>
+                <ul className="steps steps--ruled">
+                  {home.onboarding.steps.map((s) => (
+                    <PortalStep
+                      key={s.id}
+                      step={s}
+                      accessId={accessId}
+                      onChanged={onChanged}
+                      business={business}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {home.updates && (
+              <section className="frame" aria-labelledby="portal-updates">
+                <div className="frame__head">
+                  <h2 id="portal-updates" className="frame__title">
+                    Updates from {business}
+                  </h2>
+                </div>
+                {home.updates.length === 0 ? (
+                  <div className="frame__state">
+                    <p className="frame__state-title">No updates yet</p>
+                    <p>Anything {business} shares with you will appear here.</p>
+                  </div>
+                ) : (
+                  <ol className="timeline">
+                    {home.updates.map((u) => (
+                      <li key={u.id} className="timeline__item">
+                        <time className="timeline__time num" dateTime={u.createdAt}>
+                          {formatDateTime(u.createdAt)}
+                        </time>
+                        <p className="timeline__body">{u.body}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            )}
+
+            {home.requests && (
+              <section className="frame" aria-labelledby="portal-requests">
+                <div className="frame__head">
+                  <h2 id="portal-requests" className="frame__title">
+                    Ask {business} for an update
+                  </h2>
+                </div>
+                <div className="portal-home__block">
+                  <RequestForm
+                    accessId={accessId}
+                    onChanged={onChanged}
+                    live={live}
+                    business={business}
+                  />
+                </div>
+                {home.requests.length > 0 && (
+                  <ul className="requests requests--ruled">
+                    {home.requests.map((r) => (
+                      <li key={r.id} className="request">
+                        <div className="request__head">
+                          <span className="request__who">{r.authorName}</span>
+                          <time className="request__time num" dateTime={r.createdAt}>
+                            {formatDateTime(r.createdAt)}
+                          </time>
+                          <span className={`tag request__status request__status--${r.status}`}>
+                            {r.status === "open"
+                              ? "Sent"
+                              : r.status === "answered"
+                                ? "Answered"
+                                : "Closed"}
+                          </span>
+                        </div>
+                        <p className="request__body">{r.body}</p>
+                        {r.reply && (
+                          <div className="request__reply">
+                            <span className="request__reply-label">
+                              {business} replied
+                              {r.repliedAt ? ` · ${formatDateTime(r.repliedAt)}` : ""}
+                            </span>
+                            <p>{r.reply}</p>
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
             )}
           </div>
-        </section>
-      )}
+        )}
 
-      {home.requests && (
-        <section className="portal-section" aria-labelledby="portal-requests">
-          <h2 id="portal-requests" className="portal-section__title">
-            Ask {business} for an update
-          </h2>
-          <RequestForm accessId={accessId} onChanged={onChanged} live={live} business={business} />
-          {home.requests.length > 0 && (
-            <div className="frame">
-              <ul className="requests">
-                {home.requests.map((r) => (
-                  <li key={r.id} className="request">
-                    <div className="request__head">
-                      <span className="request__who">{r.authorName}</span>
-                      <time className="request__time num" dateTime={r.createdAt}>
-                        {formatDateTime(r.createdAt)}
-                      </time>
-                      <span className={`tag request__status request__status--${r.status}`}>
-                        {r.status === "open"
-                          ? "Sent"
-                          : r.status === "answered"
-                            ? "Answered"
-                            : "Closed"}
-                      </span>
-                    </div>
-                    <p className="request__body">{r.body}</p>
-                    {r.reply && (
-                      <div className="request__reply">
-                        <span className="request__reply-label">
-                          {business} replied
-                          {r.repliedAt ? ` · ${formatDateTime(r.repliedAt)}` : ""}
-                        </span>
-                        <p>{r.reply}</p>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </section>
-      )}
-
-      {home.documents && home.documents.length > 0 && (
-        <section className="portal-section" aria-labelledby="portal-docs">
-          <h2 id="portal-docs" className="portal-section__title">
-            Files you’ve sent
-          </h2>
-          <div className="frame">
-            <ul className="filelist filelist--rows">
-              {home.documents.map((f) => (
-                <li key={f.id}>
-                  {accessId ? (
-                    <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
-                      {f.name}
-                    </a>
-                  ) : (
-                    <span className="filelist__link">{f.name}</span>
-                  )}
-                  <span className="filelist__meta num">
-                    {formatBytes(f.size)} · {formatDateTime(f.createdAt)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
-
-      {home.contacts && home.contacts.length > 0 && (
-        <section className="portal-section" aria-labelledby="portal-people">
-          <h2 id="portal-people" className="portal-section__title">
-            People on your account
-          </h2>
-          <div className="frame">
-            <ul className="contact-list">
-              {home.contacts.map((ct, i) => (
-                <li key={`${ct.name}-${i}`} className="contact">
-                  <div className="contact__main">
-                    <span className="contact__name">
-                      {ct.name}
-                      {ct.isPrimary && <span className="tag">Primary</span>}
-                    </span>
-                    <span className="contact__links">
-                      {ct.email && (
-                        <span className="contact__link">
-                          <Icon name="mail" />
-                          {ct.email}
-                        </span>
-                      )}
-                      {ct.phone && (
-                        <span className="contact__link">
-                          <Icon name="phone" />
-                          {ct.phone}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-      )}
+        {hasRail && (
+          <aside className="portal-home__rail" aria-label="Your account">
+            {people}
+            {files}
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
