@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useSyncExternalStore,
   type ReactNode,
   type SVGProps,
 } from "react";
@@ -78,6 +79,19 @@ const DATE_TIME = new Intl.DateTimeFormat("en-AU", {
   hour: "numeric",
   minute: "2-digit",
 });
+
+/** True while a CSS media query matches. For layout that changes what is rendered, not just how. */
+export function useMediaQuery(query: string) {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
 
 export function formatDate(iso: string) {
   return DATE.format(new Date(iso));

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Customer, CustomerStatus, CustomerType, Member } from "@tavelle/contracts";
 import { listMembers, updateCustomer } from "../lib/api";
-import { Field, statusLabel } from "./ui";
+import { Field, statusLabel, useMediaQuery } from "./ui";
 
 const STATUSES: CustomerStatus[] = ["prospect", "active", "inactive", "archived"];
 
@@ -22,9 +22,11 @@ export function websiteHref(website: string): string | null {
 export function CustomerFacts({
   customer,
   ownerName,
+  onEdit,
 }: {
   customer: Customer;
   ownerName: string | null;
+  onEdit: () => void;
 }) {
   const href = customer.website ? websiteHref(customer.website) : null;
   const facts: Array<[string, React.ReactNode]> = [];
@@ -51,29 +53,61 @@ export function CustomerFacts({
   if (customer.businessAddress) facts.push(["Business address", customer.businessAddress]);
   if (customer.billingAddress) facts.push(["Billing address", customer.billingAddress]);
 
-  if (facts.length === 0 && customer.tags.length === 0) return null;
+  const empty = facts.length === 0 && customer.tags.length === 0;
+  // On a phone the details fold away so the timeline isn't a long scroll down.
+  const phone = useMediaQuery("(max-width: 767.98px)");
+  const [open, setOpen] = useState(false);
+  const shown = !phone || open;
   return (
-    <div className="facts">
-      {customer.tags.length > 0 && (
-        <div className="taglist facts__tags">
-          {customer.tags.map((t) => (
-            <span key={t} className="tag">
-              {t}
-            </span>
-          ))}
-        </div>
-      )}
-      {facts.length > 0 && (
-        <dl className="facts__list">
-          {facts.map(([label, value]) => (
-            <div key={label} className="facts__item">
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
+    <section className="frame" aria-labelledby="details-heading">
+      <div className="frame__head">
+        <h2 id="details-heading" className="frame__title">
+          Details
+        </h2>
+        {phone && (
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            aria-expanded={open}
+            aria-controls="details-body"
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? "Hide details" : "Show details"}
+          </button>
+        )}
+      </div>
+      <div id="details-body" className="facts" hidden={!shown}>
+        {empty && (
+          <>
+            <p className="facts__none">
+              Nothing recorded yet. Add the ABN, website and address so they’re on hand.
+            </p>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={onEdit}>
+              Add details
+            </button>
+          </>
+        )}
+        {customer.tags.length > 0 && (
+          <div className="taglist facts__tags">
+            {customer.tags.map((t) => (
+              <span key={t} className="tag">
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
+        {facts.length > 0 && (
+          <dl className="facts__list">
+            {facts.map(([label, value]) => (
+              <div key={label} className="facts__item">
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    </section>
   );
 }
 

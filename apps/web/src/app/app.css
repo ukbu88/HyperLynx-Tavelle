@@ -640,6 +640,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
+  min-height: 46px;
   padding: var(--s-2) var(--s-5);
   border-bottom: 1px solid var(--line);
 }
@@ -648,6 +649,11 @@
   margin: 0;
   font-size: var(--fs-md);
   font-weight: 600;
+}
+
+/* A card folded down to its heading has no rule under it. */
+.frame__head:has(+ [hidden]) {
+  border-bottom: 0;
 }
 
 .frame__state {
@@ -903,7 +909,7 @@
 }
 
 .tabpanel {
-  max-width: 760px;
+  min-width: 0;
 }
 
 .stack {
@@ -947,6 +953,7 @@
 }
 
 .timeline__body {
+  max-width: 72ch;
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1193,15 +1200,59 @@
   color: var(--ink);
 }
 
-.settings__body {
-  display: grid;
-  gap: var(--s-7);
-  min-width: 0;
-  max-width: 760px;
+.settings__nav-link[aria-current="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
 }
 
+.settings__body {
+  display: grid;
+  gap: var(--s-5);
+  min-width: 0;
+  max-width: 780px;
+}
+
+/* Each group of settings is one card: heading, then its blocks and lists. */
 .settings__section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
   scroll-margin-top: var(--s-5);
+}
+
+.settings__head {
+  padding: var(--s-4) var(--s-5);
+}
+
+.settings__block {
+  padding: var(--s-5);
+  border-top: 1px solid var(--line);
+}
+
+.settings__subhead {
+  margin: 0;
+  padding: var(--s-2) var(--s-5);
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.settings__empty {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* A list inside a card runs edge to edge instead of being a box in a box. */
+.settings__section > .feature-list {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
 }
 
 .settings__title {
@@ -1217,8 +1268,8 @@
 }
 
 .settings__desc {
-  margin: var(--s-1) 0 var(--s-4);
-  max-width: 60ch;
+  margin: var(--s-1) 0 0;
+  max-width: 64ch;
   color: var(--ink-2);
 }
 
@@ -1557,10 +1608,30 @@
     gap: var(--s-5);
   }
 
+  /* The section list becomes one row you can swipe along. */
   .settings__nav {
     position: static;
-    padding-bottom: var(--s-2);
-    border-bottom: 1px solid var(--line);
+    display: flex;
+    gap: var(--s-1);
+    margin-inline: calc(-1 * var(--s-4));
+    padding-inline: var(--s-4);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .settings__nav-link {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .settings__head,
+  .settings__block {
+    padding-inline: var(--s-4);
+  }
+
+  .settings__subhead,
+  .settings__section > .feature-list .feature {
+    padding-inline: var(--s-4);
   }
 
   .slideover {
@@ -1853,11 +1924,6 @@
   background: var(--surface);
   border-color: var(--danger);
   color: var(--danger);
-}
-
-.settings__section--danger {
-  padding-top: var(--s-5);
-  border-top: 1px solid var(--line);
 }
 
 .settings__readonly {
@@ -2643,22 +2709,109 @@
   background: var(--signal);
 }
 
-.facts {
+/* ——— Customer record: the work on one side, who they are on the other ——— */
+
+.record {
   display: grid;
-  gap: var(--s-3);
-  margin: calc(-1 * var(--s-2)) 0 var(--s-5);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+
+.record__main {
+  min-width: 0;
+}
+
+.record__rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+  min-width: 0;
+}
+
+@media (min-width: 768px) and (max-width: 1179.98px) {
+  .record__rail {
+    grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767.98px) {
+  /* Who to call comes first on a phone; the fuller details fold away under it. */
+  .record__rail > :last-child {
+    order: -1;
+  }
+}
+
+@media (min-width: 1180px) {
+  .record {
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: var(--s-6);
+  }
+
+  .record__rail {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+/* The side panel follows you down a long timeline when there is room for all of it. */
+@media (min-width: 1180px) and (min-height: 760px) {
+  .record__rail {
+    position: sticky;
+    top: var(--s-5);
+  }
+}
+
+/* The body of a details card. It lays itself out by its own width, not the screen's. */
+.facts {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+
+.facts[hidden] {
+  display: none;
+}
+
+.facts__none {
+  margin: 0;
+  color: var(--ink-2);
 }
 
 .facts__list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--s-3) var(--s-5);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-3);
+  width: 100%;
   margin: 0;
-  max-width: 900px;
+}
+
+.facts__item {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: baseline;
+}
+
+@container (min-width: 460px) {
+  .facts__list {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: var(--s-4) var(--s-5);
+  }
+
+  .facts__item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
 }
 
 .facts__item dt {
   font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--ink-3);
 }
 
@@ -2666,6 +2819,12 @@
   margin: 0;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+
+.contact__links--stacked {
+  display: grid;
+  justify-items: start;
+  margin-top: var(--s-1);
 }
 
 .facts__item a {
@@ -2724,20 +2883,12 @@
     margin: 0 calc(-1 * var(--s-4)) calc(-1 * var(--s-4));
     padding: var(--s-3) var(--s-4);
   }
-
-  .facts__list {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-}
-
-.facts__item a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
 }
 
 @media (pointer: coarse) {
   .facts__item a {
+    display: inline-flex;
+    align-items: center;
     min-height: var(--hit);
   }
 }
@@ -2777,10 +2928,12 @@
   font-weight: 600;
 }
 
+/* Lanes run the height of the screen, so there is always somewhere to drop a card. */
 .board {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: var(--s-3);
+  min-height: max(320px, calc(100dvh - 318px));
   overflow-x: auto;
   padding-bottom: var(--s-3);
   scroll-snap-type: x proximity;
@@ -2789,12 +2942,11 @@
 .column {
   display: flex;
   flex-direction: column;
-  flex: 1 0 216px;
+  flex: 1 0 200px;
   max-width: 340px;
-  min-height: 160px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--glass);
+  background: var(--glass-strong);
   scroll-snap-align: start;
   transition:
     border-color var(--t-quick) var(--ease-std),
@@ -2808,9 +2960,10 @@
 
 .column__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--s-2);
-  padding: var(--s-3) var(--s-3) var(--s-2);
+  min-height: 46px;
+  padding: 0 var(--s-3);
   border-bottom: 1px solid var(--line);
 }
 
@@ -2824,8 +2977,14 @@
 }
 
 .column__count {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-bg);
   font-size: var(--fs-xs);
-  color: var(--ink-3);
+  text-align: center;
+  color: var(--ink-2);
 }
 
 .column__sum {
@@ -2841,6 +3000,10 @@
   padding: var(--s-2);
 }
 
+.column__cards:empty {
+  padding-bottom: 0;
+}
+
 .column__none {
   margin: 0;
   padding: var(--s-2);
@@ -2853,12 +3016,12 @@
   align-items: center;
   gap: var(--s-2);
   min-height: var(--hit);
-  margin-top: auto;
-  padding: 0 var(--s-3);
+  margin: 0 var(--s-2) var(--s-2);
+  padding: 0 var(--s-2);
   border: 0;
-  border-top: 1px solid var(--line);
+  border-radius: var(--radius);
   background: none;
-  color: var(--ink-2);
+  color: var(--ink-3);
   font: inherit;
   font-size: var(--fs-sm);
   text-align: left;
@@ -2878,15 +3041,19 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color var(--t-quick) var(--ease-std);
+  transition:
+    border-color var(--t-quick) var(--ease-std),
+    box-shadow var(--t-quick) var(--ease-std);
 }
 
 .card:hover {
-  border-color: var(--ink);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
 }
 
 .card[draggable="true"]:active {
@@ -3051,7 +3218,6 @@
 
 .form--pipeline {
   grid-template-columns: minmax(0, 1fr) auto;
-  margin-top: var(--s-4);
   max-width: 560px;
 }
 
@@ -3075,6 +3241,7 @@
   }
 
   .board {
+    min-height: 50dvh;
     scroll-snap-type: x mandatory;
     margin-inline: calc(-1 * var(--s-4));
     padding-inline: var(--s-4);
@@ -3159,9 +3326,4 @@
 /* Tags stay on one line inside table cells. */
 .table .taglist {
   flex-wrap: nowrap;
-}
-
-/* The details grid must be allowed to shrink inside its column. */
-.facts {
-  grid-template-columns: minmax(0, 1fr);
 }

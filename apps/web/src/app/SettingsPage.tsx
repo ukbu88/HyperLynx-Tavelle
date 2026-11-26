@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
@@ -147,34 +154,21 @@ function BusinessSettings({
       />
 
       <div className="settings">
-        <nav className="settings__nav" aria-label="Settings sections">
-          <a href="#details" className="settings__nav-link">
-            Details
-          </a>
-          <a href="#features" className="settings__nav-link">
-            Features
-          </a>
-          {business.modules.includes("portal") && (
-            <a href="#portal" className="settings__nav-link">
-              Customer portal
-            </a>
-          )}
-          {scope === "business" && business.modules.includes("sales") && (
-            <a href="#pipelines" className="settings__nav-link">
-              Pipelines
-            </a>
-          )}
-          {scope === "business" && (
-            <a href="#templates" className="settings__nav-link">
-              Onboarding templates
-            </a>
-          )}
-          {canManage && (
-            <a href="#archive" className="settings__nav-link">
-              {archived ? "Restore" : "Archive"}
-            </a>
-          )}
-        </nav>
+        <SettingsNav
+          label="Settings sections"
+          items={[
+            { id: "details", label: "Details" },
+            { id: "features", label: "Features" },
+            ...(business.modules.includes("portal")
+              ? [{ id: "portal", label: "Customer portal" }]
+              : []),
+            ...(scope === "business" && business.modules.includes("sales")
+              ? [{ id: "pipelines", label: "Pipelines" }]
+              : []),
+            ...(scope === "business" ? [{ id: "templates", label: "Onboarding templates" }] : []),
+            ...(canManage ? [{ id: "archive", label: archived ? "Restore" : "Archive" }] : []),
+          ]}
+        />
 
         <div className="settings__body">
           {!canManage && (
@@ -211,6 +205,83 @@ function BusinessSettings({
   );
 }
 
+/** The section list beside the settings. It marks the section you are reading. */
+function SettingsNav({ label, items }: { label: string; items: { id: string; label: string }[] }) {
+  const ids = items.map((i) => i.id).join(" ");
+  const [active, setActive] = useState(items[0]?.id ?? "");
+
+  useEffect(() => {
+    const list = ids.split(" ").filter(Boolean);
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const atEnd =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      // A section counts as the one you are reading once it passes a third of the way up.
+      const line = window.innerHeight * 0.33;
+      let current = list[0] ?? "";
+      for (const id of list) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= line) current = id;
+      }
+      // The last sections can be too short to ever reach the top of the screen.
+      if (atEnd && window.scrollY > 0) current = list[list.length - 1] ?? current;
+      setActive(current);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [ids]);
+
+  return (
+    <nav className="settings__nav" aria-label={label}>
+      {items.map((item) => (
+        <a
+          key={item.id}
+          href={`#${item.id}`}
+          className="settings__nav-link"
+          aria-current={active === item.id ? "true" : undefined}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/** One settings card: a heading, what it is for, then its blocks and lists. */
+function SettingsSection({
+  id,
+  title,
+  description,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} className="settings__section" aria-labelledby={`${id}-title`}>
+      <header className="settings__head">
+        <h2 id={`${id}-title`} className="settings__title">
+          {title}
+        </h2>
+        {description && <p className="settings__desc">{description}</p>}
+      </header>
+      {children}
+    </section>
+  );
+}
+
 function DetailsSection({
   business,
   canManage,
@@ -240,47 +311,51 @@ function DetailsSection({
   }
 
   return (
-    <section id="details" className="settings__section">
-      <h2 className="settings__title">Details</h2>
-      <p className="settings__desc">The name your team sees in the workspace switcher.</p>
-      <form className="form form--narrow" onSubmit={(e) => void onSubmit(e)}>
-        <Field label="Business name">
-          <input
-            type="text"
-            required
-            maxLength={120}
-            disabled={!canManage}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Field label="Type" hint="A label for how the business earns. It doesn’t limit which features you can use.">
-          <select
-            disabled={!canManage}
-            value={kind}
-            onChange={(e) => setKind(e.target.value as BusinessKind)}
-          >
-            {KINDS.map((k) => (
-              <option key={k} value={k}>
-                {kindLabel(k)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        {error && (
-          <p className="form__error" role="alert">
-            {error}
-          </p>
-        )}
-        {canManage && (
-          <div className="form__actions">
-            <button type="submit" className="btn btn--primary" disabled={saving || !dirty}>
-              {saving ? "Saving…" : "Save changes"}
-            </button>
-          </div>
-        )}
-      </form>
-    </section>
+    <SettingsSection
+      id="details"
+      title="Details"
+      description="The name your team sees in the workspace switcher."
+    >
+      <div className="settings__block">
+        <form className="form form--narrow" onSubmit={(e) => void onSubmit(e)}>
+          <Field label="Business name">
+            <input
+              type="text"
+              required
+              maxLength={120}
+              disabled={!canManage}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="Type" hint="A label for how the business earns. It doesn’t limit which features you can use.">
+            <select
+              disabled={!canManage}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as BusinessKind)}
+            >
+              {KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {kindLabel(k)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {error && (
+            <p className="form__error" role="alert">
+              {error}
+            </p>
+          )}
+          {canManage && (
+            <div className="form__actions">
+              <button type="submit" className="btn btn--primary" disabled={saving || !dirty}>
+                {saving ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          )}
+        </form>
+      </div>
+    </SettingsSection>
   );
 }
 
@@ -311,12 +386,11 @@ function FeaturesSection({
   }
 
   return (
-    <section id="features" className="settings__section">
-      <h2 className="settings__title">Features</h2>
-      <p className="settings__desc">
-        What {business.name} uses. Turning a feature off hides it and closes it for
-        this business; its records are kept.
-      </p>
+    <SettingsSection
+      id="features"
+      title="Features"
+      description={`What ${business.name} uses. Turning a feature off hides it and closes it for this business; its records are kept.`}
+    >
       <ul className="feature-list">
         {AVAILABLE.map((m) => (
           <li key={m.key} className="feature">
@@ -342,7 +416,7 @@ function FeaturesSection({
           </li>
         ))}
       </ul>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -384,49 +458,58 @@ function PortalSection({
   }
 
   return (
-    <section id="portal" className="settings__section">
-      <h2 className="settings__title">Customer portal</h2>
-      <p className="settings__desc">
-        What {business.name}’s customers see when they sign in. Who can sign in is set
-        on each customer’s record.
-      </p>
-      {error && <p className="form__error">Portal settings didn’t load. {error}</p>}
-      {!settings && !error && <span className="skeleton" style={{ width: "40%" }} />}
+    <SettingsSection
+      id="portal"
+      title="Customer portal"
+      description={`What ${business.name}’s customers see when they sign in. Who can sign in is set on each customer’s record.`}
+    >
+      {error && (
+        <div className="settings__block">
+          <p className="form__error">Portal settings didn’t load. {error}</p>
+        </div>
+      )}
+      {!settings && !error && (
+        <div className="settings__block">
+          <span className="skeleton" style={{ width: "40%" }} />
+        </div>
+      )}
       {settings && (
         <>
-          <form
-            className="form form--wide"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save({ ...settings, welcome: welcome.trim() }, "welcome", "Welcome message saved");
-            }}
-          >
-            <Field
-              label="Welcome message"
-              hint="Shown at the top of the portal. Leave empty for none."
+          <div className="settings__block">
+            <form
+              className="form form--wide"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save({ ...settings, welcome: welcome.trim() }, "welcome", "Welcome message saved");
+              }}
             >
-              <textarea
-                rows={3}
-                maxLength={600}
-                disabled={!canManage}
-                value={welcome}
-                onChange={(e) => setWelcome(e.target.value)}
-              />
-            </Field>
-            {canManage && (
-              <div className="form__actions">
-                <button
-                  type="submit"
-                  className="btn btn--primary"
-                  disabled={busy === "welcome" || welcome.trim() === settings.welcome}
-                >
-                  {busy === "welcome" ? "Saving…" : "Save message"}
-                </button>
-              </div>
-            )}
-          </form>
+              <Field
+                label="Welcome message"
+                hint="Shown at the top of the portal. Leave empty for none."
+              >
+                <textarea
+                  rows={3}
+                  maxLength={600}
+                  disabled={!canManage}
+                  value={welcome}
+                  onChange={(e) => setWelcome(e.target.value)}
+                />
+              </Field>
+              {canManage && (
+                <div className="form__actions">
+                  <button
+                    type="submit"
+                    className="btn btn--primary"
+                    disabled={busy === "welcome" || welcome.trim() === settings.welcome}
+                  >
+                    {busy === "welcome" ? "Saving…" : "Save message"}
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
 
-          <h3 className="settings__subtitle">Sections customers can see</h3>
+          <h3 className="settings__subhead">Sections customers can see</h3>
           <ul className="feature-list">
             {PORTAL_SECTIONS.map((sec) => (
               <li key={sec.key} className="feature">
@@ -451,7 +534,7 @@ function PortalSection({
           </ul>
         </>
       )}
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -492,13 +575,16 @@ function PipelinesSection({
   }
 
   return (
-    <section id="pipelines" className="settings__section">
-      <h2 className="settings__title">Pipelines</h2>
-      <p className="settings__desc">
-        The sales processes {businessName} runs and the stages each one moves through.
-        Won and lost are outcomes, so they aren’t stages.
-      </p>
-      {pipelines === null && <span className="skeleton" style={{ width: "40%" }} />}
+    <SettingsSection
+      id="pipelines"
+      title="Pipelines"
+      description={`The sales processes ${businessName} runs and the stages each one moves through. Won and lost are outcomes, so they aren’t stages.`}
+    >
+      {pipelines === null && (
+        <div className="settings__block">
+          <span className="skeleton" style={{ width: "40%" }} />
+        </div>
+      )}
       {pipelines !== null && (
         <ul className="feature-list">
           {pipelines.map((p) => (
@@ -521,20 +607,22 @@ function PipelinesSection({
         </ul>
       )}
       {canManage && (
-        <form className="form form--row form--pipeline" onSubmit={(e) => void onCreate(e)}>
-          <Field label="New pipeline" hint="Starts with the standard stages; edit them after.">
-            <input
-              type="text"
-              maxLength={80}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Automation services"
-            />
-          </Field>
-          <button type="submit" className="btn btn--ghost" disabled={busy || !newName.trim()}>
-            Create pipeline
-          </button>
-        </form>
+        <div className="settings__block">
+          <form className="form form--row form--pipeline" onSubmit={(e) => void onCreate(e)}>
+            <Field label="New pipeline" hint="Starts with the standard stages; edit them after.">
+              <input
+                type="text"
+                maxLength={80}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Automation services"
+              />
+            </Field>
+            <button type="submit" className="btn btn--ghost" disabled={busy || !newName.trim()}>
+              Create pipeline
+            </button>
+          </form>
+        </div>
       )}
 
       <SlideOver
@@ -555,7 +643,7 @@ function PipelinesSection({
           />
         )}
       </SlideOver>
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -718,15 +806,20 @@ function TemplatesSection({ businessName }: { businessName: string }) {
   }
 
   return (
-    <section id="templates" className="settings__section">
-      <h2 className="settings__title">Onboarding templates</h2>
-      <p className="settings__desc">
-        Reusable checklists for {businessName}. To make one, build the checklist on a
-        customer’s Onboarding tab and choose “Save as template”.
-      </p>
-      {templates === null && <span className="skeleton" style={{ width: "40%" }} />}
+    <SettingsSection
+      id="templates"
+      title="Onboarding templates"
+      description={`Reusable checklists for ${businessName}. To make one, build the checklist on a customer’s Onboarding tab and choose “Save as template”.`}
+    >
+      {templates === null && (
+        <div className="settings__block">
+          <span className="skeleton" style={{ width: "40%" }} />
+        </div>
+      )}
       {templates !== null && templates.length === 0 && (
-        <p className="settings__readonly">No templates yet.</p>
+        <div className="settings__block">
+          <p className="settings__empty">No templates yet.</p>
+        </div>
       )}
       {templates !== null && templates.length > 0 && (
         <ul className="feature-list">
@@ -763,7 +856,7 @@ function TemplatesSection({ businessName }: { businessName: string }) {
         onConfirm={() => void confirmRemove()}
         onCancel={() => setRemoving(null)}
       />
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -798,27 +891,31 @@ function ArchiveSection({
   }
 
   return (
-    <section id="archive" className="settings__section settings__section--danger">
-      <h2 className="settings__title">{archived ? "Restore business" : "Archive business"}</h2>
-      <p className="settings__desc">
-        {archived
+    <SettingsSection
+      id="archive"
+      title={archived ? "Restore business" : "Archive business"}
+      description={
+        archived
           ? `${business.name} is archived. Restoring it puts it back in the workspace switcher with everything intact.`
-          : `Archiving removes ${business.name} from the workspace switcher. Its customers and records are kept and you can restore it at any time.`}
-      </p>
-      {archived ? (
-        <button
-          type="button"
-          className="btn btn--ghost"
-          disabled={busy}
-          onClick={() => void setStatus("active")}
-        >
-          {busy ? "Restoring…" : `Restore ${business.name}`}
-        </button>
-      ) : (
-        <button type="button" className="btn btn--danger-ghost" onClick={() => setConfirming(true)}>
-          Archive {business.name}
-        </button>
-      )}
+          : `Archiving removes ${business.name} from the workspace switcher. Its customers and records are kept and you can restore it at any time.`
+      }
+    >
+      <div className="settings__block">
+        {archived ? (
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={busy}
+            onClick={() => void setStatus("active")}
+          >
+            {busy ? "Restoring…" : `Restore ${business.name}`}
+          </button>
+        ) : (
+          <button type="button" className="btn btn--danger-ghost" onClick={() => setConfirming(true)}>
+            Archive {business.name}
+          </button>
+        )}
+      </div>
       <ConfirmDialog
         open={confirming}
         title={`Archive ${business.name}?`}
@@ -833,7 +930,7 @@ function ArchiveSection({
         onConfirm={() => void setStatus("archived")}
         onCancel={() => setConfirming(false)}
       />
-    </section>
+    </SettingsSection>
   );
 }
 
@@ -900,80 +997,81 @@ export function PlatformPage() {
         description="Tavelle itself: creating organisations and loading sample data. Separate from any organisation’s own settings."
       />
       <div className="settings">
-        <nav className="settings__nav" aria-label="Platform sections">
-          <a href="#organisations" className="settings__nav-link">
-            Organisations
-          </a>
-          <a href="#sample-data" className="settings__nav-link">
-            Sample data
-          </a>
-        </nav>
+        <SettingsNav
+          label="Platform sections"
+          items={[
+            { id: "organisations", label: "Organisations" },
+            { id: "sample-data", label: "Sample data" },
+          ]}
+        />
         <div className="settings__body">
-          <section id="organisations" className="settings__section">
-            <h2 className="settings__title">Create an organisation</h2>
-            <p className="settings__desc">
-              Tavelle is invite-only, so organisations are created here. You become
-              its owner.
-            </p>
-            <form className="form form--row" onSubmit={(e) => void onProvision(e)}>
-              <Field label="Name">
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </Field>
-              <Field label="Short name" hint="Lowercase letters, numbers and hyphens.">
-                <input
-                  type="text"
-                  required
-                  pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
-                  minLength={2}
-                  maxLength={64}
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                />
-              </Field>
-              <button type="submit" className="btn btn--primary" disabled={busy !== null}>
-                {busy === "provision" ? "Creating…" : "Create organisation"}
-              </button>
-            </form>
-          </section>
+          <SettingsSection
+            id="organisations"
+            title="Create an organisation"
+            description="Tavelle is invite-only, so organisations are created here. You become its owner."
+          >
+            <div className="settings__block">
+              <form className="form form--row" onSubmit={(e) => void onProvision(e)}>
+                <Field label="Name">
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </Field>
+                <Field label="Short name" hint="Lowercase letters, numbers and hyphens.">
+                  <input
+                    type="text"
+                    required
+                    pattern="^[a-z0-9]+(?:-[a-z0-9]+)*$"
+                    minLength={2}
+                    maxLength={64}
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                  />
+                </Field>
+                <button type="submit" className="btn btn--primary" disabled={busy !== null}>
+                  {busy === "provision" ? "Creating…" : "Create organisation"}
+                </button>
+              </form>
+            </div>
+          </SettingsSection>
 
-          <section id="sample-data" className="settings__section">
-            <h2 className="settings__title">Sample data</h2>
-            <p className="settings__desc">
-              For local and staging environments. Both are safe to run more than
-              once and are blocked in production.
-            </p>
-            <div className="settings__actions">
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={busy !== null}
-                onClick={() =>
-                  void run("hyperlynx", seedHyperlynx, "HyperLynx businesses are set up")
-                }
-              >
-                {busy === "hyperlynx" ? "Setting up…" : "Set up HyperLynx businesses"}
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={busy !== null}
-                onClick={() => void run("demo", seedDemoOrgs, "Demo organisation added")}
-              >
-                {busy === "demo" ? "Adding…" : "Add a demo organisation"}
-              </button>
+          <SettingsSection
+            id="sample-data"
+            title="Sample data"
+            description="For local and staging environments. Both are safe to run more than once and are blocked in production."
+          >
+            <div className="settings__block">
+              <div className="settings__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void run("hyperlynx", seedHyperlynx, "HyperLynx businesses are set up")
+                  }
+                >
+                  {busy === "hyperlynx" ? "Setting up…" : "Set up HyperLynx businesses"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={busy !== null}
+                  onClick={() => void run("demo", seedDemoOrgs, "Demo organisation added")}
+                >
+                  {busy === "demo" ? "Adding…" : "Add a demo organisation"}
+                </button>
             </div>
             {error && (
               <p className="form__error" role="alert">
                 {error}
               </p>
             )}
-          </section>
+            </div>
+          </SettingsSection>
         </div>
       </div>
     </>
