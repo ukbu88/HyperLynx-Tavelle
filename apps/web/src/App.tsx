@@ -9,6 +9,7 @@ import { CustomersPage } from "./app/CustomersPage";
 import { CustomerDetailPage } from "./app/CustomerDetailPage";
 import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage";
 import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
+import { Ambient } from "./shell/Ambient";
 import { PipelinePage } from "./app/SalesPages";
 import {
   OrgBusinessesPage,
@@ -19,6 +20,7 @@ import {
 export function App() {
   return (
     <BrowserRouter>
+      <Ambient />
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/sign-in" element={<SignInPage />} />

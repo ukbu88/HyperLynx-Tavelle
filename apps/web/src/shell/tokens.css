@@ -1,36 +1,78 @@
 /**
- * HyperLynx → Tavelle design tokens
- * Source: HyperLynxFinal tokens.css (adapted for SPA workspace shell)
- * Branding hook: override --signal / --highlight per org later.
+ * HyperLynx → Tavelle design tokens.
+ *
+ * Every colour the app paints comes from a role below, and the ambient
+ * background reads the same roles. A dark theme is therefore one alternate
+ * block of values (see the stub at the end), not a rewrite of components.
  */
 
 :root {
-  /* Colour — ~90% paper / 9% ink / <1% signal */
-  --paper: #f7f7f4;
-  --canvas: var(--paper);
+  /* ——— Colour roles ——— */
+  --paper: #f7f7f4; /* the page */
   --white: #ffffff;
+  --surface: #ffffff; /* cards, tables, inputs: anything that sits above the page */
+  --sunken: #f4f4f1; /* table headers, wells: a step below a surface */
+  --canvas: var(--paper);
   --ink: #14161a;
+  --ink-hover: #2a2d33;
   --ink-2: #4a4f57;
   --ink-3: #6c717a;
-  --line: rgb(20 22 26 / 0.12);
-  --line-strong: rgb(20 22 26 / 0.24);
+  --on-ink: #f7f7f4; /* text on an ink fill */
+  --on-fill: #ffffff; /* text on a signal, danger or other strong fill */
+  --line: rgb(20 22 26 / 0.1);
+  --line-strong: rgb(20 22 26 / 0.2);
+  --wash: rgb(20 22 26 / 0.04); /* hover */
+  --wash-strong: rgb(20 22 26 / 0.07); /* pressed, selected */
+  --scrim: rgb(20 22 26 / 0.32); /* behind panels and dialogs */
+  --glass: rgb(255 255 255 / 0.6); /* frosted chrome over the ambient layer */
+  --glass-strong: rgb(255 255 255 / 0.82);
+  --glass-org: rgb(240 243 242 / 0.7);
+  --glass-platform: rgb(232 232 229 / 0.72);
+
+  /* Accent and status. Each status has a fill, a tint to sit behind text, and a text colour for that tint. */
   --signal: #e0461c;
   --highlight: #e8590c;
+  --signal-bg: rgb(224 70 28 / 0.1);
+  --signal-ink: #b23512;
+  --ok: #1f7a4d;
+  --ok-bg: rgb(31 122 77 / 0.1);
+  --ok-ink: #17603c;
   --danger: #b42318;
+  --danger-bg: rgb(180 35 24 / 0.08);
+  --neutral-bg: rgb(20 22 26 / 0.06);
+
+  /* Ambient background (light through glass). RGB triplets, 0–1, read by the shader. */
+  --ambient-shade: 0.52 0.52 0.5;
+  --ambient-light: 1 0.997 0.99;
+  --ambient-strength: 1;
 
   /* Registered Space (available; not default chrome) */
   --mist: #ebeeed;
-  --glass: #cdd5d5;
+  --glass-tone: #cdd5d5;
   --steel: #89999f;
   --slate: #52656b;
 
-  /* Type faces (wired via index.html / CSS vars) */
+  /* ——— Elevation ——— */
+  --shadow-1: 0 1px 2px rgb(20 22 26 / 0.05), 0 1px 1px rgb(20 22 26 / 0.03);
+  --shadow-2: 0 4px 14px -4px rgb(20 22 26 / 0.1), 0 1px 3px rgb(20 22 26 / 0.05);
+  --shadow-3: 0 18px 44px -14px rgb(20 22 26 / 0.26), 0 4px 10px -2px rgb(20 22 26 / 0.07);
+
+  /* ——— Type ——— */
   --font-instrument: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --font-plex-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --font-sans: var(--font-instrument);
   --font-mono: var(--font-plex-mono);
 
-  /* Type scale — compress display for app UI */
+  /* App scale: small text, generous space. 12px is the floor. */
+  --fs-xs: 0.75rem; /* 12 — meta, table headers, badges */
+  --fs-sm: 0.8125rem; /* 13 — supporting text, buttons */
+  --fs-md: 0.875rem; /* 14 — body */
+  --fs-lg: 1rem; /* 16 — section titles */
+  --fs-title: 1.375rem; /* 22 — page titles */
+  --fs-kpi: 1.75rem; /* 28 — headline figures */
+  --fs-input: 0.875rem; /* 16px on touch devices, see below */
+
+  /* Marketing / auth scale (shell.css) */
   --t-display-m: clamp(2rem, 3.6vw, 3.25rem);
   --t-title: clamp(1.375rem, 1.9vw, 1.75rem);
   --t-body-l: clamp(1.125rem, 1.35vw, 1.3125rem);
@@ -38,7 +80,7 @@
   --t-small: 0.875rem;
   --t-mono: 0.75rem;
 
-  /* Space */
+  /* ——— Space ——— */
   --s-1: 4px;
   --s-2: 8px;
   --s-3: 12px;
@@ -49,12 +91,28 @@
   --s-8: 64px;
   --gutter: clamp(16px, 4vw, 56px);
   --max: 1440px;
+  --content-max: 1440px;
   --header-h: 64px;
   --safe-top: env(safe-area-inset-top, 0px);
   --header-total: calc(var(--header-h) + var(--safe-top));
-  --radius: 2px;
+  --sidebar-w: 264px;
+  --topbar-h: 56px;
 
-  /* Motion */
+  /* Controls: compact with a mouse, full-size under a finger. */
+  --hit: 38px;
+
+  /* ——— Shape ——— */
+  --radius: 8px; /* buttons, inputs, rows */
+  --radius-lg: 12px; /* cards, panels, menus */
+  --radius-pill: 999px;
+  --radius-brand: 2px; /* the Tavelle mark and business tiles stay square */
+
+  /* ——— Breakpoint references ——— */
+  --vp-narrow: 375px;
+  --vp-medium: 768px;
+  --vp-wide: 1280px;
+
+  /* ——— Motion ——— */
   --ease-out: cubic-bezier(0.16, 0.84, 0.24, 1);
   --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-std: cubic-bezier(0.3, 0, 0.2, 1);
@@ -63,6 +121,14 @@
   --t-base: 280ms;
   --t-slow: 520ms;
   --t-arrive: 760ms;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --hit: 44px;
+    /* iOS zooms the page when a focused input is under 16px. */
+    --fs-input: 1rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -75,15 +141,13 @@
   }
 }
 
-/* App workspace additions */
-:root {
-  --surface: var(--white);
-  --ok: #1f7a4d;
-  --wash: rgb(20 22 26 / 0.04);
-  --vp-narrow: 375px;
-  --vp-medium: 768px;
-  --vp-wide: 1280px;
-  --sidebar-w: 256px;
-  --topbar-h: 56px;
-  --hit: 44px;
-}
+/*
+ * Dark theme hook. Not designed or switched on yet: this shows the shape.
+ * Setting data-theme="dark" on <html> with values here is all a dark theme needs.
+ *
+ * :root[data-theme="dark"] {
+ *   --paper: …; --surface: …; --sunken: …; --ink: …; --on-ink: …;
+ *   --line: …; --wash: …; --glass: …; --shadow-1: …;
+ *   --ambient-shade: …; --ambient-light: …;
+ * }
+ */

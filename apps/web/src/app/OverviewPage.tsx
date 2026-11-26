@@ -140,112 +140,125 @@ export function OverviewPage() {
         )}
       </dl>
 
-      {overdue.length > 0 && (
-        <section className="frame frame--attention" aria-labelledby="followups-heading">
-          <div className="frame__head">
-            <h2 id="followups-heading" className="frame__title">
-              Follow-ups due
-            </h2>
-            <Link className="link-btn" to="/app/pipeline">
-              Open pipeline
-            </Link>
-          </div>
-          <ul className="rows">
-            {overdue.slice(0, 6).map((o) => (
-              <li key={o.id}>
-                <Link
-                  className="rows__link rows__link--request"
-                  to={`/app/customers/${o.clientId}?tab=sales`}
-                >
-                  <span className="rows__stack">
-                    <span className="rows__name">{o.title}</span>
-                    <span className="rows__sub">{o.customerName}</span>
-                  </span>
-                  <span className="rows__date num">
-                    {o.nextFollowUp === todayIso() ? "Today" : `Due ${formatDate(o.nextFollowUp!)}`}
-                  </span>
-                  <Icon name="chevronRight" className="row-link__chev" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <div
+        className={
+          overdue.length > 0 || waiting.length > 0
+            ? "overview-grid overview-grid--split"
+            : "overview-grid"
+        }
+      >
+        <div className="overview-grid__main">
+          <section className="frame" aria-labelledby="recent-heading">
+            <div className="frame__head">
+              <h2 id="recent-heading" className="frame__title">
+                Recently updated customers
+              </h2>
+              <Link className="link-btn" to="/app/customers">
+                All customers
+              </Link>
+            </div>
 
-      {waiting.length > 0 && (
-        <section className="frame frame--attention" aria-labelledby="waiting-heading">
-          <div className="frame__head frame__head--plain">
-            <h2 id="waiting-heading" className="frame__title">
-              Customers waiting on a reply
-            </h2>
-          </div>
-          <ul className="rows">
-            {waiting.map((r) => (
-              <li key={r.id}>
-                <Link className="rows__link rows__link--request" to={`/app/customers/${r.clientId}?tab=requests`}>
-                  <span className="rows__stack">
-                    <span className="rows__name">{r.customerName}</span>
-                    <span className="rows__sub">
-                      {r.authorName}: {r.body}
-                    </span>
-                  </span>
-                  <span className="rows__date num">{formatDateTime(r.createdAt)}</span>
-                  <Icon name="chevronRight" className="row-link__chev" />
+            {error && (
+              <div className="frame__state">
+                <p>Customers didn’t load. {error}</p>
+                <button type="button" className="btn btn--ghost" onClick={() => void load()}>
+                  Try again
+                </button>
+              </div>
+            )}
+            {customers === null && !error && (
+              <div className="frame__state">
+                <span className="skeleton" style={{ width: "50%" }} />
+              </div>
+            )}
+            {customers !== null && customers.length === 0 && (
+              <div className="frame__state">
+                <p className="frame__state-title">No customers in {activeBusiness.name} yet</p>
+                <p>Add the first one and it will show up here.</p>
+                <Link className="btn btn--primary" to="/app/customers?new=1">
+                  <Icon name="plus" />
+                  New customer
                 </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="frame" aria-labelledby="recent-heading">
-        <div className="frame__head">
-          <h2 id="recent-heading" className="frame__title">
-            Recently updated customers
-          </h2>
-          <Link className="link-btn" to="/app/customers">
-            All customers
-          </Link>
+              </div>
+            )}
+            {latest.length > 0 && (
+              <ul className="rows">
+                {latest.map((c) => (
+                  <li key={c.id}>
+                    <Link className="rows__link" to={`/app/customers/${c.id}`}>
+                      <span className="rows__name">{c.name}</span>
+                      <StatusBadge status={c.status} />
+                      <span className="rows__date num">{formatDate(c.updatedAt)}</span>
+                      <Icon name="chevronRight" className="row-link__chev" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
+        {(overdue.length > 0 || waiting.length > 0) && (
+          <div className="overview-grid__aside">
+            {overdue.length > 0 && (
+              <section className="frame frame--attention" aria-labelledby="followups-heading">
+                <div className="frame__head">
+                  <h2 id="followups-heading" className="frame__title">
+                    Follow-ups due
+                  </h2>
+                  <Link className="link-btn" to="/app/pipeline">
+                    Open pipeline
+                  </Link>
+                </div>
+                <ul className="rows">
+                  {overdue.slice(0, 6).map((o) => (
+                    <li key={o.id}>
+                      <Link
+                        className="rows__link rows__link--request"
+                        to={`/app/customers/${o.clientId}?tab=sales`}
+                      >
+                        <span className="rows__stack">
+                          <span className="rows__name">{o.title}</span>
+                          <span className="rows__sub">{o.customerName}</span>
+                        </span>
+                        <span className="rows__date num">
+                          {o.nextFollowUp === todayIso() ? "Today" : `Due ${formatDate(o.nextFollowUp!)}`}
+                        </span>
+                        <Icon name="chevronRight" className="row-link__chev" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
-        {error && (
-          <div className="frame__state">
-            <p>Customers didn’t load. {error}</p>
-            <button type="button" className="btn btn--ghost" onClick={() => void load()}>
-              Try again
-            </button>
+            {waiting.length > 0 && (
+              <section className="frame frame--attention" aria-labelledby="waiting-heading">
+                <div className="frame__head frame__head--plain">
+                  <h2 id="waiting-heading" className="frame__title">
+                    Customers waiting on a reply
+                  </h2>
+                </div>
+                <ul className="rows">
+                  {waiting.map((r) => (
+                    <li key={r.id}>
+                      <Link className="rows__link rows__link--request" to={`/app/customers/${r.clientId}?tab=requests`}>
+                        <span className="rows__stack">
+                          <span className="rows__name">{r.customerName}</span>
+                          <span className="rows__sub">
+                            {r.authorName}: {r.body}
+                          </span>
+                        </span>
+                        <span className="rows__date num">{formatDateTime(r.createdAt)}</span>
+                        <Icon name="chevronRight" className="row-link__chev" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </div>
         )}
-        {customers === null && !error && (
-          <div className="frame__state">
-            <span className="skeleton" style={{ width: "50%" }} />
-          </div>
-        )}
-        {customers !== null && customers.length === 0 && (
-          <div className="frame__state">
-            <p className="frame__state-title">No customers in {activeBusiness.name} yet</p>
-            <p>Add the first one and it will show up here.</p>
-            <Link className="btn btn--primary" to="/app/customers?new=1">
-              <Icon name="plus" />
-              New customer
-            </Link>
-          </div>
-        )}
-        {latest.length > 0 && (
-          <ul className="rows">
-            {latest.map((c) => (
-              <li key={c.id}>
-                <Link className="rows__link" to={`/app/customers/${c.id}`}>
-                  <span className="rows__name">{c.name}</span>
-                  <StatusBadge status={c.status} />
-                  <span className="rows__date num">{formatDate(c.updatedAt)}</span>
-                  <Icon name="chevronRight" className="row-link__chev" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      </div>
     </>
   );
 }
