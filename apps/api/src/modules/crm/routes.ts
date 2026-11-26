@@ -6,6 +6,7 @@ import {
   ContactSchema,
   ContactsCreateInputSchema,
   ContactsUpdateInputSchema,
+  CustomerActivityItemSchema,
   CustomerSchema,
   CustomersCreateInputSchema,
   CustomersUpdateInputSchema,
@@ -23,13 +24,25 @@ import {
   getCustomerInTenant,
   listClientNotes,
   listContactsForCustomer,
+  deleteClientNote,
+  deleteContact,
+  listCustomerActivity,
   listCustomers,
-  setClientNoteVisibility,
+  updateClientNote,
   updateContact,
   updateCustomer,
 } from "./service.js";
 
 export const crmRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+function parseTags(raw: string): string[] {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 function serializeCustomer(row: {
   id: string;
@@ -37,6 +50,16 @@ function serializeCustomer(row: {
   businessId: string;
   name: string;
   status: string;
+  legalName: string | null;
+  customerType: string;
+  abn: string | null;
+  industry: string | null;
+  website: string | null;
+  source: string | null;
+  ownerUserId: string | null;
+  billingAddress: string | null;
+  businessAddress: string | null;
+  tags: string;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -46,6 +69,16 @@ function serializeCustomer(row: {
     businessId: row.businessId,
     name: row.name,
     status: row.status,
+    legalName: row.legalName,
+    customerType: row.customerType,
+    abn: row.abn,
+    industry: row.industry,
+    website: row.website,
+    source: row.source,
+    ownerUserId: row.ownerUserId,
+    billingAddress: row.billingAddress,
+    businessAddress: row.businessAddress,
+    tags: parseTags(row.tags),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
@@ -59,6 +92,7 @@ function serializeContact(row: {
   name: string;
   email: string | null;
   phone: string | null;
+  role: string | null;
   isPrimary: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -71,6 +105,7 @@ function serializeContact(row: {
     name: row.name,
     email: row.email,
     phone: row.phone,
+    role: row.role,
     isPrimary: row.isPrimary,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -166,8 +201,17 @@ crmRoutes.post("/customers", async (c) => {
 
   // Ignore any forged orgId/businessId in body — tenant is session/cookie derived.
   const db = getDb(c.env);
-  const customer = await createCustomer(db, tenant, parsed.data);
-  return c.json({ op: "customers.create", customer: serializeCustomer(customer) }, 201);
+  const result = await createCustomer(db, tenant, parsed.data);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "The owner has to be someone in this organisation." },
+      400,
+    );
+  }
+  return c.json(
+    { op: "customers.create", customer: serializeCustomer(result.customer) },
+    201,
+  );
 });
 
 /** Domain op: customers.get */
@@ -199,9 +243,47 @@ crmRoutes.patch("/customers/:id", async (c) => {
   }
 
   const db = getDb(c.env);
-  const customer = await updateCustomer(db, tenant, c.req.param("id"), parsed.data);
-  if (!customer) return c.json({ error: "not_found" }, 404);
-  return c.json({ op: "customers.update", customer: serializeCustomer(customer) });
+  const result = await updateCustomer(db, tenant, c.req.param("id"), parsed.data);
+  if (!result) return c.json({ error: "not_found" }, 404);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "The owner has to be someone in this organisation." },
+      400,
+    );
+  }
+  return c.json({ op: "customers.update", customer: serializeCustomer(result.customer) });
+});
+
+/** Domain op: customers.activity */
+crmRoutes.get("/customers/:id/activity", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return c.json(noBusiness(), 400);
+  if (!can(tenant.role, "client:read")) return c.json({ error: "forbidden" }, 403);
+
+  const rows = await listCustomerActivity(getDb(c.env), tenant, c.req.param("id"));
+  if (!rows) return c.json({ error: "not_found" }, 404);
+  return c.json({
+    op: "customers.activity",
+    activity: rows.map((r) => {
+      let metadata: Record<string, unknown> | null = null;
+      try {
+        metadata = r.metadata ? (JSON.parse(r.metadata) as Record<string, unknown>) : null;
+      } catch {
+        metadata = null;
+      }
+      return CustomerActivityItemSchema.parse({
+        id: r.id,
+        action: r.action,
+        entityType: r.entityType,
+        entityId: r.entityId,
+        actorName: r.actorName || r.actorEmail || null,
+        metadata,
+        createdAt: r.createdAt.toISOString(),
+      });
+    }),
+  });
 });
 
 /** Domain op: contacts.list (by customer) */
@@ -326,12 +408,33 @@ crmRoutes.patch("/client-notes/:id", async (c) => {
   }
 
   const db = getDb(c.env);
-  const note = await setClientNoteVisibility(
-    db,
-    tenant,
-    c.req.param("id"),
-    parsed.data.visibility,
-  );
+  const note = await updateClientNote(db, tenant, c.req.param("id"), parsed.data);
   if (!note) return c.json({ error: "not_found" }, 404);
-  return c.json({ op: "clientNotes.setVisibility", note: serializeClientNote(note) });
+  return c.json({ op: "clientNotes.update", note: serializeClientNote(note) });
+});
+
+/** Domain op: clientNotes.remove */
+crmRoutes.delete("/client-notes/:id", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return c.json(noBusiness(), 400);
+  if (!can(tenant.role, "client:write")) return c.json({ error: "forbidden" }, 403);
+
+  const note = await deleteClientNote(getDb(c.env), tenant, c.req.param("id"));
+  if (!note) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: "clientNotes.remove", id: note.id });
+});
+
+/** Domain op: contacts.remove */
+crmRoutes.delete("/contacts/:id", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return c.json(noBusiness(), 400);
+  if (!can(tenant.role, "client:write")) return c.json({ error: "forbidden" }, 403);
+
+  const contact = await deleteContact(getDb(c.env), tenant, c.req.param("id"));
+  if (!contact) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: "contacts.remove", id: contact.id });
 });

@@ -1,0 +1,395 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import type { ClientNote, CustomerActivityItem } from "@tavelle/contracts";
+import {
+  createClientNote,
+  deleteClientNote,
+  listClientNotes,
+  listCustomerActivity,
+  setClientNoteVisibility,
+  updateClientNote,
+} from "../lib/api";
+import { useWorkspace } from "./AppLayout";
+import { ConfirmDialog, formatDateTime } from "./ui";
+
+/**
+ * A readable sentence for one recorded event. Notes are a different kind of
+ * thing (something a person wrote) and are rendered separately, so a note being
+ * created is not repeated here.
+ */
+export function describeActivity(item: CustomerActivityItem): string | null {
+  const m = item.metadata ?? {};
+  const text = (key: string) => (typeof m[key] === "string" ? (m[key] as string) : "");
+  const named = (prefix: string, key = "name") => (text(key) ? `${prefix}: ${text(key)}` : prefix);
+
+  switch (item.action) {
+    case "clientNotes.create":
+      return null;
+    case "customers.create":
+      return "Customer record created";
+    case "customers.update": {
+      if (text("status") === "archived") return "Customer archived";
+      if (text("previousStatus") === "archived") return "Customer restored from the archive";
+      if (text("status")) return `Status changed to ${text("status")}`;
+      return "Customer details updated";
+    }
+    case "contacts.create":
+      return named("Contact added");
+    case "contacts.update":
+      return named("Contact updated");
+    case "contacts.remove":
+      return named("Contact removed");
+    case "clientNotes.update":
+      return "A note was edited";
+    case "clientNotes.remove":
+      return m.wasShared ? "A shared note was deleted" : "A note was deleted";
+    case "clientNotes.setVisibility":
+      return text("visibility") === "customer"
+        ? "A note was shared with the customer"
+        : "A note was made internal again";
+    case "portal.access.invite":
+      return named("Portal invite created for").replace(": ", " ");
+    case "portal.access.setStatus":
+      return `Portal access ${text("status") === "suspended" ? "suspended" : "restored"}${text("name") ? ` for ${text("name")}` : ""}`;
+    case "portal.access.remove":
+      return `Portal access removed${text("name") ? ` for ${text("name")}` : ""}`;
+    case "onboarding.steps.create":
+      return named("Onboarding step added", "title");
+    case "onboarding.steps.update":
+      return named(
+        text("status") === "done" ? "Onboarding step completed" : "Onboarding step reopened",
+        "title",
+      );
+    case "onboarding.steps.remove":
+      return named("Onboarding step removed", "title");
+    case "onboarding.applyTemplate":
+      return "Onboarding steps added from a template";
+    case "onboarding.steps.customerComplete":
+      return named("Customer completed a step", "title");
+    case "onboarding.steps.customerUpload":
+      return text("fileName")
+        ? `Customer uploaded ${text("fileName")}`
+        : "Customer uploaded a file";
+    case "requests.customerCreate":
+      return "Customer sent a request";
+    case "requests.reply":
+      return "A request was answered";
+    case "requests.setStatus":
+      return text("status") === "closed" ? "A request was closed" : "A request was reopened";
+    default:
+      return item.action;
+  }
+}
+
+type Entry =
+  | { kind: "note"; at: string; note: ClientNote }
+  | { kind: "event"; at: string; event: CustomerActivityItem; text: string };
+
+/** Notes people wrote and events the system recorded, in one history, kept visibly distinct. */
+export function TimelineTab({
+  customerId,
+  customerName,
+  canShare,
+  onCount,
+}: {
+  customerId: string;
+  customerName: string;
+  /** Client portal is on for this business, so notes can be shared with the customer. */
+  canShare: boolean;
+  onCount: (n: number) => void;
+}) {
+  const { notify } = useWorkspace();
+  const [notes, setNotes] = useState<ClientNote[] | null>(null);
+  const [events, setEvents] = useState<CustomerActivityItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [show, setShow] = useState<"all" | "notes">("all");
+  const [body, setBody] = useState("");
+  const [share, setShare] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const [removing, setRemoving] = useState<ClientNote | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    const [notesRes, activityRes] = await Promise.all([
+      listClientNotes(customerId),
+      listCustomerActivity(customerId),
+    ]);
+    if (!notesRes.ok) return setError(notesRes.error);
+    setNotes(notesRes.data.notes);
+    onCount(notesRes.data.notes.length);
+    if (activityRes.ok) setEvents(activityRes.data.activity);
+  }, [customerId, onCount]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const entries = useMemo<Entry[]>(() => {
+    const out: Entry[] = (notes ?? []).map((note) => ({ kind: "note", at: note.createdAt, note }));
+    if (show === "all") {
+      for (const event of events) {
+        const text = describeActivity(event);
+        if (text) out.push({ kind: "event", at: event.createdAt, event, text });
+      }
+    }
+    return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  }, [notes, events, show]);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!body.trim()) return;
+    setSaving(true);
+    setSaveError(null);
+    const res = await createClientNote({
+      clientId: customerId,
+      body: body.trim(),
+      visibility: canShare && share ? "customer" : "internal",
+    });
+    setSaving(false);
+    if (!res.ok) return setSaveError(`The note wasn’t saved. ${res.error}`);
+    setBody("");
+    setShare(false);
+    await load();
+  }
+
+  async function toggleShared(note: ClientNote) {
+    const next = note.visibility === "customer" ? "internal" : "customer";
+    setBusyId(note.id);
+    const res = await setClientNoteVisibility(note.id, next);
+    setBusyId(null);
+    if (!res.ok) return notify(`The note wasn’t changed. ${res.error}`, "error");
+    notify(
+      next === "customer"
+        ? `Shared with ${customerName} in their portal`
+        : `No longer shared with ${customerName}`,
+    );
+    await load();
+  }
+
+  async function saveEdit() {
+    if (!editing || !editing.body.trim()) return;
+    setBusyId(editing.id);
+    const res = await updateClientNote(editing.id, editing.body.trim());
+    setBusyId(null);
+    if (!res.ok) return notify(`The note wasn’t saved. ${res.error}`, "error");
+    setEditing(null);
+    await load();
+  }
+
+  async function confirmRemove() {
+    if (!removing) return;
+    setBusyId(removing.id);
+    const res = await deleteClientNote(removing.id);
+    setBusyId(null);
+    setRemoving(null);
+    if (!res.ok) return notify(`The note wasn’t deleted. ${res.error}`, "error");
+    notify("Note deleted");
+    await load();
+  }
+
+  return (
+    <div className="stack">
+      <form className="composer" onSubmit={(e) => void onSubmit(e)}>
+        <label className="field">
+          <span className="field__label">Add a note</span>
+          <textarea
+            rows={3}
+            maxLength={4000}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            placeholder="Call summary, next step, anything worth remembering"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+        </label>
+        {saveError && (
+          <p className="form__error" role="alert">
+            {saveError}
+          </p>
+        )}
+        <div className="composer__actions">
+          {canShare && (
+            <label className="check composer__share">
+              <input
+                type="checkbox"
+                checked={share}
+                onChange={(e) => setShare(e.target.checked)}
+              />
+              <span>Share with {customerName} in their portal</span>
+            </label>
+          )}
+          <button type="submit" className="btn btn--primary" disabled={saving || !body.trim()}>
+            {saving ? "Saving…" : "Save note"}
+          </button>
+        </div>
+      </form>
+
+      <div className="views views--inline" role="group" aria-label="Show in timeline">
+        <button
+          type="button"
+          aria-pressed={show === "all"}
+          className={show === "all" ? "view view--active" : "view"}
+          onClick={() => setShow("all")}
+        >
+          Everything
+        </button>
+        <button
+          type="button"
+          aria-pressed={show === "notes"}
+          className={show === "notes" ? "view view--active" : "view"}
+          onClick={() => setShow("notes")}
+        >
+          Notes only
+        </button>
+      </div>
+
+      <section className="frame" aria-label="Timeline">
+        {error && (
+          <div className="frame__state">
+            <p>The timeline didn’t load. {error}</p>
+            <button type="button" className="btn btn--ghost" onClick={() => void load()}>
+              Try again
+            </button>
+          </div>
+        )}
+        {notes === null && !error && (
+          <div className="frame__state">
+            <span className="skeleton" style={{ width: "55%" }} />
+          </div>
+        )}
+        {notes !== null && entries.length === 0 && (
+          <div className="frame__state">
+            <p className="frame__state-title">Nothing here yet</p>
+            <p>Notes you save and changes to this customer build up a history here.</p>
+          </div>
+        )}
+        {entries.length > 0 && (
+          <ol className="timeline">
+            {entries.map((entry) =>
+              entry.kind === "event" ? (
+                <li key={`e-${entry.event.id}`} className="timeline__item timeline__item--event">
+                  <time className="timeline__time num" dateTime={entry.at}>
+                    {formatDateTime(entry.at)}
+                  </time>
+                  <p className="timeline__event">
+                    {entry.text}
+                    {entry.event.actorName && (
+                      <span className="timeline__actor"> · {entry.event.actorName}</span>
+                    )}
+                  </p>
+                </li>
+              ) : (
+                <li key={`n-${entry.note.id}`} className="timeline__item">
+                  <time className="timeline__time num" dateTime={entry.at}>
+                    {formatDateTime(entry.at)}
+                  </time>
+                  <div className="timeline__content">
+                    {editing?.id === entry.note.id ? (
+                      <div className="timeline__edit">
+                        <label className="field">
+                          <span className="field__label">Edit note</span>
+                          <textarea
+                            rows={3}
+                            maxLength={4000}
+                            value={editing.body}
+                            autoFocus
+                            onChange={(e) => setEditing({ id: editing.id, body: e.target.value })}
+                          />
+                        </label>
+                        <div className="request__actions">
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            disabled={busyId === entry.note.id || !editing.body.trim()}
+                            onClick={() => void saveEdit()}
+                          >
+                            Save note
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => setEditing(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="timeline__body">{entry.note.body}</p>
+                        <div className="timeline__meta">
+                          {canShare && (
+                            <span
+                              className={
+                                entry.note.visibility === "customer"
+                                  ? "tag tag--shared"
+                                  : "tag tag--internal"
+                              }
+                            >
+                              {entry.note.visibility === "customer"
+                                ? "Shared with customer"
+                                : "Internal only"}
+                            </span>
+                          )}
+                          {canShare && (
+                            <button
+                              type="button"
+                              className="link-btn link-btn--sm"
+                              disabled={busyId === entry.note.id}
+                              onClick={() => void toggleShared(entry.note)}
+                            >
+                              {entry.note.visibility === "customer"
+                                ? "Stop sharing"
+                                : "Share with customer"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="link-btn link-btn--sm"
+                            onClick={() => setEditing({ id: entry.note.id, body: entry.note.body })}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="link-btn link-btn--sm link-btn--danger"
+                            onClick={() => setRemoving(entry.note)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ),
+            )}
+          </ol>
+        )}
+      </section>
+
+      <ConfirmDialog
+        open={removing !== null}
+        title="Delete this note?"
+        body={
+          <p>
+            The note is removed for good
+            {removing?.visibility === "customer"
+              ? `, including from ${customerName}’s portal.`
+              : "."}{" "}
+            The timeline keeps a line saying a note was deleted, without its text.
+          </p>
+        }
+        confirmLabel="Delete note"
+        busy={busyId === removing?.id}
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setRemoving(null)}
+      />
+    </div>
+  );
+}

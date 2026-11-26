@@ -1,45 +1,38 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type {
-  ClientNote,
-  Contact,
-  Customer,
-  CustomerStatus,
-} from "@tavelle/contracts";
+import type { Contact, Customer } from "@tavelle/contracts";
 import {
-  createClientNote,
   createContact,
+  deleteContact,
   getCustomer,
-  listClientNotes,
   listContacts,
-  setClientNoteVisibility,
+  listMembers,
+  openRequestCounts,
   updateContact,
-  updateCustomer,
 } from "../lib/api";
-import { openRequestCounts } from "../lib/api";
+import { CustomerEditForm, CustomerFacts } from "./CustomerEditForm";
+import { TimelineTab } from "./CustomerTimelineTab";
 import { CustomerPortalTab } from "./CustomerPortalTab";
 import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
+  ConfirmDialog,
   Field,
   Icon,
   PageHeader,
   SlideOver,
   StatusBadge,
   formatDate,
-  formatDateTime,
-  statusLabel,
 } from "./ui";
 
 type Tab = "notes" | "contacts" | "onboarding" | "requests" | "portal";
 const TAB_LABEL: Record<Tab, string> = {
-  notes: "Notes",
+  notes: "Timeline",
   contacts: "Contacts",
   onboarding: "Onboarding",
   requests: "Requests",
   portal: "Portal access",
 };
-const STATUSES: CustomerStatus[] = ["active", "inactive", "archived"];
 
 export function CustomerDetailPage() {
   const { id = "" } = useParams();
@@ -55,6 +48,21 @@ export function CustomerDetailPage() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [ownerName, setOwnerName] = useState<string | null>(null);
+  const ownerUserId = customer?.ownerUserId ?? null;
+
+  useEffect(() => {
+    if (!ownerUserId) return setOwnerName(null);
+    let cancelled = false;
+    void listMembers().then((res) => {
+      if (cancelled || !res.ok) return;
+      const owner = res.data.members.find((m) => m.userId === ownerUserId);
+      setOwnerName(owner ? owner.name || owner.email : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerUserId]);
   const [counts, setCounts] = useState<Partial<Record<Tab, number>>>({});
 
   const load = useCallback(async () => {
@@ -170,6 +178,8 @@ export function CustomerDetailPage() {
         }
       />
 
+      <CustomerFacts customer={customer} ownerName={ownerName} />
+
       <div className="tabs" role="tablist" aria-label="Customer sections">
         {tabs.map((t) => (
           <button
@@ -194,7 +204,7 @@ export function CustomerDetailPage() {
 
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tabpanel">
         {tab === "notes" && (
-          <NotesTab
+          <TimelineTab
             customerId={customer.id}
             customerName={customer.name}
             canShare={hasPortal}
@@ -228,7 +238,7 @@ export function CustomerDetailPage() {
       </div>
 
       <SlideOver open={editing} title="Edit customer" onClose={() => setEditing(false)}>
-        <EditCustomerForm
+        <CustomerEditForm
           customer={customer}
           onCancel={() => setEditing(false)}
           onSaved={(next) => {
@@ -239,180 +249,6 @@ export function CustomerDetailPage() {
         />
       </SlideOver>
     </>
-  );
-}
-
-/* ——— Notes ——— */
-
-function NotesTab({
-  customerId,
-  customerName,
-  canShare,
-  onCount,
-}: {
-  customerId: string;
-  customerName: string;
-  /** Client portal is on for this business, so notes can be shared with the customer. */
-  canShare: boolean;
-  onCount: (n: number) => void;
-}) {
-  const { notify } = useWorkspace();
-  const [share, setShare] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [notes, setNotes] = useState<ClientNote[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [body, setBody] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listClientNotes(customerId);
-    if (res.ok) {
-      const sorted = [...res.data.notes].sort((a, b) =>
-        a.createdAt < b.createdAt ? 1 : -1,
-      );
-      setNotes(sorted);
-      onCount(sorted.length);
-    } else setError(res.error);
-  }, [customerId, onCount]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!body.trim()) return;
-    setSaving(true);
-    setSaveError(null);
-    const res = await createClientNote({
-      clientId: customerId,
-      body: body.trim(),
-      visibility: canShare && share ? "customer" : "internal",
-    });
-    setSaving(false);
-    if (!res.ok) {
-      setSaveError(`The note wasn’t saved. ${res.error}`);
-      return;
-    }
-    setBody("");
-    setShare(false);
-    await load();
-  }
-
-  async function toggleShared(note: ClientNote) {
-    const next = note.visibility === "customer" ? "internal" : "customer";
-    setBusyId(note.id);
-    const res = await setClientNoteVisibility(note.id, next);
-    setBusyId(null);
-    if (!res.ok) {
-      notify(`The note wasn’t changed. ${res.error}`, "error");
-      return;
-    }
-    notify(
-      next === "customer"
-        ? `Shared with ${customerName} in their portal`
-        : `No longer shared with ${customerName}`,
-    );
-    await load();
-  }
-
-  return (
-    <div className="stack">
-      <form className="composer" onSubmit={(e) => void onSubmit(e)}>
-        <label className="field">
-          <span className="field__label">Add a note</span>
-          <textarea
-            rows={3}
-            maxLength={4000}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="Call summary, next step, anything worth remembering"
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-        </label>
-        {saveError && (
-          <p className="form__error" role="alert">
-            {saveError}
-          </p>
-        )}
-        <div className="composer__actions">
-          {canShare && (
-            <label className="check composer__share">
-              <input
-                type="checkbox"
-                checked={share}
-                onChange={(e) => setShare(e.target.checked)}
-              />
-              <span>Share with {customerName} in their portal</span>
-            </label>
-          )}
-          <button type="submit" className="btn btn--primary" disabled={saving || !body.trim()}>
-            {saving ? "Saving…" : "Save note"}
-          </button>
-        </div>
-      </form>
-
-      <section className="frame" aria-label="Notes">
-        {error && (
-          <div className="frame__state">
-            <p>Notes didn’t load. {error}</p>
-            <button type="button" className="btn btn--ghost" onClick={() => void load()}>
-              Try again
-            </button>
-          </div>
-        )}
-        {notes === null && !error && (
-          <div className="frame__state">
-            <span className="skeleton" style={{ width: "55%" }} />
-          </div>
-        )}
-        {notes !== null && notes.length === 0 && (
-          <div className="frame__state">
-            <p className="frame__state-title">No notes yet</p>
-            <p>Notes you save appear here, newest first.</p>
-          </div>
-        )}
-        {notes !== null && notes.length > 0 && (
-          <ol className="timeline">
-            {notes.map((n) => (
-              <li key={n.id} className="timeline__item">
-                <time className="timeline__time num" dateTime={n.createdAt}>
-                  {formatDateTime(n.createdAt)}
-                </time>
-                <div className="timeline__content">
-                  <p className="timeline__body">{n.body}</p>
-                  {canShare && (
-                    <div className="timeline__meta">
-                      <span
-                        className={
-                          n.visibility === "customer" ? "tag tag--shared" : "tag tag--internal"
-                        }
-                      >
-                        {n.visibility === "customer" ? "Shared with customer" : "Internal only"}
-                      </span>
-                      <button
-                        type="button"
-                        className="link-btn link-btn--sm"
-                        disabled={busyId === n.id}
-                        onClick={() => void toggleShared(n)}
-                      >
-                        {n.visibility === "customer" ? "Stop sharing" : "Share with customer"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-    </div>
   );
 }
 
@@ -431,7 +267,21 @@ function ContactsTab({
   const [contacts, setContacts] = useState<Contact[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [editingContact, setEditingContact] = useState<Contact | null>(null);
+  const [removing, setRemoving] = useState<Contact | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function confirmRemove() {
+    if (!removing) return;
+    setBusyId(removing.id);
+    const res = await deleteContact(removing.id);
+    setBusyId(null);
+    const name = removing.name;
+    setRemoving(null);
+    if (!res.ok) return notify(`${name} wasn’t removed. ${res.error}`, "error");
+    notify(`${name} removed`);
+    await load();
+  }
 
   const load = useCallback(async () => {
     setError(null);
@@ -500,6 +350,7 @@ function ContactsTab({
                     {ct.name}
                     {ct.isPrimary && <span className="tag">Primary</span>}
                   </span>
+                  {ct.role && <span className="contact__sub">{ct.role}</span>}
                   <span className="contact__links">
                     {ct.email && (
                       <a className="contact__link" href={`mailto:${ct.email}`}>
@@ -518,16 +369,32 @@ function ContactsTab({
                     )}
                   </span>
                 </div>
-                {!ct.isPrimary && (
+                <div className="contact__actions">
+                  {!ct.isPrimary && (
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={busyId === ct.id}
+                      onClick={() => void makePrimary(ct)}
+                    >
+                      Make primary
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn--ghost btn--sm"
-                    disabled={busyId === ct.id}
-                    onClick={() => void makePrimary(ct)}
+                    onClick={() => setEditingContact(ct)}
                   >
-                    Make primary
+                    Edit
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className="btn btn--danger-ghost btn--sm"
+                    onClick={() => setRemoving(ct)}
+                  >
+                    Remove
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -535,7 +402,7 @@ function ContactsTab({
       </section>
 
       <SlideOver open={adding} title="Add contact" onClose={() => setAdding(false)}>
-        <AddContactForm
+        <ContactForm
           customerId={customerId}
           firstContact={contacts !== null && contacts.length === 0}
           onCancel={() => setAdding(false)}
@@ -546,25 +413,65 @@ function ContactsTab({
           }}
         />
       </SlideOver>
+
+      <SlideOver
+        open={editingContact !== null}
+        title="Edit contact"
+        onClose={() => setEditingContact(null)}
+      >
+        {editingContact && (
+          <ContactForm
+            key={editingContact.id}
+            customerId={customerId}
+            contact={editingContact}
+            firstContact={false}
+            onCancel={() => setEditingContact(null)}
+            onSaved={async (contact) => {
+              setEditingContact(null);
+              notify(`${contact.name} saved`);
+              await load();
+            }}
+          />
+        )}
+      </SlideOver>
+
+      <ConfirmDialog
+        open={removing !== null}
+        title={`Remove ${removing?.name ?? ""}?`}
+        body={
+          <p>
+            They leave {customerName}’s contacts. If they have a portal login, it keeps
+            working until you remove it on the Portal access tab.
+          </p>
+        }
+        confirmLabel={`Remove ${removing?.name ?? ""}`}
+        busy={busyId === removing?.id}
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setRemoving(null)}
+      />
     </div>
   );
 }
 
-function AddContactForm({
+/** Add a contact, or edit one when `contact` is given. */
+function ContactForm({
   customerId,
+  contact,
   firstContact,
   onCancel,
   onSaved,
 }: {
   customerId: string;
+  contact?: Contact;
   firstContact: boolean;
   onCancel: () => void;
   onSaved: (contact: Contact) => void | Promise<void>;
 }) {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [isPrimary, setIsPrimary] = useState(firstContact);
+  const [name, setName] = useState(contact?.name ?? "");
+  const [role, setRole] = useState(contact?.role ?? "");
+  const [email, setEmail] = useState(contact?.email ?? "");
+  const [phone, setPhone] = useState(contact?.phone ?? "");
+  const [isPrimary, setIsPrimary] = useState(contact ? contact.isPrimary : firstContact);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -572,16 +479,22 @@ function AddContactForm({
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const res = await createContact({
-      clientId: customerId,
+    const fields = {
       name: name.trim(),
+      role: role.trim() || null,
       email: email.trim() || null,
       phone: phone.trim() || null,
-      isPrimary,
-    });
+    };
+    const res = contact
+      ? await updateContact(contact.id, {
+          ...fields,
+          // Primary can be given here but only taken away by choosing someone else.
+          ...(isPrimary && !contact.isPrimary ? { isPrimary: true } : {}),
+        })
+      : await createContact({ clientId: customerId, ...fields, isPrimary });
     setSaving(false);
     if (!res.ok) {
-      setError(`The contact wasn’t added. ${res.error}`);
+      setError(`The contact wasn’t ${contact ? "saved" : "added"}. ${res.error}`);
       return;
     }
     await onSaved(res.data.contact);
@@ -594,10 +507,18 @@ function AddContactForm({
           type="text"
           required
           maxLength={200}
-          autoFocus
           autoComplete="off"
           value={name}
           onChange={(e) => setName(e.target.value)}
+        />
+      </Field>
+      <Field label="Role" hint="What they do there, such as Owner or Office manager.">
+        <input
+          type="text"
+          maxLength={120}
+          autoComplete="off"
+          value={role}
+          onChange={(e) => setRole(e.target.value)}
         />
       </Field>
       <Field label="Email">
@@ -621,9 +542,13 @@ function AddContactForm({
         <input
           type="checkbox"
           checked={isPrimary}
+          disabled={Boolean(contact?.isPrimary)}
           onChange={(e) => setIsPrimary(e.target.checked)}
         />
-        <span>Primary contact for this customer</span>
+        <span>
+          Primary contact for this customer
+          {contact?.isPrimary ? " (make someone else primary to change this)" : ""}
+        </span>
       </label>
       {error && (
         <p className="form__error" role="alert">
@@ -632,71 +557,7 @@ function AddContactForm({
       )}
       <div className="form__actions">
         <button type="submit" className="btn btn--primary" disabled={saving}>
-          {saving ? "Adding…" : "Add contact"}
-        </button>
-        <button type="button" className="btn btn--ghost" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function EditCustomerForm({
-  customer,
-  onCancel,
-  onSaved,
-}: {
-  customer: Customer;
-  onCancel: () => void;
-  onSaved: (customer: Customer) => void;
-}) {
-  const [name, setName] = useState(customer.name);
-  const [status, setStatus] = useState<CustomerStatus>(customer.status);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    const res = await updateCustomer(customer.id, { name: name.trim(), status });
-    setSaving(false);
-    if (!res.ok) {
-      setError(`The customer wasn’t saved. ${res.error}`);
-      return;
-    }
-    onSaved(res.data.customer);
-  }
-
-  return (
-    <form className="form" onSubmit={(e) => void onSubmit(e)}>
-      <Field label="Customer name">
-        <input
-          type="text"
-          required
-          maxLength={200}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-      <Field label="Status" hint="Archiving keeps the record and marks it as no longer current.">
-        <select value={status} onChange={(e) => setStatus(e.target.value as CustomerStatus)}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {statusLabel(s)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {error && (
-        <p className="form__error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="form__actions">
-        <button type="submit" className="btn btn--primary" disabled={saving}>
-          {saving ? "Saving…" : "Save customer"}
+          {saving ? "Saving…" : contact ? "Save contact" : "Add contact"}
         </button>
         <button type="button" className="btn btn--ghost" onClick={onCancel}>
           Cancel

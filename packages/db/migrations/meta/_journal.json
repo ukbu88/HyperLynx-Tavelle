@@ -57,6 +57,13 @@
       "when": 1795674343058,
       "tag": "0007_abandoned_randall",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795676123399,
+      "tag": "0008_fancy_spitfire",
+      "breakpoints": true
     }
   ]
 }

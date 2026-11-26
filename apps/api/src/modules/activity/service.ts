@@ -30,3 +30,26 @@ export async function recordActivity(
   });
   return { id, createdAt: now };
 }
+
+/**
+ * For actions taken by a customer in their portal: there is no staff
+ * TenantContext, so the scope is passed explicitly from their verified account.
+ */
+export async function recordCustomerActivity(
+  db: TavelleDb,
+  scope: { orgId: string; businessId: string; clientId: string },
+  actorUserId: string,
+  input: Omit<RecordActivityInput, "metadata"> & { metadata?: Record<string, unknown> },
+) {
+  await db.insert(activityEvents).values({
+    id: newId(),
+    orgId: scope.orgId,
+    businessId: scope.businessId,
+    actorUserId,
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    metadata: JSON.stringify({ ...input.metadata, clientId: scope.clientId, byCustomer: true }),
+    createdAt: new Date(),
+  });
+}

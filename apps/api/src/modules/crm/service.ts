@@ -1,8 +1,11 @@
-import { and, desc, eq, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import {
+  activityEvents,
   clientNotes,
   clients,
   contacts,
+  memberships,
+  user,
   type TavelleDb,
 } from "@tavelle/db";
 import type {
@@ -67,12 +70,47 @@ export async function getCustomerInTenant(
     .get();
 }
 
+/** Detail columns present in an input, mapped to their stored form. */
+function detailPatch(input: CustomersCreateInput | CustomersUpdateInput) {
+  return {
+    ...(input.legalName !== undefined ? { legalName: input.legalName } : {}),
+    ...(input.customerType !== undefined ? { customerType: input.customerType } : {}),
+    ...(input.abn !== undefined ? { abn: input.abn } : {}),
+    ...(input.industry !== undefined ? { industry: input.industry } : {}),
+    ...(input.website !== undefined ? { website: input.website } : {}),
+    ...(input.source !== undefined ? { source: input.source } : {}),
+    ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
+    ...(input.billingAddress !== undefined ? { billingAddress: input.billingAddress } : {}),
+    ...(input.businessAddress !== undefined ? { businessAddress: input.businessAddress } : {}),
+    ...(input.tags !== undefined ? { tags: JSON.stringify(input.tags) } : {}),
+  };
+}
+
+/** An owner must be an active member of the organisation — never trust the id alone. */
+async function ownerIsMember(db: TavelleDb, orgId: string, userId: string) {
+  const row = await db
+    .select({ id: memberships.id })
+    .from(memberships)
+    .where(
+      and(
+        eq(memberships.orgId, orgId),
+        eq(memberships.userId, userId),
+        eq(memberships.status, "active"),
+      ),
+    )
+    .get();
+  return Boolean(row);
+}
+
 /** Domain op: customers.create — orgId + businessId always from TenantContext. */
 export async function createCustomer(
   db: TavelleDb,
   tenant: BusinessTenantContext,
   input: CustomersCreateInput,
 ) {
+  if (input.ownerUserId && !(await ownerIsMember(db, tenant.orgId, input.ownerUserId))) {
+    return { error: "owner_not_member" as const };
+  }
   const id = newId();
   const now = new Date();
   await db.insert(clients).values({
@@ -81,6 +119,7 @@ export async function createCustomer(
     businessId: tenant.businessId,
     name: input.name,
     status: input.status,
+    ...detailPatch(input),
     createdAt: now,
     updatedAt: now,
   });
@@ -92,15 +131,9 @@ export async function createCustomer(
     metadata: { name: input.name, status: input.status },
   });
 
-  return {
-    id,
-    orgId: tenant.orgId,
-    businessId: tenant.businessId,
-    name: input.name,
-    status: input.status,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const customer = await getCustomerInTenant(db, tenant, id);
+  if (!customer) throw new Error("customer missing after insert");
+  return { customer };
 }
 
 /** Domain op: customers.update */
@@ -112,17 +145,19 @@ export async function updateCustomer(
 ) {
   const existing = await getCustomerInTenant(db, tenant, customerId);
   if (!existing) return null;
+  if (input.ownerUserId && !(await ownerIsMember(db, tenant.orgId, input.ownerUserId))) {
+    return { error: "owner_not_member" as const };
+  }
 
-  const now = new Date();
-  const next = {
-    name: input.name ?? existing.name,
-    status: input.status ?? existing.status,
-    updatedAt: now,
+  const patch = {
+    ...(input.name !== undefined ? { name: input.name } : {}),
+    ...(input.status !== undefined ? { status: input.status } : {}),
+    ...detailPatch(input),
   };
 
   await db
     .update(clients)
-    .set(next)
+    .set({ ...patch, updatedAt: new Date() })
     .where(
       and(
         eq(clients.id, customerId),
@@ -136,20 +171,53 @@ export async function updateCustomer(
     entityType: "customer",
     entityId: customerId,
     metadata: {
-      name: next.name,
-      status: next.status,
+      // What changed, not the values: enough for a readable history.
+      changed: Object.keys(patch),
+      ...(input.status !== undefined && input.status !== existing.status
+        ? { status: input.status, previousStatus: existing.status }
+        : {}),
     },
   });
 
-  return {
-    id: existing.id,
-    orgId: existing.orgId,
-    businessId: existing.businessId,
-    name: next.name,
-    status: next.status,
-    createdAt: existing.createdAt,
-    updatedAt: now,
-  };
+  const customer = await getCustomerInTenant(db, tenant, customerId);
+  if (!customer) return null;
+  return { customer };
+}
+
+/** Domain op: customers.activity — everything recorded against this customer, newest first. */
+export async function listCustomerActivity(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  customerId: string,
+) {
+  const customer = await getCustomerInTenant(db, tenant, customerId);
+  if (!customer) return null;
+  return db
+    .select({
+      id: activityEvents.id,
+      action: activityEvents.action,
+      entityType: activityEvents.entityType,
+      entityId: activityEvents.entityId,
+      metadata: activityEvents.metadata,
+      createdAt: activityEvents.createdAt,
+      actorName: user.name,
+      actorEmail: user.email,
+    })
+    .from(activityEvents)
+    .leftJoin(user, eq(user.id, activityEvents.actorUserId))
+    .where(
+      and(
+        eq(activityEvents.orgId, tenant.orgId),
+        eq(activityEvents.businessId, tenant.businessId),
+        or(
+          and(eq(activityEvents.entityType, "customer"), eq(activityEvents.entityId, customerId)),
+          sql`json_extract(${activityEvents.metadata}, '$.clientId') = ${customerId}`,
+        ),
+      ),
+    )
+    .orderBy(desc(activityEvents.createdAt))
+    .limit(200)
+    .all();
 }
 
 export async function listContactsForCustomer(
@@ -218,6 +286,7 @@ export async function createContact(
     name: input.name,
     email: input.email ?? null,
     phone: input.phone ?? null,
+    role: input.role ?? null,
     isPrimary,
     createdAt: now,
     updatedAt: now,
@@ -267,6 +336,7 @@ export async function createContact(
       name: input.name,
       email: input.email ?? null,
       phone: input.phone ?? null,
+      role: input.role ?? null,
       isPrimary,
       createdAt: now,
       updatedAt: now,
@@ -292,6 +362,7 @@ export async function updateContact(
     name: input.name ?? existing.name,
     email: input.email === undefined ? existing.email : input.email,
     phone: input.phone === undefined ? existing.phone : input.phone,
+    role: input.role === undefined ? existing.role : input.role,
     isPrimary:
       input.isPrimary === undefined ? existing.isPrimary : input.isPrimary,
     updatedAt: now,
@@ -353,6 +424,7 @@ export async function updateContact(
       name: next.name,
       email: next.email,
       phone: next.phone,
+      role: next.role,
       isPrimary: next.isPrimary,
       createdAt: existing.createdAt,
       updatedAt: now,
@@ -426,14 +498,8 @@ export async function createClientNote(
   };
 }
 
-/** Domain op: clientNotes.setVisibility — share a note with the customer, or take it back. */
-export async function setClientNoteVisibility(
-  db: TavelleDb,
-  tenant: BusinessTenantContext,
-  noteId: string,
-  visibility: "internal" | "customer",
-) {
-  const note = await db
+async function getNoteInTenant(db: TavelleDb, tenant: BusinessTenantContext, noteId: string) {
+  return db
     .select()
     .from(clientNotes)
     .where(
@@ -444,16 +510,79 @@ export async function setClientNoteVisibility(
       ),
     )
     .get();
+}
+
+/**
+ * Domain ops: clientNotes.update / clientNotes.setVisibility.
+ * Editing the text and sharing with the customer are recorded separately so the
+ * history shows exactly when something became visible to them.
+ */
+export async function updateClientNote(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  noteId: string,
+  input: { body?: string; visibility?: "internal" | "customer" },
+) {
+  const note = await getNoteInTenant(db, tenant, noteId);
   if (!note) return null;
-  await db
-    .update(clientNotes)
-    .set({ visibility, updatedAt: new Date() })
-    .where(eq(clientNotes.id, note.id));
+  const patch = {
+    ...(input.body !== undefined ? { body: input.body } : {}),
+    ...(input.visibility !== undefined ? { visibility: input.visibility } : {}),
+    updatedAt: new Date(),
+  };
+  await db.update(clientNotes).set(patch).where(eq(clientNotes.id, note.id));
+
+  if (input.body !== undefined && input.body !== note.body) {
+    await recordActivity(db, tenant, {
+      action: ClientNoteOps.update,
+      entityType: "client_note",
+      entityId: note.id,
+      metadata: { clientId: note.clientId },
+    });
+  }
+  if (input.visibility !== undefined && input.visibility !== note.visibility) {
+    await recordActivity(db, tenant, {
+      action: ClientNoteOps.setVisibility,
+      entityType: "client_note",
+      entityId: note.id,
+      metadata: { clientId: note.clientId, visibility: input.visibility },
+    });
+  }
+  return { ...note, ...patch };
+}
+
+/** Domain op: clientNotes.remove — the history keeps that a note was deleted, not its text. */
+export async function deleteClientNote(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  noteId: string,
+) {
+  const note = await getNoteInTenant(db, tenant, noteId);
+  if (!note) return null;
+  await db.delete(clientNotes).where(eq(clientNotes.id, note.id));
   await recordActivity(db, tenant, {
-    action: ClientNoteOps.setVisibility,
+    action: ClientNoteOps.remove,
     entityType: "client_note",
     entityId: note.id,
-    metadata: { clientId: note.clientId, visibility },
+    metadata: { clientId: note.clientId, wasShared: note.visibility === "customer" },
   });
-  return { ...note, visibility };
+  return note;
+}
+
+/** Domain op: contacts.remove — portal access for the person is left for staff to remove. */
+export async function deleteContact(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  contactId: string,
+) {
+  const contact = await getContactInTenant(db, tenant, contactId);
+  if (!contact) return null;
+  await db.delete(contacts).where(eq(contacts.id, contact.id));
+  await recordActivity(db, tenant, {
+    action: ContactOps.remove,
+    entityType: "contact",
+    entityId: contact.id,
+    metadata: { clientId: contact.clientId, name: contact.name },
+  });
+  return contact;
 }

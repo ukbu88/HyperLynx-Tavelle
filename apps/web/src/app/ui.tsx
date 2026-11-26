@@ -99,6 +99,7 @@ export function monogram(name: string) {
 /* ——— Status ——— */
 
 const STATUS_LABEL: Record<CustomerStatus, string> = {
+  prospect: "Prospect",
   active: "Active",
   inactive: "Inactive",
   archived: "Archived",

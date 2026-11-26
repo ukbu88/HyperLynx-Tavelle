@@ -26,6 +26,18 @@ export const clients = sqliteTable(
       .references(() => businesses.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     status: text("status").notNull().default("active"),
+    /** Relationship details. All optional: nothing here is needed to start a relationship. */
+    legalName: text("legal_name"),
+    customerType: text("customer_type").notNull().default("company"),
+    abn: text("abn"),
+    industry: text("industry"),
+    website: text("website"),
+    source: text("source"),
+    ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "set null" }),
+    billingAddress: text("billing_address"),
+    businessAddress: text("business_address"),
+    /** JSON array of short strings. */
+    tags: text("tags").notNull().default("[]"),
     deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -57,6 +69,8 @@ export const contacts = sqliteTable(
     name: text("name").notNull(),
     email: text("email"),
     phone: text("phone"),
+    /** Their role at the customer, e.g. "Owner" or "Office manager". */
+    role: text("role"),
     isPrimary: integer("is_primary", { mode: "boolean" })
       .notNull()
       .default(false),

@@ -4,6 +4,7 @@ import type {
   ClientNote,
   Contact,
   Customer,
+  CustomerActivityItem,
   Member,
   MeResponse,
   CustomerRequest,
@@ -166,10 +167,22 @@ export function createCustomer(input: { name: string; status?: string }) {
   });
 }
 
-export function updateCustomer(
-  id: string,
-  input: { name?: string; status?: string },
-) {
+export type CustomerDetailsInput = {
+  name?: string;
+  status?: string;
+  legalName?: string | null;
+  customerType?: "company" | "individual";
+  abn?: string | null;
+  industry?: string | null;
+  website?: string | null;
+  source?: string | null;
+  ownerUserId?: string | null;
+  billingAddress?: string | null;
+  businessAddress?: string | null;
+  tags?: string[];
+};
+
+export function updateCustomer(id: string, input: CustomerDetailsInput) {
   return api<{ op: string; customer: Customer }>(`/api/customers/${id}`, {
     method: "PATCH",
     body: JSON.stringify(input),
@@ -191,6 +204,7 @@ export function createContact(input: {
   name: string;
   email?: string | null;
   phone?: string | null;
+  role?: string | null;
   isPrimary?: boolean;
 }) {
   return api<{ op: string; contact: Contact }>("/api/contacts", {
@@ -222,6 +236,7 @@ export function updateContact(
     name?: string;
     email?: string | null;
     phone?: string | null;
+    role?: string | null;
     isPrimary?: boolean;
   },
 ) {
@@ -512,4 +527,27 @@ export type OpenRequest = {
 
 export function listOpenRequests() {
   return api<{ op: string; requests: OpenRequest[] }>("/api/customer-requests/open");
+}
+
+/* ——— Relationship layer: history, and editing contacts and notes ——— */
+
+export function listCustomerActivity(customerId: string) {
+  return api<{ op: string; activity: CustomerActivityItem[] }>(
+    `/api/customers/${customerId}/activity`,
+  );
+}
+
+export function deleteContact(id: string) {
+  return api<{ op: string; id: string }>(`/api/contacts/${id}`, { method: "DELETE" });
+}
+
+export function updateClientNote(id: string, body: string) {
+  return api<{ op: string; note: ClientNote }>(`/api/client-notes/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ body }),
+  });
+}
+
+export function deleteClientNote(id: string) {
+  return api<{ op: string; id: string }>(`/api/client-notes/${id}`, { method: "DELETE" });
 }

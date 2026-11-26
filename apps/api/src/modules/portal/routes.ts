@@ -52,7 +52,7 @@ import {
   updateStep,
   type CustomerScope,
 } from "./onboarding.js";
-import { recordActivity } from "../activity/service.js";
+import { recordActivity, recordCustomerActivity } from "../activity/service.js";
 import { sendTransactionalEmail } from "../identity/email.js";
 import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
@@ -166,7 +166,11 @@ portalRoutes.post("/customers/:id/portal/invites", async (c) => {
     action: PortalOps.invite,
     entityType: "portal_access",
     entityId: result.access.id,
-    metadata: { clientId: result.access.clientId, contactId: result.access.contactId },
+    metadata: {
+      clientId: result.access.clientId,
+      contactId: result.access.contactId,
+      name: result.access.name,
+    },
   });
   return c.json(
     {
@@ -224,7 +228,11 @@ portalRoutes.patch("/portal-access/:id", async (c) => {
     action: PortalOps.setStatus,
     entityType: "portal_access",
     entityId: result.access.id,
-    metadata: { status: parsed.data.status },
+    metadata: {
+      clientId: result.access.clientId,
+      name: result.access.name,
+      status: parsed.data.status,
+    },
   });
   return c.json({
     op: PortalOps.setStatus,
@@ -243,7 +251,7 @@ portalRoutes.delete("/portal-access/:id", async (c) => {
     action: PortalOps.remove,
     entityType: "portal_access",
     entityId: removed.id,
-    metadata: { clientId: removed.clientId, email: removed.email },
+    metadata: { clientId: removed.clientId, name: removed.name },
   });
   return c.json({ op: PortalOps.remove, id: removed.id });
 });
@@ -292,6 +300,12 @@ portalRoutes.post("/customers/:id/onboarding", async (c) => {
   const scope = scopeOf(guard.tenant, c.req.param("id"));
   if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
   const step = await createStep(db, scope, parsed.data);
+  await recordActivity(db, guard.tenant, {
+    action: OnboardingOps.create,
+    entityType: "customer_step",
+    entityId: step.id,
+    metadata: { clientId: step.clientId, title: step.title },
+  });
   return c.json(
     { op: OnboardingOps.create, step: CustomerStepSchema.parse(serializeStep(step, [])) },
     201,
@@ -310,6 +324,14 @@ portalRoutes.patch("/customer-steps/:id", async (c) => {
   if (!step) return c.json({ error: "not_found" }, 404);
   const result = await updateStep(db, step, parsed.data, "staff");
   if ("error" in result) return c.json({ error: "invalid_step", message: result.error }, 400);
+  if (parsed.data.status !== undefined && parsed.data.status !== step.status) {
+    await recordActivity(db, guard.tenant, {
+      action: OnboardingOps.update,
+      entityType: "customer_step",
+      entityId: step.id,
+      metadata: { clientId: step.clientId, title: step.title, status: parsed.data.status },
+    });
+  }
   const { files } = await listSteps(db, scopeOf(guard.tenant, step.clientId));
   return c.json({
     op: OnboardingOps.update,
@@ -325,6 +347,12 @@ portalRoutes.delete("/customer-steps/:id", async (c) => {
   const step = await getStepInBusiness(db, guard.tenant, c.req.param("id"));
   if (!step) return c.json({ error: "not_found" }, 404);
   await removeStep(db, step);
+  await recordActivity(db, guard.tenant, {
+    action: OnboardingOps.remove,
+    entityType: "customer_step",
+    entityId: step.id,
+    metadata: { clientId: step.clientId, title: step.title },
+  });
   return c.json({ op: OnboardingOps.remove, id: step.id });
 });
 
@@ -381,6 +409,12 @@ portalRoutes.post("/customers/:id/onboarding/apply-template", async (c) => {
   if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
   const added = await applyTemplate(db, scope, parsed.data.templateId);
   if (added === null) return c.json({ error: "not_found" }, 404);
+  await recordActivity(db, guard.tenant, {
+    action: OnboardingOps.applyTemplate,
+    entityType: "customer",
+    entityId: scope.clientId,
+    metadata: { clientId: scope.clientId, added },
+  });
   return c.json({ op: OnboardingOps.applyTemplate, added });
 });
 
@@ -579,6 +613,12 @@ portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/complete", async (c)
     return c.json({ error: "not_found" }, 404);
   }
   await updateStep(db, step, { status: "done" }, "customer");
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: OnboardingOps.customerComplete,
+    entityType: "customer_step",
+    entityId: step.id,
+    metadata: { title: step.title },
+  });
   return c.json({ op: OnboardingOps.customerComplete, id: step.id });
 });
 
@@ -605,6 +645,12 @@ portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/files", async (c) =>
     userId: ctx.user.id,
   });
   if ("error" in result) return c.json({ error: "upload_rejected", message: result.error }, 400);
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: OnboardingOps.customerUpload,
+    entityType: "customer_file",
+    entityId: result.file.id,
+    metadata: { title: step.title, fileName: result.file.name },
+  });
   return c.json({ op: OnboardingOps.customerUpload, id: result.file.id }, 201);
 });
 
@@ -633,5 +679,10 @@ portalRoutes.post("/portal/accounts/:accessId/requests", async (c) => {
     { userId: ctx.user.id, name: ctx.personName },
     parsed.data.body,
   );
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: RequestOps.customerCreate,
+    entityType: "customer_request",
+    entityId: request.id,
+  });
   return c.json({ op: RequestOps.customerCreate, id: request.id }, 201);
 });

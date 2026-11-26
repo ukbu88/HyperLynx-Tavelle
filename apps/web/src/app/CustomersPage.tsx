@@ -19,10 +19,22 @@ import {
   SlideOver,
   StatusBadge,
   formatDate,
-  statusLabel,
 } from "./ui";
 
-const STATUSES: CustomerStatus[] = ["active", "inactive", "archived"];
+type View = "current" | "prospect" | "active" | "archived" | "all";
+const VIEWS: Array<{ key: View; label: string }> = [
+  { key: "current", label: "Current" },
+  { key: "prospect", label: "Prospects" },
+  { key: "active", label: "Active" },
+  { key: "archived", label: "Archived" },
+  { key: "all", label: "All" },
+];
+
+function inView(status: CustomerStatus, view: View) {
+  if (view === "all") return true;
+  if (view === "current") return status !== "archived";
+  return status === view;
+}
 type SortKey = "name" | "updatedAt";
 
 export function CustomersPage() {
@@ -31,15 +43,15 @@ export function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CustomerStatus[]>([]);
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const view: View = VIEWS.some((v) => v.key === params.get("view"))
+    ? (params.get("view") as View)
+    : "current";
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({
     key: "updatedAt",
     dir: "desc",
   });
   const [page, setPage] = useState(1);
   const searchRef = useRef<HTMLInputElement>(null);
-  const filtersRef = useRef<HTMLDivElement>(null);
   const creating = params.get("new") === "1";
 
   const load = useCallback(async () => {
@@ -66,28 +78,16 @@ export function CustomersPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    if (!filtersOpen) return;
-    function onPointer(e: PointerEvent) {
-      if (!filtersRef.current?.contains(e.target as Node)) setFiltersOpen(false);
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setFiltersOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [filtersOpen]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rows = (customers ?? []).filter(
       (c) =>
-        (q === "" || c.name.toLowerCase().includes(q)) &&
-        (statusFilter.length === 0 || statusFilter.includes(c.status)),
+        inView(c.status, view) &&
+        (q === "" ||
+          c.name.toLowerCase().includes(q) ||
+          c.tags.some((t) => t.toLowerCase().includes(q)) ||
+          (c.industry ?? "").toLowerCase().includes(q)),
     );
     const dir = sort.dir === "asc" ? 1 : -1;
     return rows.sort((a, b) =>
@@ -95,21 +95,24 @@ export function CustomersPage() {
         ? a.name.localeCompare(b.name) * dir
         : (a.updatedAt < b.updatedAt ? -1 : a.updatedAt > b.updatedAt ? 1 : 0) * dir,
     );
-  }, [customers, query, statusFilter, sort]);
+  }, [customers, query, view, sort]);
 
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const current = Math.min(page, pageCount);
   const rows = visible.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
-  const filtering = query.trim() !== "" || statusFilter.length > 0;
+  const filtering = query.trim() !== "" || view !== "all";
+  const counts = useMemo(() => {
+    const out = {} as Record<View, number>;
+    for (const v of VIEWS) out[v.key] = (customers ?? []).filter((c) => inView(c.status, v.key)).length;
+    return out;
+  }, [customers]);
 
   useEffect(() => {
     setPage(1);
-  }, [query, statusFilter]);
+  }, [query, view]);
 
-  function toggleStatus(status: CustomerStatus) {
-    setStatusFilter((prev) =>
-      prev.includes(status) ? prev.filter((s) => s !== status) : [...prev, status],
-    );
+  function setView(next: View) {
+    setParams(next === "current" ? {} : { view: next }, { replace: true });
   }
 
   function toggleSort(key: SortKey) {
@@ -122,11 +125,13 @@ export function CustomersPage() {
 
   function clearFilters() {
     setQuery("");
-    setStatusFilter([]);
+    setView("all");
   }
 
   function setCreating(open: boolean) {
-    setParams(open ? { new: "1" } : {}, { replace: true });
+    const next: Record<string, string> = view === "current" ? {} : { view };
+    if (open) next.new = "1";
+    setParams(next, { replace: true });
   }
 
   function sortAria(key: SortKey) {
@@ -156,64 +161,30 @@ export function CustomersPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Customer name"
+            placeholder="Name, tag or industry"
             aria-label="Search customers"
           />
           <kbd className="search__kbd" aria-hidden="true">
             /
           </kbd>
         </label>
-        <div className="popover-anchor" ref={filtersRef}>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            aria-haspopup="true"
-            aria-expanded={filtersOpen}
-            onClick={() => setFiltersOpen((v) => !v)}
-          >
-            <Icon name="filter" />
-            Filters
-            {statusFilter.length > 0 && (
-              <span className="btn__count">{statusFilter.length}</span>
-            )}
-          </button>
-          {filtersOpen && (
-            <div className="popover" role="group" aria-label="Filter by status">
-              <p className="popover__title">Status</p>
-              {STATUSES.map((s) => (
-                <label key={s} className="check">
-                  <input
-                    type="checkbox"
-                    checked={statusFilter.includes(s)}
-                    onChange={() => toggleStatus(s)}
-                  />
-                  <span>{statusLabel(s)}</span>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
 
-      {statusFilter.length > 0 && (
-        <div className="chips">
-          {statusFilter.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className="chip"
-              onClick={() => toggleStatus(s)}
-              aria-label={`Remove filter: status ${statusLabel(s)}`}
-            >
-              Status: {statusLabel(s)}
-              <Icon name="close" />
-            </button>
-          ))}
-          <button type="button" className="link-btn" onClick={clearFilters}>
-            Clear all
+      <div className="views" role="tablist" aria-label="Customer views">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            role="tab"
+            aria-selected={view === v.key}
+            className={view === v.key ? "view view--active" : "view"}
+            onClick={() => setView(v.key)}
+          >
+            {v.label}
+            {customers !== null && <span className="view__count">{counts[v.key]}</span>}
           </button>
-        </div>
-      )}
+        ))}
+      </div>
 
       <section className="frame" aria-label="Customer list">
         <div className="frame__scroll">
@@ -228,7 +199,7 @@ export function CustomersPage() {
                 </th>
                 <th scope="col">Status</th>
                 <th scope="col" className="col-wide">
-                  Added
+                  Tags
                 </th>
                 <th scope="col" aria-sort={sortAria("updatedAt")}>
                   <button
@@ -263,7 +234,20 @@ export function CustomersPage() {
                   <td>
                     <StatusBadge status={c.status} />
                   </td>
-                  <td className="col-wide num">{formatDate(c.createdAt)}</td>
+                  <td className="col-wide">
+                    {c.tags.length === 0 ? (
+                      <span className="muted">–</span>
+                    ) : (
+                      <span className="taglist">
+                        {c.tags.slice(0, 3).map((t) => (
+                          <span key={t} className="tag">
+                            {t}
+                          </span>
+                        ))}
+                        {c.tags.length > 3 && <span className="muted">+{c.tags.length - 3}</span>}
+                      </span>
+                    )}
+                  </td>
                   <td className="num">{formatDate(c.updatedAt)}</td>
                 </tr>
               ))}
@@ -292,9 +276,9 @@ export function CustomersPage() {
         {customers !== null && customers.length > 0 && visible.length === 0 && (
           <div className="frame__state">
             <p className="frame__state-title">No customers match</p>
-            <p>Nothing fits the current search and filters.</p>
+            <p>Nothing fits the current search and view.</p>
             <button type="button" className="btn btn--ghost" onClick={clearFilters}>
-              Clear search and filters
+              Show all customers
             </button>
           </div>
         )}
@@ -304,7 +288,11 @@ export function CustomersPage() {
           page={current}
           onPage={setPage}
           noun="customer"
-          note={filtering && customers ? `(filtered from ${customers.length})` : undefined}
+          note={
+            filtering && customers && visible.length !== customers.length
+              ? `(of ${customers.length} in total)`
+              : undefined
+          }
         />
       </section>
 
@@ -333,6 +321,7 @@ function NewCustomerForm({
   const { notify } = useWorkspace();
   const navigate = useNavigate();
   const [name, setName] = useState("");
+  const [status, setStatus] = useState<CustomerStatus>("prospect");
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
@@ -343,7 +332,7 @@ function NewCustomerForm({
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const res = await createCustomer({ name: name.trim() });
+    const res = await createCustomer({ name: name.trim(), status });
     if (!res.ok) {
       setSaving(false);
       setError(`The customer wasn’t added. ${res.error}`);
@@ -380,6 +369,34 @@ function NewCustomerForm({
           onChange={(e) => setName(e.target.value)}
         />
       </Field>
+
+      <fieldset className="form__group">
+        <legend>Where the relationship stands</legend>
+        <label className="choice">
+          <input
+            type="radio"
+            name="status"
+            checked={status === "prospect"}
+            onChange={() => setStatus("prospect")}
+          />
+          <span className="choice__text">
+            <span className="choice__label">Prospect</span>
+            <span className="choice__hint">Someone you’re talking to who isn’t a customer yet.</span>
+          </span>
+        </label>
+        <label className="choice">
+          <input
+            type="radio"
+            name="status"
+            checked={status === "active"}
+            onChange={() => setStatus("active")}
+          />
+          <span className="choice__text">
+            <span className="choice__label">Customer</span>
+            <span className="choice__hint">Already working with {businessName}.</span>
+          </span>
+        </label>
+      </fieldset>
 
       <fieldset className="form__group">
         <legend>Primary contact (optional)</legend>
