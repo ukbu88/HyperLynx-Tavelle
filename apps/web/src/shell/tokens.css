@@ -11,7 +11,7 @@
   --paper: #e9e9e4; /* the page: a clear step below white, so a card still reads as a card on a screen that flattens near-whites */
   --white: #ffffff;
   --surface: #ffffff; /* cards, tables, inputs: anything that sits above the page */
-  --sunken: #ecece7; /* table headers, wells: a step below a surface */
+  --sunken: rgb(20 22 26 / 0.04); /* table headers, wells: a step below the glass they sit in */
   --canvas: var(--paper);
   --ink: #14161a;
   --ink-hover: #2a2d33;
@@ -28,9 +28,15 @@
   /* The frost on every see-through surface: the same clear blur as the HyperLynx site's
      top menu. Blur and a lift in saturation; the surface adds its own faint tint. */
   --frost: blur(16px) saturate(1.45);
-  /* Frosted panels keep a white wash so they still stand off the page. Overlays that
-     sit on top of other content carry more of it, so what they hold stays easy to read. */
-  --panel: rgb(255 255 255 / 0.7);
+  /* Cards and panels are clear glass, exactly like that menu: blur and nothing over it.
+     With no fill of their own, their edge does the work: a firmer line, a light catch
+     along the top and a deeper shadow. Overlays that sit on top of other content keep
+     a white wash, so a form stays easy to read whatever is behind it. */
+  --panel: rgb(255 255 255 / 0);
+  --panel-line: rgb(20 22 26 / 0.2);
+  --panel-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.55), 0 1px 2px rgb(20 22 26 / 0.1),
+    0 10px 26px -12px rgb(20 22 26 / 0.24);
   --panel-strong: rgb(255 255 255 / 0.88);
   --lane: rgb(20 22 26 / 0.04); /* a column that holds white cards: darker than the page, never lighter */
   --glass-strong: rgb(255 255 255 / 0.82);
@@ -50,12 +56,12 @@
   --neutral-bg: rgb(20 22 26 / 0.08);
 
   /* Ambient background: three layered sheets (organisation, business, customer). */
-  --sheet-1: rgb(20 22 26 / 0.035); /* furthest: a shade below the page */
-  --sheet-2: rgb(255 255 255 / 0.2); /* nearer: catching light, but well short of card white */
-  --sheet-3: rgb(255 255 255 / 0.36); /* nearest: still a clear step below a card */
-  --sheet-line: rgb(20 22 26 / 0.09);
-  --sheet-shadow-2: -18px 22px 60px -22px rgb(20 22 26 / 0.14);
-  --sheet-shadow-3: -22px 28px 70px -20px rgb(20 22 26 / 0.2);
+  --sheet-1: rgb(20 22 26 / 0.05); /* furthest: a shade below the page */
+  --sheet-2: rgb(255 255 255 / 0.34); /* nearer: catching light, but well short of card white */
+  --sheet-3: rgb(255 255 255 / 0.58); /* nearest: still a clear step below a card */
+  --sheet-line: rgb(20 22 26 / 0.1);
+  --sheet-shadow-2: -18px 22px 60px -22px rgb(20 22 26 / 0.2);
+  --sheet-shadow-3: -22px 28px 70px -20px rgb(20 22 26 / 0.28);
 
   /* Registered Space (available; not default chrome) */
   --mist: #ebeeed;
@@ -148,6 +154,7 @@
     --frost: none;
     --panel: var(--surface);
     --panel-strong: var(--surface);
+    --sunken: #ecece7;
     --glass: #f2f2ee;
     --glass-strong: #fbfbfa;
     --glass-org: #eef0ee;

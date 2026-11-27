@@ -3748,3 +3748,25 @@
 .table .taglist {
   flex-wrap: nowrap;
 }
+
+/* ——— Glass panels: the edge that sets a clear card apart ——— */
+
+.frame,
+.kpi,
+.settings__section,
+.biz-list,
+.callout,
+.splash__inner,
+.feature-list,
+.settings__readonly,
+.portal-home__welcome {
+  border-color: var(--panel-line);
+  box-shadow: var(--panel-shadow);
+}
+
+/* A list inside a card is part of that card's glass, not a second pane. */
+.settings__section > .feature-list {
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
