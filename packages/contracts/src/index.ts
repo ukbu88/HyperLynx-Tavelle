@@ -304,3 +304,22 @@ export {
   type PortalNotification,
   type PushSubscribeInput,
 } from "./notifications.js";
+
+export {
+  JourneyOps,
+  JourneyStageSchema,
+  JOURNEY_STAGES,
+  journeyStage,
+  CustomerJourneySchema,
+  LeadCreateInputSchema,
+  LockInInputSchema,
+  LockInResultSchema,
+  DEFAULT_DEPOSIT_PERCENT,
+  depositFor,
+  agreementPreamble,
+  type JourneyStage,
+  type CustomerJourney,
+  type LeadCreateInput,
+  type LockInInput,
+  type LockInResult,
+} from "./journey.js";

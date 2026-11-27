@@ -374,6 +374,13 @@ export const PortalSettingsSchema = z.object({
     }),
   /** Where customers send a bank transfer. Shown on their unpaid invoices. */
   payment: PaymentDetailsSchema.default(NO_PAYMENT_DETAILS),
+  /** The standard agreement new customers sign when they are locked in. */
+  agreement: z
+    .object({
+      title: z.string().trim().max(200).default(""),
+      terms: z.string().trim().max(3600).default(""),
+    })
+    .default({ title: "", terms: "" }),
 });
 export type PortalSettings = z.infer<typeof PortalSettingsSchema>;
 

@@ -38,6 +38,11 @@ export const clients = sqliteTable(
     businessAddress: text("business_address"),
     /** JSON array of short strings. */
     tags: text("tags").notNull().default("[]"),
+    /** When a lead said yes and onboarding began. Null for a lead, and for customers from before this existed. */
+    lockedInAt: integer("locked_in_at", { mode: "timestamp_ms" }),
+    /** The deposit due at lock-in, in whole cents, and when its invoice was dealt with. */
+    depositCents: integer("deposit_cents"),
+    depositHandledAt: integer("deposit_handled_at", { mode: "timestamp_ms" }),
     deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

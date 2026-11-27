@@ -9,7 +9,9 @@ import {
 } from "@tavelle/contracts";
 import {
   addInvoice,
+  getJourney,
   listInvoices,
+  markDepositDone,
   removeInvoice,
   setInvoiceStatus,
   staffFileUrl,
@@ -35,7 +37,8 @@ export function BillingSection({
   const today = todayIso();
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<false | { title: string; amount: string }>(false);
+  const [depositCents, setDepositCents] = useState<number | null>(null);
   const [paying, setPaying] = useState<Invoice | null>(null);
   const [removing, setRemoving] = useState<Invoice | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -45,7 +48,18 @@ export function BillingSection({
     const res = await listInvoices(customerId);
     if (res.ok) setInvoices(res.data.invoices);
     else setError(res.error);
+    // A deposit owed from lock-in that hasn't been invoiced yet.
+    const journey = await getJourney(customerId);
+    const deposit = journey.ok ? journey.data.journey.deposit : null;
+    setDepositCents(deposit && !deposit.handled ? deposit.cents : null);
   }, [customerId]);
+
+  async function skipDeposit() {
+    const res = await markDepositDone(customerId);
+    if (!res.ok) return notify(`That didn’t save. ${res.error}`, "error");
+    setDepositCents(null);
+    notify("Deposit reminder cleared");
+  }
 
   useEffect(() => {
     void load();
@@ -89,11 +103,39 @@ export function BillingSection({
           )}
         </p>
         <div className="section-bar__actions">
-          <button type="button" className="btn btn--primary" onClick={() => setAdding(true)}>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => setAdding({ title: "", amount: "" })}
+          >
             Add an invoice
           </button>
         </div>
       </div>
+
+      {depositCents !== null && (
+        <div className="callout callout--deposit">
+          <div className="callout__text">
+            <p className="callout__title">Deposit to invoice: {formatAud(depositCents)}</p>
+            <p>
+              {customerName} is locked in. Raise the deposit invoice in your accounting tool, then
+              add it here so they can pay it.
+            </p>
+          </div>
+          <div className="callout__actions">
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => setAdding({ title: "Deposit", amount: String(depositCents / 100) })}
+            >
+              Add the deposit invoice
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void skipDeposit()}>
+              Not needed
+            </button>
+          </div>
+        </div>
+      )}
 
       <section className="frame" aria-label="Invoices">
         {error && (
@@ -232,9 +274,11 @@ export function BillingSection({
         )}
       </section>
 
-      <SlideOver open={adding} title="Add an invoice" onClose={() => setAdding(false)}>
+      <SlideOver open={adding !== false} title="Add an invoice" onClose={() => setAdding(false)}>
         {adding && (
           <InvoiceForm
+            key={adding.title}
+            initial={adding}
             customerId={customerId}
             customerName={customerName}
             today={today}
@@ -294,9 +338,12 @@ function InvoiceForm({
   customerId,
   customerName,
   today,
+  initial,
   onCancel,
   onAdded,
 }: {
+  /** What it's for and how much, when the form is opened for something specific. */
+  initial: { title: string; amount: string };
   customerId: string;
   customerName: string;
   today: string;
@@ -304,8 +351,8 @@ function InvoiceForm({
   onAdded: (invoice: Invoice) => void | Promise<void>;
 }) {
   const [number, setNumber] = useState("");
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
+  const [title, setTitle] = useState(initial.title);
+  const [amount, setAmount] = useState(initial.amount);
   const [gstIncluded, setGstIncluded] = useState(true);
   const [issuedOn, setIssuedOn] = useState(today);
   const [dueOn, setDueOn] = useState(addDays(today, 14));

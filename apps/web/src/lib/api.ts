@@ -8,7 +8,9 @@ import type {
   Member,
   MeResponse,
   CustomerFile,
+  CustomerJourney,
   Invoice,
+  LockInResult,
   Message,
   MessageLinkKind,
   MessageRequestStatus,
@@ -920,7 +922,65 @@ export function getWaiting() {
     changesRequested: WaitingSignoff[];
     steps: Array<{ clientId: string; customerName: string; count: number }>;
     invoices: WaitingInvoice[];
+    deposits: WaitingDeposit[];
   }>("/api/waiting");
+}
+
+/** A customer locked in whose deposit invoice hasn't been raised. Owners and admins only. */
+export type WaitingDeposit = {
+  clientId: string;
+  customerName: string;
+  depositCents: number;
+  lockedInAt: string | null;
+};
+
+/* ——— The customer's path: a new lead, and locking one in ——— */
+
+export function addLead(input: {
+  name: string;
+  contactName?: string;
+  phone?: string;
+  email?: string;
+  wants?: string;
+  valueCents?: number;
+  nextFollowUp?: string | null;
+  source?: string;
+  note?: string;
+}) {
+  return api<{ op: string; customerId: string; opportunityId: string | null }>("/api/leads", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getJourney(customerId: string) {
+  return api<{ journey: CustomerJourney }>(`/api/customers/${customerId}/journey`);
+}
+
+export function lockInCustomer(
+  customerId: string,
+  input: {
+    valueCents: number;
+    depositPercent: number;
+    opportunityId?: string | null;
+    inviteContactId?: string | null;
+    templateId?: string | null;
+    agreement?: { title: string; terms: string; fileId?: string | null } | null;
+    projectName?: string | null;
+  },
+) {
+  return api<{ op: string; result: LockInResult }>(`/api/customers/${customerId}/lock-in`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** The deposit prompt isn't needed: it was invoiced elsewhere, or waived. */
+export function markDepositDone(customerId: string) {
+  return api<{ op: string }>(`/api/customers/${customerId}/deposit/done`, {
+    method: "POST",
+    body: "{}",
+  });
 }
 
 /* ——— Invoices a customer can see and pay ——— */

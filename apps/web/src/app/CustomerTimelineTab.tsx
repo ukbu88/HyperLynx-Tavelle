@@ -132,6 +132,10 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return "A request was answered";
     case "requests.setStatus":
       return text("status") === "closed" ? "A request was closed" : "A request was reopened";
+    case "customers.lockIn":
+      return "Locked in: onboarding started";
+    case "customers.depositDone":
+      return "Deposit reminder cleared";
     case "invoices.add":
       return named("Invoice added", "title");
     case "invoices.markPaid":

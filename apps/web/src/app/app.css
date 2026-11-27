@@ -5506,3 +5506,86 @@
     padding-bottom: calc(var(--s-8) + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* ——— Where a customer is up to ———
+   Four steps in a row. What is done is ink, where they are now is the signal
+   colour, what is ahead is faint. */
+
+.journey {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  margin: 0 0 var(--s-5);
+  padding: 0;
+  list-style: none;
+}
+
+.journey__step {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.journey__bar {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  transition: background-color var(--t-base) var(--ease-std);
+}
+
+.journey__step--done .journey__bar {
+  background: var(--ink);
+}
+
+.journey__step--now .journey__bar {
+  background: var(--signal);
+}
+
+.journey__step--now {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.journey__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A prompt with something to do about it. */
+.callout--deposit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-5);
+}
+
+.callout__text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.callout__text p {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.callout__text .callout__title {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.callout__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.callout.callout--deposit {
+  max-width: none;
+  margin-top: 0;
+}

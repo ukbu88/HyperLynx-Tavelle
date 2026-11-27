@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { Contact, Customer } from "@tavelle/contracts";
+import type { Contact, Customer, CustomerJourney } from "@tavelle/contracts";
 import {
   createContact,
   deleteContact,
   getCustomer,
   listContacts,
   listMembers,
+  getJourney,
   unansweredCounts,
   updateContact,
 } from "../lib/api";
@@ -18,6 +19,7 @@ import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
 import { CustomerMoneyCard } from "./FinancePages";
 import { BillingSection } from "./CustomerBilling";
+import { JourneyStrip, LockInPanel, lockInSummary } from "./CustomerJourney";
 import { MessagesTab } from "./CustomerMessages";
 import { OnboardingTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
@@ -80,6 +82,21 @@ export function CustomerDetailPage() {
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [journey, setJourney] = useState<CustomerJourney | null>(null);
+  const [lockingIn, setLockingIn] = useState(false);
+  // Counts up after a lock-in, so the tabs below start afresh with what it created.
+  const [epoch, setEpoch] = useState(0);
+
+  const loadJourney = useCallback(async () => {
+    if (!id) return;
+    const res = await getJourney(id);
+    if (res.ok) setJourney(res.data.journey);
+  }, [id]);
+
+  useEffect(() => {
+    setJourney(null);
+    void loadJourney();
+  }, [loadJourney]);
   const [ownerName, setOwnerName] = useState<string | null>(null);
   const ownerUserId = customer?.ownerUserId ?? null;
 
@@ -216,11 +233,20 @@ export function CustomerDetailPage() {
           </>
         }
         actions={
-          <button type="button" className="btn btn--ghost" onClick={() => setEditing(true)}>
-            Edit customer
-          </button>
+          <>
+            {journey?.stage === "lead" && (
+              <button type="button" className="btn btn--primary" onClick={() => setLockingIn(true)}>
+                Lock in
+              </button>
+            )}
+            <button type="button" className="btn btn--ghost" onClick={() => setEditing(true)}>
+              Edit customer
+            </button>
+          </>
         }
       />
+
+      {journey && <JourneyStrip journey={journey} />}
 
       <div className="record">
         <aside className="record__rail" aria-label={`About ${customer.name}`}>
@@ -260,7 +286,13 @@ export function CustomerDetailPage() {
             ))}
           </div>
 
-          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tabpanel" key={tab}>
+          <div
+            role="tabpanel"
+            id={`panel-${tab}`}
+            aria-labelledby={`tab-${tab}`}
+            className="tabpanel"
+            key={`${tab}:${epoch}`}
+          >
             {tab === "notes" && (
               <TimelineTab
                 customerId={customer.id}
@@ -371,6 +403,26 @@ export function CustomerDetailPage() {
           </div>
         </div>
       </div>
+
+      <SlideOver
+        open={lockingIn}
+        title={`Lock in ${customer.name}`}
+        onClose={() => setLockingIn(false)}
+      >
+        {lockingIn && (
+          <LockInPanel
+            customer={customer}
+            contacts={contacts ?? []}
+            onCancel={() => setLockingIn(false)}
+            onDone={async (result) => {
+              setLockingIn(false);
+              notify(lockInSummary(customer.name, result), result.inviteProblem ? "error" : "ok");
+              setEpoch((n) => n + 1);
+              await Promise.all([load(), loadContacts(), loadJourney()]);
+            }}
+          />
+        )}
+      </SlideOver>
 
       <SlideOver open={editing} title="Edit customer" onClose={() => setEditing(false)}>
         <CustomerEditForm

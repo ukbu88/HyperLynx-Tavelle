@@ -10,6 +10,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Customer, CustomerStatus } from "@tavelle/contracts";
 import { createContact, createCustomer, listCustomers } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { LeadForm } from "./CustomerJourney";
 import {
   Field,
   Icon,
@@ -38,7 +39,7 @@ function inView(status: CustomerStatus, view: View) {
 type SortKey = "name" | "updatedAt";
 
 export function CustomersPage() {
-  const { activeBusiness } = useWorkspace();
+  const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const [customers, setCustomers] = useState<Customer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +54,8 @@ export function CustomersPage() {
   const [page, setPage] = useState(1);
   const searchRef = useRef<HTMLInputElement>(null);
   const creating = params.get("new") === "1";
+  const addingLead = params.get("new") === "lead";
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     setError(null);
@@ -295,6 +298,18 @@ export function CustomersPage() {
           }
         />
       </section>
+
+      <SlideOver open={addingLead} title="New lead" onClose={() => setCreating(false)}>
+        {addingLead && (
+          <LeadForm
+            onCancel={() => setCreating(false)}
+            onAdded={(customerId) => {
+              notify("Lead added");
+              navigate(`/app/customers/${customerId}`);
+            }}
+          />
+        )}
+      </SlideOver>
 
       <SlideOver open={creating} title="New customer" onClose={() => setCreating(false)}>
         <NewCustomerForm businessName={activeBusiness.name} onCancel={() => setCreating(false)} />

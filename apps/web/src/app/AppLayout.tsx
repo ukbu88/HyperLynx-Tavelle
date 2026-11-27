@@ -362,6 +362,7 @@ export function AppLayout() {
   const modules = env === "business" ? (activeBusiness?.modules ?? []) : [];
   const newItems = modules.includes("crm")
     ? [
+        { label: "New lead", to: "/app/customers?new=lead" },
         { label: "New customer", to: "/app/customers?new=1" },
         ...(modules.includes("sales")
           ? [{ label: "New opportunity", to: `/app/pipeline?new=1${forCustomer}` }]

@@ -21,6 +21,7 @@ import {
   listPipelines,
   listProjects,
   type OpenRequest,
+  type WaitingDeposit,
   type WaitingInvoice,
   type WaitingSignoff,
 } from "../lib/api";
@@ -75,6 +76,7 @@ type Waiting = {
   changesRequested: WaitingSignoff[];
   steps: Array<{ clientId: string; customerName: string; count: number }>;
   invoices: WaitingInvoice[];
+  deposits: WaitingDeposit[];
 };
 
 /** One line in the waiting list: what it is, who it concerns, and where to deal with it. */
@@ -265,6 +267,15 @@ export function OverviewPage() {
       sub: `${s.customerName}${s.note ? `: ${s.note}` : ""}`,
       when: s.respondedAt ? formatDate(s.respondedAt) : "",
       to: `/app/customers/${s.clientId}?tab=portal&show=approvals`,
+    })),
+    // Someone was locked in and the deposit invoice hasn't been raised.
+    ...(waiting?.deposits ?? []).map((d) => ({
+      key: `dep-${d.clientId}`,
+      tag: "Deposit invoice to raise",
+      title: d.customerName,
+      sub: `${formatAud(d.depositCents)} deposit`,
+      when: d.lockedInAt ? formatDate(d.lockedInAt) : "",
+      to: `/app/customers/${d.clientId}?tab=portal&show=billing`,
     })),
     // A customer who says they've paid is waiting on you to look and tick it off.
     ...(waiting?.invoices ?? [])

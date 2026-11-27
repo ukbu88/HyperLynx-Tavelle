@@ -8,6 +8,11 @@ import {
   InvoiceOps,
   InvoiceSchema,
   InvoiceUpdateInputSchema,
+  CustomerJourneySchema,
+  JourneyOps,
+  LeadCreateInputSchema,
+  LockInInputSchema,
+  LockInResultSchema,
   MessageOps,
   MessageSchema,
   MessageSendInputSchema,
@@ -70,6 +75,13 @@ import {
   type CustomerScope,
 } from "./onboarding.js";
 import { recordActivity, recordCustomerActivity } from "../activity/service.js";
+import {
+  addLead,
+  customerJourney,
+  listDepositsToInvoice,
+  lockIn,
+  markDepositHandled,
+} from "./journey.js";
 import {
   latestNotificationFor,
   removePushSubscription,
@@ -795,10 +807,11 @@ portalRoutes.get("/waiting", async (c) => {
   const db = getDb(c.env);
   // Money is for owners and admins; everyone else gets an empty list, not an error.
   const seesMoney = hasModule(guard.tenant, "financials") && can(guard.tenant.role, "finance:manage");
-  const [signoffs, steps, unpaid] = await Promise.all([
+  const [signoffs, steps, unpaid, deposits] = await Promise.all([
     listOutstandingSignoffs(db, guard.tenant),
     customerStepsWaiting(db, guard.tenant),
     seesMoney ? listUnpaidInvoices(db, guard.tenant) : [],
+    seesMoney ? listDepositsToInvoice(db, guard.tenant) : [],
   ]);
   const view = (s: (typeof signoffs)[number]) => ({
     id: s.id,
@@ -823,6 +836,12 @@ portalRoutes.get("/waiting", async (c) => {
       amountCents: i.amountCents,
       dueOn: i.dueOn,
       claimedPaidAt: i.claimedPaidAt?.toISOString() ?? null,
+    })),
+    deposits: deposits.map((d) => ({
+      clientId: d.clientId,
+      customerName: d.customerName,
+      depositCents: d.depositCents ?? 0,
+      lockedInAt: d.lockedInAt?.toISOString() ?? null,
     })),
   });
 });
@@ -903,6 +922,113 @@ portalRoutes.post("/messages/:id/turn-into", async (c) => {
   });
 });
 
+/* ——— The customer's path: taking down a lead, and locking one in ——— */
+
+/** Domain op: leads.add — a prospect, their contact, what they're after and a note, in one step. */
+portalRoutes.post("/leads", async (c) => {
+  const guard = staffGuard(c, "client:write", { portal: false });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = LeadCreateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const made = await addLead(db, guard.tenant, parsed.data, {
+    salesOn: hasModule(guard.tenant, "sales"),
+  });
+  if ("error" in made) return c.json({ error: made.error }, 400);
+  return c.json(
+    { op: JourneyOps.addLead, customerId: made.customer.id, opportunityId: made.opportunityId },
+    201,
+  );
+});
+
+/** Where a customer is up to: lead, onboarding, in delivery or live. */
+portalRoutes.get("/customers/:id/journey", async (c) => {
+  const guard = staffGuard(c, "client:read", { portal: false });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const journey = await customerJourney(getDb(c.env), guard.tenant, c.req.param("id"), {
+    seesMoney: hasModule(guard.tenant, "financials") && can(guard.tenant.role, "finance:manage"),
+  });
+  if (!journey) return c.json({ error: "not_found" }, 404);
+  return c.json({ journey: CustomerJourneySchema.parse(journey) });
+});
+
+/** Domain op: customers.lockIn — the lead said yes; start everything that follows. */
+portalRoutes.post("/customers/:id/lock-in", async (c) => {
+  const guard = staffGuard(c, "client:write", { portal: false });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = LockInInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const clientId = c.req.param("id");
+  const done = await lockIn(db, guard.tenant, clientId, parsed.data, {
+    portalOn: hasModule(guard.tenant, "portal"),
+    projectsOn: hasModule(guard.tenant, "projects"),
+    salesOn: hasModule(guard.tenant, "sales"),
+    canInvite: can(guard.tenant.role, "portal:invite"),
+  });
+  if ("error" in done) {
+    if (done.error === "not_found") return c.json({ error: "not_found" }, 404);
+    return c.json(
+      {
+        error: done.error,
+        message:
+          done.error === "already_locked_in"
+            ? "This customer is already locked in."
+            : "That opportunity isn’t this customer’s.",
+      },
+      409,
+    );
+  }
+  if (done.rawInviteToken && done.invitedEmail) {
+    const acceptUrl = acceptUrlFor(c.env, c.req.url, done.rawInviteToken);
+    await sendTransactionalEmail(c.env, {
+      to: done.invitedEmail,
+      subject: "Your customer portal invitation",
+      text: `You have been invited to a customer portal.\n\nAccept: ${acceptUrl}\n\nThis link works for 7 days.\n`,
+    });
+  }
+  await recordActivity(db, guard.tenant, {
+    action: JourneyOps.lockIn,
+    entityType: "customer",
+    entityId: clientId,
+    metadata: {
+      clientId,
+      invited: Boolean(done.result.invited),
+      agreement: done.result.agreementSent,
+      project: done.result.projectStarted,
+      steps: done.result.stepsAdded,
+    },
+  });
+  return c.json({ op: JourneyOps.lockIn, result: LockInResultSchema.parse(done.result) });
+});
+
+/** Domain op: customers.depositDone — the deposit prompt is no longer needed. */
+portalRoutes.post("/customers/:id/deposit/done", async (c) => {
+  const guard = moneyGuard(c);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  await markDepositHandled(db, scope);
+  await recordActivity(db, guard.tenant, {
+    action: JourneyOps.depositDone,
+    entityType: "customer",
+    entityId: scope.clientId,
+    metadata: { clientId: scope.clientId },
+  });
+  return c.json({ op: JourneyOps.depositDone });
+});
+
 /* ——— Invoices: owners and admins, with Finances on ——— */
 
 function moneyGuard(c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] }): Guard {
@@ -962,6 +1088,8 @@ portalRoutes.post("/customers/:id/invoices", async (c) => {
     entityId: result.invoice.id,
     metadata: { clientId: scope.clientId, title: `Invoice ${result.invoice.number}` },
   });
+  // The first invoice after lock-in is the deposit; the prompt to raise it has done its job.
+  await markDepositHandled(db, scope);
   tellLater(c, scope, {
     kind: "invoice",
     number: result.invoice.number,
