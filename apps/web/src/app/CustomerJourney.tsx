@@ -198,20 +198,6 @@ export function LeadForm({
   );
 }
 
-/** What locking in did, as one sentence someone can check at a glance. */
-export function lockInSummary(name: string, r: LockInResult) {
-  const did = [
-    r.opportunityWon ? "opportunity won" : "",
-    r.invited ? `${r.invited} invited to the portal` : "",
-    r.stepsAdded > 0 ? `${r.stepsAdded} setup ${r.stepsAdded === 1 ? "step" : "steps"} added` : "",
-    r.agreementSent ? "agreement sent to sign" : "",
-    r.projectStarted ? "project started" : "",
-  ].filter(Boolean);
-  const deposit = r.depositCents > 0 ? ` Deposit to invoice: ${formatAud(r.depositCents)}.` : "";
-  const problem = r.inviteProblem ? ` ${r.inviteProblem}` : "";
-  return `${name} is locked in${did.length > 0 ? `: ${did.join(", ")}` : ""}.${deposit}${problem}`;
-}
-
 /**
  * The lead said yes. One screen confirms the deal and starts everything that
  * follows; each part can be left off on the day.
@@ -220,12 +206,15 @@ export function LockInPanel({
   customer,
   contacts,
   onCancel,
-  onDone,
+  onLocked,
+  onClose,
 }: {
   customer: Customer;
   contacts: Contact[];
   onCancel: () => void;
-  onDone: (result: LockInResult) => void | Promise<void>;
+  /** It went through: refresh what is behind this screen. */
+  onLocked: () => void | Promise<void>;
+  onClose: () => void;
 }) {
   const { activeBusiness, canManage } = useWorkspace();
   const hasSales = activeBusiness.modules.includes("sales");
@@ -251,6 +240,8 @@ export function LockInPanel({
   const [projectName, setProjectName] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<{ result: LockInResult; inviteUrl: string | null } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -342,7 +333,70 @@ export function LockInPanel({
       });
     }
     setSaving(false);
-    await onDone(res.data.result);
+    setDone({ result: res.data.result, inviteUrl: res.data.inviteUrl });
+    await onLocked();
+  }
+
+  // Locked in: say plainly what happened, and hand over the link to send them.
+  if (done) {
+    const r = done.result;
+    const happened = [
+      r.opportunityWon ? "The deal is marked as won." : "",
+      `${customer.name} is now an active customer.`,
+      r.stepsAdded > 0
+        ? `${r.stepsAdded} setup ${r.stepsAdded === 1 ? "step was" : "steps were"} added to their checklist.`
+        : "",
+      r.agreementSent ? "The agreement is waiting for them to sign." : "",
+      r.projectStarted ? "The project has started." : "",
+      r.depositCents > 0 ? `You’ll be reminded to invoice the ${formatAud(r.depositCents)} deposit.` : "",
+    ].filter(Boolean);
+    return (
+      <div className="form">
+        <ul className="done-list">
+          {happened.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {done.inviteUrl && r.invited && (
+          <div className="callout callout--flush">
+            <p>
+              <strong>Send {r.invited} this link.</strong> It lets them set up their sign-in and
+              opens their portal. It works for 7 days.
+            </p>
+            <div className="callout__row">
+              <code className="callout__code">{done.inviteUrl}</code>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(done.inviteUrl!).then(() => {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1600);
+                  });
+                }}
+              >
+                {copied ? "Copied" : "Copy link"}
+              </button>
+            </div>
+          </div>
+        )}
+        {r.inviteProblem && (
+          <p className="form__error" role="alert">
+            {r.inviteProblem}
+          </p>
+        )}
+        {!r.invited && !r.inviteProblem && hasPortal && (
+          <p className="form__note">
+            Nobody was invited to the portal. You can invite a contact from Portal, then Access.
+          </p>
+        )}
+        <div className="form__actions">
+          <button type="button" className="btn btn--primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (

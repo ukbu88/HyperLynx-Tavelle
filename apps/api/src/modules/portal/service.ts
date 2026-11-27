@@ -355,8 +355,9 @@ export async function buildPortalHome(
               title: s.title,
               description: s.description,
               assignee: s.assignee as "business" | "customer",
-              kind: s.kind as "check" | "upload",
+              kind: s.kind as "check" | "upload" | "answer",
               status: s.status as "open" | "done",
+              answer: s.answer,
               files: customerFiles.filter((f) => f.stepId === s.id).map(fileView),
             })),
           }

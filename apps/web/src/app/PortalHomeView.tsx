@@ -9,6 +9,7 @@ import {
   type PortalInvoice,
 } from "@tavelle/contracts";
 import {
+  answerPortalStep,
   completePortalStep,
   portalFileUrl,
   respondToSignoff,
@@ -102,7 +103,7 @@ function recentActivity(home: PortalHome) {
   for (const inv of home.billing?.invoices ?? []) {
     events.push({
       key: `inv-${inv.id}`,
-      at: `${inv.issuedOn}T00:00:00`,
+      at: inv.addedAt,
       text: `${business} sent invoice ${inv.number} for ${formatAud(inv.amountCents)}.`,
     });
     if (inv.status === "paid" && inv.paidOn) {
@@ -113,7 +114,13 @@ function recentActivity(home: PortalHome) {
       });
     }
   }
+  // An invoice's PDF and a handover's files are already told as the invoice and the handover.
+  const told = new Set([
+    ...(home.billing?.invoices ?? []).map((i) => i.file?.id),
+    ...(home.projects ?? []).flatMap((p) => p.handover?.files.map((f) => f.id) ?? []),
+  ]);
   for (const f of home.documents ?? []) {
+    if (told.has(f.id)) continue;
     events.push({
       key: `file-${f.id}`,
       at: f.createdAt,
@@ -1064,15 +1071,34 @@ function NeedStep({
   onChanged?: Refresh;
 }) {
   const act = useStepActions(step, accessId, onChanged);
+  const [answering, setAnswering] = useState(false);
   return (
-    <li className="need">
+    <li className={answering ? "need need--open" : "need"}>
       <div className="need__row">
         <span className="need__stack">
           <span className="need__title">{step.title}</span>
-          <span className="need__sub">{step.description || "A step in getting set up"}</span>
+          <span className="need__sub">
+            {step.description || (step.kind === "answer" ? "A question for you" : "A step in getting set up")}
+          </span>
         </span>
-        <StepAction step={step} act={act} accessId={accessId} />
+        {step.kind === "answer" ? (
+          <button
+            type="button"
+            className={answering ? "btn btn--ghost btn--sm" : "btn btn--primary btn--sm"}
+            aria-expanded={answering}
+            onClick={() => setAnswering((v) => !v)}
+          >
+            {answering ? "Close" : "Answer"}
+          </button>
+        ) : (
+          <StepAction step={step} act={act} accessId={accessId} />
+        )}
       </div>
+      {answering && (
+        <div className="need__body">
+          <StepAnswerForm step={step} act={act} accessId={accessId} />
+        </div>
+      )}
       {act.error && (
         <p className="form__error need__error" role="alert">
           {act.error}
@@ -1109,7 +1135,64 @@ function useStepActions(step: Step, accessId: string | undefined, onChanged: Ref
     await onChanged?.();
   }
 
-  return { busy, error, fileRef, complete, upload };
+  async function answer(text: string) {
+    if (!accessId) return false;
+    setBusy(true);
+    setError(null);
+    const res = await answerPortalStep(accessId, step.id, text);
+    setBusy(false);
+    if (!res.ok) {
+      setError(`Your answer wasn’t sent. ${res.error}`);
+      return false;
+    }
+    await onChanged?.();
+    return true;
+  }
+
+  return { busy, error, fileRef, complete, upload, answer };
+}
+
+/** Where a customer writes their reply to a step that asks a question. */
+function StepAnswerForm({
+  step,
+  act,
+  accessId,
+  onDone,
+}: {
+  step: Step;
+  act: ReturnType<typeof useStepActions>;
+  accessId?: string;
+  onDone?: () => void;
+}) {
+  const [text, setText] = useState(step.answer ?? "");
+  return (
+    <form
+      className="request__form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void act.answer(text.trim()).then((ok) => {
+          if (ok) onDone?.();
+        });
+      }}
+    >
+      <label className="field">
+        <span className="field__label">Your answer</span>
+        <textarea
+          rows={3}
+          required
+          maxLength={2000}
+          disabled={!accessId}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </label>
+      <div className="request__actions">
+        <button type="submit" className="btn btn--primary" disabled={!accessId || act.busy || !text.trim()}>
+          {act.busy ? "Sending…" : "Send answer"}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 /** The button for a step that is the customer's: mark it done, or upload to it. */
@@ -1123,6 +1206,7 @@ function StepAction({
   accessId?: string;
 }) {
   const done = step.status === "done";
+  if (step.kind === "answer") return null;
   if (step.kind === "check") {
     if (done) return null;
     return (
@@ -1186,6 +1270,10 @@ function PortalStep({
           </span>
         </span>
         {step.description && <p className="step__desc">{step.description}</p>}
+        {step.answer && <p className="step__answer">{step.answer}</p>}
+        {step.kind === "answer" && mine && !done && (
+          <StepAnswerForm step={step} act={act} accessId={accessId} />
+        )}
         {step.files.length > 0 && (
           <ul className="filelist">
             {step.files.map((f) => (

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type {
   CustomerStep,
   OnboardingTemplate,
@@ -23,12 +23,13 @@ import {
   formatDateTime,
 } from "./ui";
 
-type StepType = "us" | "us-hidden" | "customer-check" | "customer-upload";
+type StepType = "us" | "us-hidden" | "customer-check" | "customer-answer" | "customer-upload";
 
 const STEP_TYPES: Array<{ value: StepType; label: string }> = [
   { value: "us", label: "We do it (customer can see it)" },
   { value: "us-hidden", label: "We do it (internal only)" },
   { value: "customer-check", label: "Customer confirms it’s done" },
+  { value: "customer-answer", label: "Customer answers a question" },
   { value: "customer-upload", label: "Customer uploads a file" },
 ];
 
@@ -36,7 +37,12 @@ function stepInput(title: string, type: StepType) {
   return {
     title,
     assignee: type.startsWith("customer") ? ("customer" as const) : ("business" as const),
-    kind: type === "customer-upload" ? ("upload" as const) : ("check" as const),
+    kind:
+      type === "customer-upload"
+        ? ("upload" as const)
+        : type === "customer-answer"
+          ? ("answer" as const)
+          : ("check" as const),
     customerVisible: type !== "us-hidden",
   };
 }
@@ -47,12 +53,18 @@ export function OnboardingTab({
   customerId,
   customerName,
   portalOn,
+  onWorkChanged,
 }: {
   customerId: string;
   customerName: string;
   portalOn: boolean;
+  /** Steps were added, ticked or removed, which can change where the customer is up to. */
+  onWorkChanged?: () => void;
 }) {
   const { notify } = useWorkspace();
+  // Held in a ref so a new function from the parent never restarts the loading.
+  const changedRef = useRef(onWorkChanged);
+  changedRef.current = onWorkChanged;
   const [steps, setSteps] = useState<CustomerStep[] | null>(null);
   const [templates, setTemplates] = useState<OnboardingTemplate[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +85,7 @@ export function OnboardingTab({
     if (!stepsRes.ok) return setError(stepsRes.error);
     setSteps(stepsRes.data.steps);
     if (templatesRes.ok) setTemplates(templatesRes.data.templates);
+    changedRef.current?.();
   }, [customerId]);
 
   useEffect(() => {
@@ -205,7 +218,9 @@ export function OnboardingTab({
                       {s.assignee === "customer"
                         ? s.kind === "upload"
                           ? "Customer uploads"
-                          : "Customer confirms"
+                          : s.kind === "answer"
+                            ? "Customer answers"
+                            : "Customer confirms"
                         : "We do it"}
                     </span>
                     {!s.customerVisible && <span className="tag tag--internal">Internal only</span>}
@@ -213,6 +228,7 @@ export function OnboardingTab({
                       <span className="tag tag--shared">Done by customer</span>
                     )}
                   </span>
+                  {s.answer && <p className="step__answer">{s.answer}</p>}
                   {s.files.length > 0 && (
                     <ul className="filelist">
                       {s.files.map((f) => (

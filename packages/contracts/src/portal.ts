@@ -64,11 +64,13 @@ export const OnboardingOps = {
   removeTemplate: "onboarding.templates.remove",
   customerComplete: "onboarding.steps.customerComplete",
   customerUpload: "onboarding.steps.customerUpload",
+  customerAnswer: "onboarding.steps.customerAnswer",
 } as const;
 
 export const StepAssigneeSchema = z.enum(["business", "customer"]);
 export type StepAssignee = z.infer<typeof StepAssigneeSchema>;
-export const StepKindSchema = z.enum(["check", "upload"]);
+/** check: tick it off. upload: the customer sends a file. answer: the customer writes a reply. */
+export const StepKindSchema = z.enum(["check", "upload", "answer"]);
 export type StepKind = z.infer<typeof StepKindSchema>;
 export const StepStatusSchema = z.enum(["open", "done"]);
 
@@ -96,9 +98,16 @@ export const CustomerStepSchema = z.object({
   position: z.number(),
   doneAt: z.string().nullable(),
   doneByKind: z.enum(["staff", "customer"]).nullable(),
+  /** What the customer wrote, for a step that asks a question. */
+  answer: z.string().nullable(),
   files: z.array(CustomerFileSchema),
 });
 export type CustomerStep = z.infer<typeof CustomerStepSchema>;
+
+/** A customer's reply to a step that asks them something. */
+export const StepAnswerInputSchema = z.object({
+  answer: z.string().trim().min(1, "Write your answer first.").max(2000),
+});
 
 /** An upload can only be asked of the customer; a hidden step can only be the business's. */
 const stepShape = {
@@ -116,6 +125,9 @@ export function stepRuleError(step: {
 }): string | null {
   if (step.kind === "upload" && step.assignee !== "customer") {
     return "Only the customer can be asked to upload a file.";
+  }
+  if (step.kind === "answer" && step.assignee !== "customer") {
+    return "Only the customer can be asked a question.";
   }
   if (step.assignee === "customer" && !step.customerVisible) {
     return "A step for the customer has to be visible to them.";
@@ -417,6 +429,7 @@ export const PortalHomeSchema = z.object({
           assignee: StepAssigneeSchema,
           kind: StepKindSchema,
           status: StepStatusSchema,
+          answer: z.string().nullable(),
           files: z.array(
             z.object({ id: z.string(), name: z.string(), size: z.number(), createdAt: z.string() }),
           ),

@@ -19,7 +19,7 @@ import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
 import { CustomerMoneyCard } from "./FinancePages";
 import { BillingSection } from "./CustomerBilling";
-import { JourneyStrip, LockInPanel, lockInSummary } from "./CustomerJourney";
+import { JourneyStrip, LockInPanel } from "./CustomerJourney";
 import { MessagesTab } from "./CustomerMessages";
 import { OnboardingTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
@@ -97,6 +97,8 @@ export function CustomerDetailPage() {
     setJourney(null);
     void loadJourney();
   }, [loadJourney]);
+
+  const refreshJourney = useCallback(() => void loadJourney(), [loadJourney]);
 
   // Ticking off setup steps or sending things can move them along, so look again on each tab.
   const currentTab = params.get("tab");
@@ -345,13 +347,14 @@ export function CustomerDetailPage() {
                     customerId={customer.id}
                     customerName={customer.name}
                     portalOn={hasPortal}
+                    onWorkChanged={refreshJourney}
                   />
                 )}
                 {workView === "projects" && (
                   <CustomerProjectsSection
                     customerId={customer.id}
                     customerName={customer.name}
-                    onWorkChanged={() => void loadJourney()}
+                    onWorkChanged={refreshJourney}
                   />
                 )}
               </div>
@@ -413,7 +416,7 @@ export function CustomerDetailPage() {
 
       <SlideOver
         open={lockingIn}
-        title={`Lock in ${customer.name}`}
+        title={journey?.stage === "lead" ? `Lock in ${customer.name}` : `${customer.name} is locked in`}
         onClose={() => setLockingIn(false)}
       >
         {lockingIn && (
@@ -421,12 +424,11 @@ export function CustomerDetailPage() {
             customer={customer}
             contacts={contacts ?? []}
             onCancel={() => setLockingIn(false)}
-            onDone={async (result) => {
-              setLockingIn(false);
-              notify(lockInSummary(customer.name, result), result.inviteProblem ? "error" : "ok");
+            onLocked={async () => {
               setEpoch((n) => n + 1);
               await Promise.all([load(), loadContacts(), loadJourney()]);
             }}
+            onClose={() => setLockingIn(false)}
           />
         )}
       </SlideOver>

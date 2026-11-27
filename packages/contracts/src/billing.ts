@@ -42,6 +42,8 @@ export const PortalInvoiceSchema = z.object({
   /** When someone on the account said it had been paid, if they have. */
   claimedPaidAt: z.string().nullable(),
   file: InvoiceFileSchema.nullable(),
+  /** When it was added to the portal. */
+  addedAt: z.string(),
 });
 export type PortalInvoice = z.infer<typeof PortalInvoiceSchema>;
 

@@ -47,12 +47,13 @@ export function serializeStep(s: StepRow, files: FileRow[]) {
     title: s.title,
     description: s.description,
     assignee: s.assignee as "business" | "customer",
-    kind: s.kind as "check" | "upload",
+    kind: s.kind as "check" | "upload" | "answer",
     customerVisible: s.customerVisible,
     status: s.status as "open" | "done",
     position: s.position,
     doneAt: s.doneAt?.toISOString() ?? null,
     doneByKind: (s.doneByKind as "staff" | "customer" | null) ?? null,
+    answer: s.answer,
     files: files.filter((f) => f.stepId === s.id).map(serializeFile),
   };
 }
@@ -182,6 +183,7 @@ export async function createStep(db: TavelleDb, scope: CustomerScope, input: Ste
     kind: input.kind,
     customerVisible: input.customerVisible,
     status: "open",
+    answer: null,
     position: await nextPosition(db, scope),
     doneAt: null,
     doneByKind: null,
@@ -237,6 +239,14 @@ export async function updateStep(
   };
   await db.update(customerSteps).set(patch).where(eq(customerSteps.id, step.id));
   return { step: { ...step, ...patch } as StepRow };
+}
+
+/** The customer's reply to a step that asks a question. Answering it is what completes it. */
+export async function answerStep(db: TavelleDb, step: StepRow, answer: string) {
+  const now = new Date();
+  const patch = { answer, status: "done", doneAt: now, doneByKind: "customer", updatedAt: now };
+  await db.update(customerSteps).set(patch).where(eq(customerSteps.id, step.id));
+  return { ...step, ...patch } as StepRow;
 }
 
 export async function removeStep(db: TavelleDb, step: StepRow) {
@@ -313,7 +323,7 @@ export async function saveTemplateFromCustomer(
     title: s.title,
     description: s.description,
     assignee: s.assignee as "business" | "customer",
-    kind: s.kind as "check" | "upload",
+    kind: s.kind as "check" | "upload" | "answer",
     customerVisible: s.customerVisible,
   }));
   const id = newId();

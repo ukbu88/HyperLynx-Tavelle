@@ -50,6 +50,7 @@ export function serializeInvoiceForCustomer(i: InvoiceRow, files: FileRow[]) {
     paidOn: i.paidOn,
     claimedPaidAt: i.claimedPaidAt?.toISOString() ?? null,
     file: fileView(files, i.fileId),
+    addedAt: i.createdAt.toISOString(),
   };
 }
 

@@ -435,7 +435,7 @@ export function createStep(
   input: {
     title: string;
     assignee: "business" | "customer";
-    kind: "check" | "upload";
+    kind: "check" | "upload" | "answer";
     customerVisible: boolean;
   },
 ) {
@@ -981,10 +981,21 @@ export function lockInCustomer(
     projectName?: string | null;
   },
 ) {
-  return api<{ op: string; result: LockInResult }>(`/api/customers/${customerId}/lock-in`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  return api<{ op: string; result: LockInResult; inviteUrl: string | null }>(
+    `/api/customers/${customerId}/lock-in`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+}
+
+/** A customer's written reply to a setup step that asks a question. */
+export function answerPortalStep(accessId: string, stepId: string, answer: string) {
+  return api<{ op: string; id: string }>(
+    `/api/portal/accounts/${accessId}/steps/${stepId}/answer`,
+    { method: "POST", body: JSON.stringify({ answer }) },
+  );
 }
 
 /** The deposit prompt isn't needed: it was invoiced elsewhere, or waived. */

@@ -64,7 +64,8 @@ export const portalAccess = sqliteTable(
 /**
  * A customer's checklist: onboarding steps and things the business has asked for.
  * assignee: business | customer. kind: check (tick it off) | upload (customer
- * supplies a file). customer_visible=false keeps a step internal.
+ * supplies a file) | answer (customer writes a reply, kept in `answer`).
+ * customer_visible=false keeps a step internal.
  */
 export const customerSteps = sqliteTable(
   "customer_steps",
@@ -90,6 +91,8 @@ export const customerSteps = sqliteTable(
     position: integer("position").notNull().default(0),
     doneAt: integer("done_at", { mode: "timestamp_ms" }),
     doneByKind: text("done_by_kind"),
+    /** What the customer wrote, for a step that asks a question. */
+    answer: text("answer"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

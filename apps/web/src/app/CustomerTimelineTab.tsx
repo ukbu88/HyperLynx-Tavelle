@@ -141,8 +141,17 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       );
     case "projects.finalInvoiceDone":
       return named("Final invoice reminder cleared", "name");
-    case "customers.lockIn":
-      return "Locked in: onboarding started";
+    case "customers.lockIn": {
+      const did = [
+        item.metadata?.invited ? "invited to the portal" : "",
+        item.metadata?.agreement ? "agreement sent" : "",
+        item.metadata?.project ? "project started" : "",
+        Number(item.metadata?.steps) > 0 ? `${String(item.metadata?.steps)} setup steps added` : "",
+      ].filter(Boolean);
+      return did.length > 0 ? `Locked in: ${did.join(", ")}` : "Locked in";
+    }
+    case "onboarding.steps.customerAnswer":
+      return named("Customer answered", "title");
     case "customers.depositDone":
       return "Deposit reminder cleared";
     case "invoices.add":

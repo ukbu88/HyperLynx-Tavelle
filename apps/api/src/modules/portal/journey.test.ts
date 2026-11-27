@@ -3,9 +3,12 @@ import {
   LeadCreateInputSchema,
   LockInInputSchema,
   PortalSettingsSchema,
+  StepAnswerInputSchema,
+  StepCreateInputSchema,
   agreementPreamble,
   depositFor,
   journeyStage,
+  stepRuleError,
 } from "@tavelle/contracts";
 
 describe("where a customer is up to", () => {
@@ -100,5 +103,28 @@ describe("locking in", () => {
     expect(PortalSettingsSchema.parse({}).agreement).toEqual({ title: "", terms: "" });
     const saved = PortalSettingsSchema.parse({ agreement: { title: "Service agreement", terms: "Thirty days notice." } });
     expect(saved.agreement.terms).toBe("Thirty days notice.");
+  });
+});
+
+describe("a step that asks the customer a question", () => {
+  it("can only be asked of the customer, and only where they can see it", () => {
+    const rule = (step: Parameters<typeof stepRuleError>[0]) => stepRuleError(step);
+    expect(rule({ kind: "answer", assignee: "customer", customerVisible: true })).toBeNull();
+    expect(rule({ kind: "answer", assignee: "business", customerVisible: true })).toBeTruthy();
+    expect(rule({ kind: "answer", assignee: "customer", customerVisible: false })).toBeTruthy();
+  });
+
+  it("needs something written, and keeps it to a sensible length", () => {
+    expect(StepAnswerInputSchema.safeParse({ answer: "  " }).success).toBe(false);
+    expect(StepAnswerInputSchema.parse({ answer: "  Mon to Fri, 7 to 4  " }).answer).toBe("Mon to Fri, 7 to 4");
+    expect(StepAnswerInputSchema.safeParse({ answer: "x".repeat(2001) }).success).toBe(false);
+  });
+
+  it("is a kind of step a checklist template can hold", () => {
+    expect(
+      StepCreateInputSchema.safeParse({ title: "What are your opening hours?", assignee: "customer", kind: "answer" })
+        .success,
+    ).toBe(true);
+    expect(StepCreateInputSchema.safeParse({ title: "Hours", kind: "essay" }).success).toBe(false);
   });
 });

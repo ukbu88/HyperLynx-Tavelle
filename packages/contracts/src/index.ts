@@ -116,6 +116,7 @@ export {
   CustomerStepSchema,
   StepCreateInputSchema,
   StepUpdateInputSchema,
+  StepAnswerInputSchema,
   TemplateStepSchema,
   OnboardingTemplateSchema,
   TemplateSaveInputSchema,

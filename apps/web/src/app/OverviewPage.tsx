@@ -391,7 +391,7 @@ export function OverviewPage() {
       key: `rec-${d.id}`,
       tag: d.direction === "in" ? "Money in" : "Payment",
       title: d.name,
-      sub: formatAud(d.amountCents),
+      sub: d.customerName ? `${d.customerName} · ${formatAud(d.amountCents)}` : formatAud(d.amountCents),
       date: d.nextDue,
       late: d.nextDue < today,
       when: "",

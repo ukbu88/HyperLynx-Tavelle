@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import {
   clients,
   customerFiles,
@@ -408,31 +408,44 @@ export async function listOutstandingSignoffs(
   db: TavelleDb,
   where: { orgId: string; businessId: string },
 ) {
-  return db
-    .select({
-      id: customerSignoffs.id,
-      clientId: customerSignoffs.clientId,
-      customerName: clients.name,
-      kind: customerSignoffs.kind,
-      title: customerSignoffs.title,
-      status: customerSignoffs.status,
-      responseNote: customerSignoffs.responseNote,
-      createdAt: customerSignoffs.createdAt,
-      respondedAt: customerSignoffs.respondedAt,
-    })
-    .from(customerSignoffs)
-    .innerJoin(clients, eq(clients.id, customerSignoffs.clientId))
-    .where(
-      and(
-        eq(customerSignoffs.orgId, where.orgId),
-        eq(customerSignoffs.businessId, where.businessId),
-        inArray(customerSignoffs.status, ["pending", "changes_requested"]),
-        isNull(clients.deletedAt),
-      ),
-    )
-    .orderBy(desc(customerSignoffs.createdAt))
-    .limit(100)
-    .all();
+  const inBusiness = and(
+    eq(customerSignoffs.orgId, where.orgId),
+    eq(customerSignoffs.businessId, where.businessId),
+  );
+  const [rows, successors] = await Promise.all([
+    db
+      .select({
+        id: customerSignoffs.id,
+        clientId: customerSignoffs.clientId,
+        customerName: clients.name,
+        kind: customerSignoffs.kind,
+        title: customerSignoffs.title,
+        status: customerSignoffs.status,
+        responseNote: customerSignoffs.responseNote,
+        createdAt: customerSignoffs.createdAt,
+        respondedAt: customerSignoffs.respondedAt,
+      })
+      .from(customerSignoffs)
+      .innerJoin(clients, eq(clients.id, customerSignoffs.clientId))
+      .where(
+        and(
+          inBusiness,
+          inArray(customerSignoffs.status, ["pending", "changes_requested"]),
+          isNull(clients.deletedAt),
+        ),
+      )
+      .orderBy(desc(customerSignoffs.createdAt))
+      .limit(200)
+      .all(),
+    db
+      .select({ previousId: customerSignoffs.previousId, status: customerSignoffs.status })
+      .from(customerSignoffs)
+      .where(and(inBusiness, isNotNull(customerSignoffs.previousId)))
+      .all(),
+  ]);
+  // Once a newer version has gone out, the old one isn't waiting on anyone.
+  const replaced = replacedIds(successors);
+  return rows.filter((r) => !replaced.has(r.id)).slice(0, 100);
 }
 
 /** Whether a file is the subject of any approval or signature, so it can't be quietly removed. */

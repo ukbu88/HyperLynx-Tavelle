@@ -37,6 +37,7 @@ import {
   SignoffOps,
   SignoffRespondInputSchema,
   SignoffSchema,
+  StepAnswerInputSchema,
   StepCreateInputSchema,
   StepUpdateInputSchema,
   TemplateApplyInputSchema,
@@ -48,6 +49,7 @@ import { requireSessionUser } from "../../middleware/session.js";
 import { hasModule, requireBusinessTenant, requireTenant } from "../../middleware/tenant.js";
 import { getBusinessInOrgAnyStatus } from "../businesses/service.js";
 import {
+  answerStep,
   applyTemplate,
   createStep,
   customerCanSeeFile,
@@ -1003,8 +1005,11 @@ portalRoutes.post("/customers/:id/lock-in", async (c) => {
       409,
     );
   }
+  let inviteUrl: string | null = null;
   if (done.rawInviteToken && done.invitedEmail) {
     const acceptUrl = acceptUrlFor(c.env, c.req.url, done.rawInviteToken);
+    // Shown to the person who locked them in, so they can pass it on however suits.
+    inviteUrl = acceptUrl;
     await sendTransactionalEmail(c.env, {
       to: done.invitedEmail,
       subject: "Your customer portal invitation",
@@ -1023,7 +1028,11 @@ portalRoutes.post("/customers/:id/lock-in", async (c) => {
       steps: done.result.stepsAdded,
     },
   });
-  return c.json({ op: JourneyOps.lockIn, result: LockInResultSchema.parse(done.result) });
+  return c.json({
+    op: JourneyOps.lockIn,
+    result: LockInResultSchema.parse(done.result),
+    inviteUrl,
+  });
 });
 
 /** Domain op: customers.depositDone — the deposit prompt is no longer needed. */
@@ -1346,6 +1355,39 @@ portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/complete", async (c)
     metadata: { title: step.title },
   });
   return c.json({ op: OnboardingOps.customerComplete, id: step.id });
+});
+
+/** Domain op: onboarding.steps.customerAnswer — their reply to a step that asks a question. */
+portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/answer", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const parsed = StepAnswerInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message }, 400);
+  }
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.onboarding) {
+    return c.json(sectionOff, 403);
+  }
+  const step = await getStepInBusiness(db, ctx.scope, c.req.param("stepId"));
+  // Only their own, visible steps that ask a question.
+  if (
+    !step ||
+    step.clientId !== ctx.scope.clientId ||
+    !step.customerVisible ||
+    step.assignee !== "customer" ||
+    step.kind !== "answer"
+  ) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  await answerStep(db, step, parsed.data.answer);
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: OnboardingOps.customerAnswer,
+    entityType: "customer_step",
+    entityId: step.id,
+    metadata: { title: step.title },
+  });
+  return c.json({ op: OnboardingOps.customerAnswer, id: step.id });
 });
 
 /** Domain op: onboarding.steps.customerUpload — a file for a step that asks for one. */
