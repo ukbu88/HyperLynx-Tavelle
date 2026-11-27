@@ -21,6 +21,7 @@ import {
   listPipelines,
   listProjects,
   type OpenRequest,
+  type WaitingInvoice,
   type WaitingSignoff,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
@@ -73,6 +74,7 @@ type Waiting = {
   withCustomer: WaitingSignoff[];
   changesRequested: WaitingSignoff[];
   steps: Array<{ clientId: string; customerName: string; count: number }>;
+  invoices: WaitingInvoice[];
 };
 
 /** One line in the waiting list: what it is, who it concerns, and where to deal with it. */
@@ -264,6 +266,17 @@ export function OverviewPage() {
       when: s.respondedAt ? formatDate(s.respondedAt) : "",
       to: `/app/customers/${s.clientId}?tab=portal&show=approvals`,
     })),
+    // A customer who says they've paid is waiting on you to look and tick it off.
+    ...(waiting?.invoices ?? [])
+      .filter((i) => i.claimedPaidAt)
+      .map((i) => ({
+        key: `paid-${i.id}`,
+        tag: "Payment to confirm",
+        title: `Invoice ${i.number}`,
+        sub: `${i.customerName} says it’s paid · ${formatAud(i.amountCents)}`,
+        when: formatDate(i.claimedPaidAt!),
+        to: `/app/customers/${i.clientId}?tab=portal&show=billing`,
+      })),
     ...openOpps
       .filter((o) => o.nextFollowUp && o.nextFollowUp <= today)
       .map((o) => ({
@@ -292,6 +305,16 @@ export function OverviewPage() {
       when: `Sent ${formatDate(s.createdAt)}`,
       to: `/app/customers/${s.clientId}?tab=portal&show=approvals`,
     })),
+    ...(waiting?.invoices ?? [])
+      .filter((i) => !i.claimedPaidAt)
+      .map((i) => ({
+        key: `inv-${i.id}`,
+        tag: i.dueOn < today ? "Invoice overdue" : "Invoice to pay",
+        title: `Invoice ${i.number}`,
+        sub: `${i.customerName} · ${formatAud(i.amountCents)}`,
+        when: `Due ${formatDay(i.dueOn)}`,
+        to: `/app/customers/${i.clientId}?tab=portal&show=billing`,
+      })),
     ...(waiting?.steps ?? []).map((s) => ({
       key: `st-${s.clientId}`,
       tag: "Checklist",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { NO_PAYMENT_DETAILS, PaymentDetailsSchema, PortalBillingSchema } from "./billing.js";
 import { PortalMessageSchema } from "./messages.js";
 
 /**
@@ -343,6 +344,7 @@ export const PORTAL_SECTIONS = [
   { key: "requests", name: "Messages", description: "The conversation between you: questions, change requests and your replies." },
   { key: "documents", name: "Files", description: "Files you’ve shared with them, and files they send you." },
   { key: "people", name: "People", description: "The contacts on their account." },
+  { key: "billing", name: "Billing", description: "Their plan, their invoices and how to pay. Needs the Finances feature." },
 ] as const;
 export type PortalSectionKey = (typeof PORTAL_SECTIONS)[number]["key"];
 
@@ -358,6 +360,7 @@ export const PortalSettingsSchema = z.object({
       requests: z.boolean().default(true),
       documents: z.boolean().default(true),
       people: z.boolean().default(true),
+      billing: z.boolean().default(true),
     })
     .default({
       onboarding: true,
@@ -367,7 +370,10 @@ export const PortalSettingsSchema = z.object({
       requests: true,
       documents: true,
       people: true,
+      billing: true,
     }),
+  /** Where customers send a bank transfer. Shown on their unpaid invoices. */
+  payment: PaymentDetailsSchema.default(NO_PAYMENT_DETAILS),
 });
 export type PortalSettings = z.infer<typeof PortalSettingsSchema>;
 
@@ -443,6 +449,8 @@ export const PortalHomeSchema = z.object({
     .nullable(),
   /** The conversation, oldest first. Null when messages are switched off. */
   messages: z.array(PortalMessageSchema).nullable(),
+  /** Plan, invoices and how to pay. Null when billing is switched off or Finances is off. */
+  billing: PortalBillingSchema.nullable(),
   documents: z
     .array(
       z.object({

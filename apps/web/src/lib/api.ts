@@ -8,6 +8,7 @@ import type {
   Member,
   MeResponse,
   CustomerFile,
+  Invoice,
   Message,
   MessageLinkKind,
   MessageRequestStatus,
@@ -901,10 +902,71 @@ export type WaitingSignoff = {
   respondedAt: string | null;
 };
 
+/** An unpaid invoice. Only owners and admins are sent any. */
+export type WaitingInvoice = {
+  id: string;
+  clientId: string;
+  customerName: string;
+  number: string;
+  title: string;
+  amountCents: number;
+  dueOn: string;
+  claimedPaidAt: string | null;
+};
+
 export function getWaiting() {
   return api<{
     withCustomer: WaitingSignoff[];
     changesRequested: WaitingSignoff[];
     steps: Array<{ clientId: string; customerName: string; count: number }>;
+    invoices: WaitingInvoice[];
   }>("/api/waiting");
+}
+
+/* ——— Invoices a customer can see and pay ——— */
+
+export function listInvoices(customerId: string) {
+  return api<{ op: string; invoices: Invoice[] }>(`/api/customers/${customerId}/invoices`);
+}
+
+export function addInvoice(
+  customerId: string,
+  input: {
+    number: string;
+    title: string;
+    amountCents: number;
+    gstIncluded: boolean;
+    issuedOn: string;
+    dueOn: string;
+    fileId?: string | null;
+  },
+) {
+  return api<{ op: string; invoice: Invoice }>(`/api/customers/${customerId}/invoices`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function setInvoiceStatus(
+  id: string,
+  input:
+    | { status: "paid"; paidOn: string; recordInFinances: boolean; category?: string }
+    | { status: "due" | "void" },
+) {
+  return api<{ op: string; invoice: Invoice }>(`/api/invoices/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function removeInvoice(id: string) {
+  return api<{ op: string; id: string }>(`/api/invoices/${id}`, { method: "DELETE" });
+}
+
+/** The customer telling the business they have paid. */
+export function sayInvoicePaid(accessId: string, invoiceId: string) {
+  return api<{ op: string; id: string }>(
+    `/api/portal/accounts/${accessId}/invoices/${invoiceId}/paid`,
+    { method: "POST", body: "{}" },
+  );
 }

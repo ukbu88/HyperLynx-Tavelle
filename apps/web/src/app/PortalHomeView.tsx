@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatAud, type PortalHome } from "@tavelle/contracts";
+import {
+  FREQUENCY_LABEL,
+  canBePaidByTransfer,
+  formatAud,
+  invoiceOverdue,
+  type PaymentDetails,
+  type PortalHome,
+  type PortalInvoice,
+} from "@tavelle/contracts";
 import {
   completePortalStep,
   portalFileUrl,
   respondToSignoff,
+  sayInvoicePaid,
   sendPortalMessage,
   uploadPortalDocument,
   uploadPortalFile,
@@ -11,7 +20,7 @@ import {
 import { Composer, Thread, type About } from "./Conversation";
 import { QuoteLines, linkHost, quoteDay } from "./CustomerSignoffs";
 import { StageTrack } from "./ProjectsPages";
-import { formatDay } from "./SalesPages";
+import { formatDay, todayIso } from "./SalesPages";
 import { Icon, Progress, formatBytes, formatDateTime, type IconName } from "./ui";
 
 type Step = NonNullable<PortalHome["onboarding"]>["steps"][number];
@@ -19,8 +28,8 @@ type Approval = NonNullable<PortalHome["approvals"]>[number];
 type Refresh = () => void | Promise<void>;
 
 /** Home, and the three places its links lead to. */
-export type PortalScreen = "home" | "messages" | "documents" | "account";
-const SCREENS: PortalScreen[] = ["home", "messages", "documents", "account"];
+export type PortalScreen = "home" | "messages" | "documents" | "billing" | "account";
+const SCREENS: PortalScreen[] = ["home", "messages", "documents", "billing", "account"];
 
 export function asPortalScreen(value: string | null | undefined): PortalScreen {
   return SCREENS.includes(value as PortalScreen) ? (value as PortalScreen) : "home";
@@ -84,6 +93,20 @@ function recentActivity(home: PortalHome) {
       });
     }
   }
+  for (const inv of home.billing?.invoices ?? []) {
+    events.push({
+      key: `inv-${inv.id}`,
+      at: `${inv.issuedOn}T00:00:00`,
+      text: `${business} sent invoice ${inv.number} for ${formatAud(inv.amountCents)}.`,
+    });
+    if (inv.status === "paid" && inv.paidOn) {
+      events.push({
+        key: `paid-${inv.id}`,
+        at: `${inv.paidOn}T00:00:01`,
+        text: `Invoice ${inv.number} was paid. Thank you.`,
+      });
+    }
+  }
   for (const f of home.documents ?? []) {
     events.push({
       key: `file-${f.id}`,
@@ -129,7 +152,13 @@ export function PortalHomeView({
   const pending = approvals.filter((a) => a.status === "pending");
   const answered = approvals.filter((a) => a.status !== "pending");
   const mySteps = steps.filter((s) => s.assignee === "customer" && s.status !== "done");
-  const needs = pending.length + mySteps.length;
+  const billing = home.billing;
+  const today = todayIso();
+  // An invoice they've said is paid is no longer theirs to act on, though it still shows in Billing.
+  const toPay = (billing?.invoices ?? []).filter((i) => i.status === "due" && !i.claimedPaidAt);
+  const toPayCents = toPay.reduce((total, i) => total + i.amountCents, 0);
+  const awaitingConfirm = (billing?.invoices ?? []).some((i) => i.status === "due" && i.claimedPaidAt);
+  const needs = pending.length + toPay.length + mySteps.length;
   const settingUp = Boolean(home.onboarding && home.onboarding.done < home.onboarding.total);
   const projects = home.projects ?? [];
   const messages = home.messages;
@@ -148,6 +177,7 @@ export function PortalHomeView({
     home: true,
     messages: messages !== null || home.updates !== null,
     documents: hasFiles || answered.length > 0,
+    billing: billing !== null,
     account: hasPeople || hasSteps,
   };
   const current = has[wanted] ? wanted : "home";
@@ -280,6 +310,80 @@ export function PortalHomeView({
     );
   }
 
+  if (current === "billing" && billing) {
+    const paid = billing.invoices.filter((i) => i.status === "paid");
+    const unpaid = billing.invoices.filter((i) => i.status === "due");
+    return (
+      <Screen title="Billing" titleRef={titleRef} onBack={() => go("home")}>
+        {billing.plan.length > 0 && (
+          <section className="frame" aria-labelledby="portal-plan">
+            <div className="frame__head">
+              <h2 id="portal-plan" className="frame__title">
+                Your plan
+              </h2>
+            </div>
+            <ul className="plan">
+              {billing.plan.map((p, i) => (
+                <li key={`${p.name}-${i}`} className="plan__item">
+                  <span className="plan__name">{p.name}</span>
+                  <span className="plan__price num">
+                    {formatAud(p.amountCents)}
+                    <span className="plan__every">{FREQUENCY_LABEL[p.frequency].toLowerCase()}</span>
+                  </span>
+                  <span className="plan__next">Next payment {formatDay(p.nextDue)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="frame" aria-labelledby="portal-invoices">
+          <div className="frame__head">
+            <h2 id="portal-invoices" className="frame__title">
+              Invoices
+            </h2>
+            {toPayCents > 0 && (
+              <span className="tag signoff-status--pending">{formatAud(toPayCents)} to pay</span>
+            )}
+          </div>
+          {billing.invoices.length === 0 ? (
+            <p className="portal-home__none portal-home__none--pad">
+              No invoices yet. When {business} sends one it appears here, with how to pay it.
+            </p>
+          ) : (
+            <ul className="requests">
+              {[...unpaid, ...paid].map((inv) => (
+                <li key={inv.id} className="request">
+                  <InvoiceDetail
+                    invoice={inv}
+                    heading
+                    today={today}
+                    accessId={accessId}
+                    onChanged={onChanged}
+                    business={business}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {unpaid.length > 0 && (
+          <section className="frame" aria-labelledby="portal-pay">
+            <div className="frame__head">
+              <h2 id="portal-pay" className="frame__title">
+                How to pay
+              </h2>
+            </div>
+            <div className="portal-home__block">
+              <PayDetails payment={billing.payment} business={business} />
+            </div>
+          </section>
+        )}
+      </Screen>
+    );
+  }
+
   if (current === "account") {
     return (
       <Screen title="Your account" titleRef={titleRef} onBack={() => go("home")}>
@@ -389,6 +493,41 @@ export function PortalHomeView({
                   onAsk={askAbout}
                 />
               ))}
+              {toPay.map((inv) => (
+                <li key={inv.id} className={open === inv.id ? "need need--open" : "need"}>
+                  <div className="need__row">
+                    <span className="need__stack">
+                      <span className="need__title">Invoice {inv.number}</span>
+                      <span
+                        className={invoiceOverdue(inv, today) ? "need__sub need__sub--late" : "need__sub"}
+                      >
+                        {formatAud(inv.amountCents)} ·{" "}
+                        {invoiceOverdue(inv, today) ? "was due" : "due"} {formatDay(inv.dueOn)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className={open === inv.id ? "btn btn--ghost btn--sm" : "btn btn--primary btn--sm"}
+                      aria-expanded={open === inv.id}
+                      onClick={() => setOpen(open === inv.id ? null : inv.id)}
+                    >
+                      {open === inv.id ? "Close" : "How to pay"}
+                    </button>
+                  </div>
+                  {open === inv.id && billing && (
+                    <div className="need__body">
+                      <InvoiceDetail
+                        invoice={inv}
+                        today={today}
+                        accessId={accessId}
+                        onChanged={onChanged}
+                        business={business}
+                        payment={billing.payment}
+                      />
+                    </div>
+                  )}
+                </li>
+              ))}
               {mySteps.map((s) => (
                 <NeedStep key={s.id} step={s} accessId={accessId} onChanged={onChanged} />
               ))}
@@ -435,6 +574,22 @@ export function PortalHomeView({
                 .join(", ") || "Files and signed agreements"
             }
             onClick={() => go("documents")}
+          />
+        )}
+        {billing && (
+          <PortalLink
+            icon="finance"
+            label="Billing"
+            sub={
+              toPayCents > 0
+                ? `${formatAud(toPayCents)} to pay`
+                : awaitingConfirm
+                  ? "Payment sent, being confirmed"
+                  : billing.plan.length > 0 || billing.invoices.length > 0
+                  ? "Nothing to pay right now"
+                  : "Your plan and invoices"
+            }
+            onClick={() => go("billing")}
           />
         )}
         {has.account && (
@@ -514,6 +669,164 @@ export function PortalHomeView({
         </section>
       )}
     </div>
+  );
+}
+
+/** One line of the bank details, with a button that copies it. */
+function PayLine({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  if (!value) return null;
+  return (
+    <div className="paydetails__row">
+      <dt>{label}</dt>
+      <dd className="num">{value}</dd>
+      <button
+        type="button"
+        className="link-btn link-btn--sm"
+        aria-label={`Copy ${label.toLowerCase()}`}
+        onClick={() => {
+          void navigator.clipboard?.writeText(value).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1600);
+          });
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
+  );
+}
+
+/** Where to send a bank transfer, and what to put as the reference. */
+function PayDetails({
+  payment,
+  business,
+  reference,
+}: {
+  payment: PaymentDetails;
+  business: string;
+  reference?: string;
+}) {
+  if (!canBePaidByTransfer(payment)) {
+    return (
+      <p className="paydetails__none">
+        {business} hasn’t added their payment details here yet. Send them a message and they’ll
+        tell you how to pay.
+      </p>
+    );
+  }
+  return (
+    <div className="paydetails">
+      <p className="paydetails__lede">Pay by bank transfer to:</p>
+      <dl className="paydetails__list">
+        <PayLine label="Account name" value={payment.accountName} />
+        <PayLine label="BSB" value={payment.bsb} />
+        <PayLine label="Account number" value={payment.accountNumber} />
+        <PayLine label="PayID" value={payment.payId} />
+        {reference && <PayLine label="Reference" value={reference} />}
+      </dl>
+      {!reference && <p className="paydetails__note">Use the invoice number as the reference.</p>}
+      {payment.note && <p className="paydetails__note">{payment.note}</p>}
+    </div>
+  );
+}
+
+/** One invoice: what it is for, how to pay it, and telling the business it's paid. */
+function InvoiceDetail({
+  invoice,
+  heading,
+  today,
+  accessId,
+  onChanged,
+  business,
+  payment,
+}: {
+  invoice: PortalInvoice;
+  /** Show the number, amount and status, where the row above doesn't already. */
+  heading?: boolean;
+  today: string;
+  accessId?: string;
+  onChanged?: Refresh;
+  business: string;
+  /** Show where to pay, right here. */
+  payment?: PaymentDetails;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const due = invoice.status === "due";
+  const overdue = invoiceOverdue(invoice, today);
+
+  async function sayPaid() {
+    if (!accessId) return;
+    setBusy(true);
+    setError(null);
+    const res = await sayInvoicePaid(accessId, invoice.id);
+    setBusy(false);
+    if (!res.ok) return setError(`That didn’t go through. ${res.error}`);
+    await onChanged?.();
+  }
+
+  return (
+    <>
+      {heading && (
+        <div className="request__head">
+          <span className="request__who">Invoice {invoice.number}</span>
+          <span className="invoice__amount num">{formatAud(invoice.amountCents)}</span>
+          <span
+            className={`tag request__status invoice-status--${
+              overdue && !invoice.claimedPaidAt ? "overdue" : invoice.status
+            }`}
+          >
+            {!due ? "Paid" : invoice.claimedPaidAt ? "Payment sent" : overdue ? "Overdue" : "To pay"}
+          </span>
+        </div>
+      )}
+      {invoice.title && <p className="request__body">{invoice.title}</p>}
+      <p className="invoice__meta num">
+        Dated {formatDay(invoice.issuedOn)} · due {formatDay(invoice.dueOn)}
+        {invoice.gstCents > 0 ? ` · includes ${formatAud(invoice.gstCents)} GST` : ""}
+        {invoice.paidOn ? ` · paid ${formatDay(invoice.paidOn)}` : ""}
+      </p>
+      {invoice.file &&
+        (accessId ? (
+          <a className="msg__file" href={portalFileUrl(accessId, invoice.file.id)}>
+            <Icon name="file" />
+            <span className="msg__file-name">Open the invoice</span>
+            <span className="num">{formatBytes(invoice.file.size)}</span>
+          </a>
+        ) : (
+          <span className="msg__file">
+            <Icon name="file" />
+            <span className="msg__file-name">Open the invoice</span>
+          </span>
+        ))}
+      {due && payment && <PayDetails payment={payment} business={business} reference={invoice.number} />}
+      {due &&
+        (invoice.claimedPaidAt ? (
+          <div className="request__reply">
+            <span className="request__reply-label">
+              You told {business} this was paid · {shortDate(invoice.claimedPaidAt)}
+            </span>
+            <p>They’ll mark it as paid once the money shows in their account.</p>
+          </div>
+        ) : (
+          <div className="request__actions">
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              disabled={!accessId || busy}
+              onClick={() => void sayPaid()}
+            >
+              {busy ? "Telling them…" : "I’ve paid this"}
+            </button>
+          </div>
+        ))}
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 

@@ -5,6 +5,7 @@ import { businesses } from "./businesses.js";
 import { clients } from "./crm.js";
 import { projects } from "./projects.js";
 import { user } from "./auth.js";
+import { customerFiles } from "./portal.js";
 
 /**
  * Something that comes in or goes out on a schedule: a retainer, a hosting bill.
@@ -80,5 +81,55 @@ export const financeEntries = sqliteTable(
   (table) => [
     index("finance_entries_business_idx").on(table.orgId, table.businessId, table.entryDate),
     index("finance_entries_client_idx").on(table.businessId, table.clientId),
+  ],
+);
+
+/**
+ * An invoice a customer can see and pay. The invoice itself is made in the
+ * business's accounting tool; this is the copy the customer is shown, with the
+ * PDF attached. status: due | paid | void. Amounts are whole cents, AUD,
+ * including any GST. Dates are calendar days (YYYY-MM-DD).
+ * claimed_paid_at is the customer saying they have paid; only the business
+ * marking it paid settles it, which can also record the money in the ledger.
+ */
+export const customerInvoices = sqliteTable(
+  "customer_invoices",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    number: text("number").notNull(),
+    title: text("title").notNull().default(""),
+    amountCents: integer("amount_cents").notNull(),
+    gstCents: integer("gst_cents").notNull().default(0),
+    issuedOn: text("issued_on").notNull(),
+    dueOn: text("due_on").notNull(),
+    status: text("status").notNull().default("due"),
+    paidOn: text("paid_on"),
+    claimedPaidAt: integer("claimed_paid_at", { mode: "timestamp_ms" }),
+    claimedByName: text("claimed_by_name"),
+    fileId: text("file_id").references(() => customerFiles.id, { onDelete: "set null" }),
+    /** The ledger entry made when this was marked paid, so un-marking can take it back. */
+    entryId: text("entry_id").references(() => financeEntries.id, { onDelete: "set null" }),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_invoices_client_idx").on(table.businessId, table.clientId, table.dueOn),
+    index("customer_invoices_status_idx").on(table.businessId, table.status),
   ],
 );

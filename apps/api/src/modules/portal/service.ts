@@ -17,6 +17,7 @@ import {
   getPortalSettings,
   listSteps,
 } from "./onboarding.js";
+import { buildBilling } from "./billing.js";
 import { listMessages, serializeMessageForCustomer } from "./messages.js";
 import { listSignoffs, serializeSignoffForCustomer } from "./signoffs.js";
 import { listProjectsForCustomer, serializeProjectForCustomer } from "../projects/service.js";
@@ -286,7 +287,10 @@ export async function buildPortalHome(
   // Projects need both the portal section and the Projects feature itself.
   const projectsOn = show.projects && (await moduleEnabled(db, scope.businessId, "projects"));
 
-  const [people, updates, checklist, conversation, signoffs, projectRows] = await Promise.all([
+  // Billing needs both the portal section and the Finances feature itself.
+  const billingOn = show.billing && (await moduleEnabled(db, scope.businessId, "financials"));
+
+  const [people, updates, checklist, conversation, signoffs, projectRows, billing] = await Promise.all([
     show.people
       ? db
           .select()
@@ -315,6 +319,7 @@ export async function buildPortalHome(
     show.requests ? listMessages(db, scope) : null,
     show.approvals ? listSignoffs(db, scope, { forCustomer: true }) : null,
     projectsOn ? listProjectsForCustomer(db, scope) : null,
+    billingOn ? buildBilling(db, scope, settings.payment) : null,
   ]);
 
   const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
@@ -357,6 +362,7 @@ export async function buildPortalHome(
     messages: conversation
       ? conversation.rows.map((m) => serializeMessageForCustomer(m, conversation.files))
       : null,
+    billing,
     documents: show.documents
       ? [...customerFiles]
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())

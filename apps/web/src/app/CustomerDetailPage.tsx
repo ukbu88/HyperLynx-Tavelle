@@ -17,6 +17,7 @@ import { CustomerPortalTab } from "./CustomerPortalTab";
 import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
 import { CustomerMoneyCard } from "./FinancePages";
+import { BillingSection } from "./CustomerBilling";
 import { MessagesTab } from "./CustomerMessages";
 import { OnboardingTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
@@ -36,6 +37,7 @@ const PORTAL_VIEWS = [
   { key: "requests", label: "Messages" },
   { key: "approvals", label: "Approvals" },
   { key: "files", label: "Files" },
+  { key: "billing", label: "Billing" },
   { key: "access", label: "Access" },
 ] as const;
 type PortalView = (typeof PORTAL_VIEWS)[number]["key"];
@@ -56,6 +58,8 @@ export function CustomerDetailPage() {
   const hasSales = activeBusiness.modules.includes("sales");
   const hasProjects = activeBusiness.modules.includes("projects");
   const showMoney = canManage && activeBusiness.modules.includes("financials");
+  // Invoices are money, so the same people who see the ledger see them.
+  const canBill = showMoney;
   const tabs: Tab[] = [
     "notes",
     "contacts",
@@ -323,7 +327,7 @@ export function CustomerDetailPage() {
             {tab === "portal" && (
               <div className="stack">
                 <div className="views views--inline" role="group" aria-label="Portal sections">
-                  {PORTAL_VIEWS.map((v) => (
+                  {PORTAL_VIEWS.filter((v) => v.key !== "billing" || canBill).map((v) => (
                     <button
                       key={v.key}
                       type="button"
@@ -355,6 +359,9 @@ export function CustomerDetailPage() {
                 )}
                 {portalView === "files" && (
                   <FilesSection customerId={customer.id} customerName={customer.name} />
+                )}
+                {portalView === "billing" && canBill && (
+                  <BillingSection customerId={customer.id} customerName={customer.name} />
                 )}
                 {portalView === "access" && (
                   <CustomerPortalTab customerId={customer.id} customerName={customer.name} />

@@ -132,6 +132,18 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return "A request was answered";
     case "requests.setStatus":
       return text("status") === "closed" ? "A request was closed" : "A request was reopened";
+    case "invoices.add":
+      return named("Invoice added", "title");
+    case "invoices.markPaid":
+      return named("Marked as paid", "title");
+    case "invoices.markDue":
+      return named("Marked as not paid", "title");
+    case "invoices.void":
+      return named("Voided", "title");
+    case "invoices.remove":
+      return named("Removed", "title");
+    case "invoices.customerSaysPaid":
+      return named("Customer says they’ve paid", "title");
     case "messages.customerSend":
       return named("Customer asked for a change", "title");
     case "messages.setRequest":

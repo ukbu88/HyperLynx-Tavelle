@@ -9,8 +9,10 @@ import {
 import { Link, useParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
+  NO_PAYMENT_DETAILS,
   PORTAL_SECTIONS,
   type BusinessKind,
+  type PaymentDetails,
   MAX_STAGES,
   type OnboardingTemplate,
   type OrgOverview,
@@ -430,8 +432,10 @@ function PortalSection({
   const { notify } = useOrgWorkspace();
   const [settings, setSettings] = useState<PortalSettings | null>(null);
   const [welcome, setWelcome] = useState("");
+  const [payment, setPayment] = useState<PaymentDetails>(NO_PAYMENT_DETAILS);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const hasBilling = business.modules.includes("financials");
 
   useEffect(() => {
     let cancelled = false;
@@ -440,6 +444,7 @@ function PortalSection({
       if (res.ok) {
         setSettings(res.data.settings);
         setWelcome(res.data.settings.welcome);
+        setPayment(res.data.settings.payment);
       } else setError(res.error);
     });
     return () => {
@@ -454,6 +459,7 @@ function PortalSection({
     if (!res.ok) return notify(`Portal settings weren’t saved. ${res.error}`, "error");
     setSettings(res.data.settings);
     setWelcome(res.data.settings.welcome);
+    setPayment(res.data.settings.payment);
     notify(message);
   }
 
@@ -508,6 +514,96 @@ function PortalSection({
               )}
             </form>
           </div>
+
+          {hasBilling && (
+            <>
+              <h3 className="settings__subhead">How customers pay you</h3>
+              <div className="settings__block">
+                <form
+                  className="form form--wide"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void save({ ...settings, payment }, "payment", "Payment details saved");
+                  }}
+                >
+                  <p className="form__note">
+                    Shown on every unpaid invoice in the portal. Fill in a PayID, or a BSB and
+                    account number, or both.
+                  </p>
+                  <Field label="Account name">
+                    <input
+                      type="text"
+                      maxLength={120}
+                      autoComplete="off"
+                      disabled={!canManage}
+                      value={payment.accountName}
+                      onChange={(e) => setPayment({ ...payment, accountName: e.target.value })}
+                    />
+                  </Field>
+                  <div className="form__pair">
+                    <Field label="BSB">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={12}
+                        autoComplete="off"
+                        className="num"
+                        disabled={!canManage}
+                        value={payment.bsb}
+                        onChange={(e) => setPayment({ ...payment, bsb: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Account number">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={24}
+                        autoComplete="off"
+                        className="num"
+                        disabled={!canManage}
+                        value={payment.accountNumber}
+                        onChange={(e) => setPayment({ ...payment, accountNumber: e.target.value })}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="PayID" hint="An email address, phone number or ABN registered as your PayID.">
+                    <input
+                      type="text"
+                      maxLength={120}
+                      autoComplete="off"
+                      disabled={!canManage}
+                      value={payment.payId}
+                      onChange={(e) => setPayment({ ...payment, payId: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="Note" hint="Optional. Anything else they should know when paying.">
+                    <input
+                      type="text"
+                      maxLength={300}
+                      autoComplete="off"
+                      disabled={!canManage}
+                      value={payment.note}
+                      onChange={(e) => setPayment({ ...payment, note: e.target.value })}
+                    />
+                  </Field>
+                  {canManage && (
+                    <div className="form__actions">
+                      <button
+                        type="submit"
+                        className="btn btn--primary"
+                        disabled={
+                          busy === "payment" ||
+                          JSON.stringify(payment) === JSON.stringify(settings.payment)
+                        }
+                      >
+                        {busy === "payment" ? "Saving…" : "Save payment details"}
+                      </button>
+                    </div>
+                  )}
+                </form>
+              </div>
+            </>
+          )}
 
           <h3 className="settings__subhead">Sections customers can see</h3>
           <ul className="feature-list">

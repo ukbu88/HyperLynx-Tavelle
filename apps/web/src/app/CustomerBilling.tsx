@@ -1,0 +1,498 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  DEFAULT_CATEGORIES,
+  addDays,
+  formatAud,
+  invoiceOverdue,
+  parseAudInput,
+  type Invoice,
+} from "@tavelle/contracts";
+import {
+  addInvoice,
+  listInvoices,
+  removeInvoice,
+  setInvoiceStatus,
+  staffFileUrl,
+  uploadCustomerFile,
+} from "../lib/api";
+import { useWorkspace } from "./AppLayout";
+import { formatDay, todayIso } from "./SalesPages";
+import { ConfirmDialog, Field, SlideOver, formatDate } from "./ui";
+
+/**
+ * A customer's invoices, from the business's side. The invoice is made in the
+ * accounting tool; here it is added so the customer can see it and pay it, and
+ * ticked off when the money arrives.
+ */
+export function BillingSection({
+  customerId,
+  customerName,
+}: {
+  customerId: string;
+  customerName: string;
+}) {
+  const { notify } = useWorkspace();
+  const today = todayIso();
+  const [invoices, setInvoices] = useState<Invoice[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [paying, setPaying] = useState<Invoice | null>(null);
+  const [removing, setRemoving] = useState<Invoice | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    const res = await listInvoices(customerId);
+    if (res.ok) setInvoices(res.data.invoices);
+    else setError(res.error);
+  }, [customerId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function change(invoice: Invoice, status: "due" | "void", done: string) {
+    setBusyId(invoice.id);
+    const res = await setInvoiceStatus(invoice.id, { status });
+    setBusyId(null);
+    if (!res.ok) return notify(`Invoice ${invoice.number} wasn’t changed. ${res.error}`, "error");
+    notify(done);
+    await load();
+  }
+
+  async function confirmRemove() {
+    if (!removing) return;
+    setBusyId(removing.id);
+    const res = await removeInvoice(removing.id);
+    setBusyId(null);
+    const number = removing.number;
+    setRemoving(null);
+    if (!res.ok) return notify(`Invoice ${number} wasn’t removed. ${res.error}`, "error");
+    notify(`Invoice ${number} removed`);
+    await load();
+  }
+
+  const owing = (invoices ?? []).filter((i) => i.status === "due");
+  const owingCents = owing.reduce((t, i) => t + i.amountCents, 0);
+
+  return (
+    <div className="stack">
+      <div className="section-bar">
+        <p className="section-bar__text">
+          Invoices {customerName} can see and pay in their portal. Make the invoice in your
+          accounting tool, then add it here.
+          {owing.length > 0 && (
+            <>
+              {" "}
+              <strong className="num">{formatAud(owingCents)}</strong> is unpaid.
+            </>
+          )}
+        </p>
+        <div className="section-bar__actions">
+          <button type="button" className="btn btn--primary" onClick={() => setAdding(true)}>
+            Add an invoice
+          </button>
+        </div>
+      </div>
+
+      <section className="frame" aria-label="Invoices">
+        {error && (
+          <div className="frame__state">
+            <p>Invoices didn’t load. {error}</p>
+            <button type="button" className="btn btn--ghost" onClick={() => void load()}>
+              Try again
+            </button>
+          </div>
+        )}
+        {invoices === null && !error && (
+          <div className="frame__state">
+            <span className="skeleton" style={{ width: "45%" }} />
+          </div>
+        )}
+        {invoices !== null && invoices.length === 0 && (
+          <div className="frame__state">
+            <p className="frame__state-title">No invoices yet</p>
+            <p>
+              Add one and {customerName} sees the amount, the due date, the PDF and how to pay
+              you.
+            </p>
+          </div>
+        )}
+        {invoices !== null && invoices.length > 0 && (
+          <ul className="requests">
+            {invoices.map((inv) => {
+              const overdue = invoiceOverdue(inv, today);
+              const busy = busyId === inv.id;
+              return (
+                <li key={inv.id} className="request">
+                  <div className="request__head">
+                    <span className="request__who">Invoice {inv.number}</span>
+                    <span className="invoice__amount num">{formatAud(inv.amountCents)}</span>
+                    <span className={`tag request__status invoice-status--${overdue ? "overdue" : inv.status}`}>
+                      {inv.status === "paid"
+                        ? "Paid"
+                        : inv.status === "void"
+                          ? "Voided"
+                          : overdue
+                            ? "Overdue"
+                            : "Unpaid"}
+                    </span>
+                  </div>
+                  {inv.title && <p className="request__body">{inv.title}</p>}
+                  <p className="invoice__meta num">
+                    Dated {formatDay(inv.issuedOn)} · due {formatDay(inv.dueOn)}
+                    {inv.gstCents > 0 ? ` · includes ${formatAud(inv.gstCents)} GST` : " · no GST"}
+                    {inv.paidOn ? ` · paid ${formatDay(inv.paidOn)}` : ""}
+                  </p>
+                  {inv.file && (
+                    <div className="signoff__attached">
+                      <a className="filelist__link" href={staffFileUrl(inv.file.id)}>
+                        {inv.file.name}
+                      </a>
+                    </div>
+                  )}
+                  {inv.status === "due" && inv.claimedPaidAt && (
+                    <div className="request__reply">
+                      <span className="request__reply-label">
+                        {inv.claimedByName ?? "The customer"} says this was paid ·{" "}
+                        {formatDate(inv.claimedPaidAt)}
+                      </span>
+                      <p>Check your bank, then mark it paid.</p>
+                    </div>
+                  )}
+                  {inv.status === "paid" && (
+                    <p className="invoice__meta">
+                      {inv.entryId ? "Recorded in Finances as money in." : "Not recorded in Finances."}
+                    </p>
+                  )}
+                  <div className="request__actions">
+                    {inv.status === "due" && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn--primary btn--sm"
+                          disabled={busy}
+                          onClick={() => setPaying(inv)}
+                        >
+                          Mark as paid
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          disabled={busy}
+                          onClick={() => void change(inv, "void", `Invoice ${inv.number} voided and hidden from ${customerName}`)}
+                        >
+                          Void
+                        </button>
+                      </>
+                    )}
+                    {inv.status === "paid" && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void change(
+                            inv,
+                            "due",
+                            inv.entryId
+                              ? `Invoice ${inv.number} is unpaid again, and its Finances entry was removed`
+                              : `Invoice ${inv.number} is unpaid again`,
+                          )
+                        }
+                      >
+                        Mark as not paid
+                      </button>
+                    )}
+                    {inv.status === "void" && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        disabled={busy}
+                        onClick={() => void change(inv, "due", `Invoice ${inv.number} is back in ${customerName}’s portal`)}
+                      >
+                        Restore
+                      </button>
+                    )}
+                    {inv.status !== "paid" && (
+                      <button
+                        type="button"
+                        className="btn btn--danger-ghost btn--sm"
+                        disabled={busy}
+                        onClick={() => setRemoving(inv)}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <SlideOver open={adding} title="Add an invoice" onClose={() => setAdding(false)}>
+        {adding && (
+          <InvoiceForm
+            customerId={customerId}
+            customerName={customerName}
+            today={today}
+            onCancel={() => setAdding(false)}
+            onAdded={async (inv) => {
+              setAdding(false);
+              notify(`Invoice ${inv.number} is now in ${customerName}’s portal`);
+              await load();
+            }}
+          />
+        )}
+      </SlideOver>
+
+      <SlideOver
+        open={paying !== null}
+        title={paying ? `Mark invoice ${paying.number} as paid` : ""}
+        onClose={() => setPaying(null)}
+      >
+        {paying && (
+          <PaidForm
+            invoice={paying}
+            today={today}
+            onCancel={() => setPaying(null)}
+            onDone={async (recorded) => {
+              const number = paying.number;
+              setPaying(null);
+              notify(
+                recorded
+                  ? `Invoice ${number} paid, and added to Finances`
+                  : `Invoice ${number} marked as paid`,
+              );
+              await load();
+            }}
+          />
+        )}
+      </SlideOver>
+
+      <ConfirmDialog
+        open={removing !== null}
+        title={`Remove invoice ${removing?.number ?? ""}?`}
+        body={
+          <p>
+            It disappears from {customerName}’s portal for good. The PDF stays in their files.
+            To hide it but keep the record, void it instead.
+          </p>
+        }
+        confirmLabel="Remove invoice"
+        busy={busyId === removing?.id}
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setRemoving(null)}
+      />
+    </div>
+  );
+}
+
+function InvoiceForm({
+  customerId,
+  customerName,
+  today,
+  onCancel,
+  onAdded,
+}: {
+  customerId: string;
+  customerName: string;
+  today: string;
+  onCancel: () => void;
+  onAdded: (invoice: Invoice) => void | Promise<void>;
+}) {
+  const [number, setNumber] = useState("");
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [gstIncluded, setGstIncluded] = useState(true);
+  const [issuedOn, setIssuedOn] = useState(today);
+  const [dueOn, setDueOn] = useState(addDays(today, 14));
+  const [file, setFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const amountCents = parseAudInput(amount);
+    if (!amountCents) return setError("Enter the invoice total, such as 440 or 1,320.50.");
+    if (dueOn < issuedOn) return setError("The due date can’t be before the invoice date.");
+    setSaving(true);
+    let fileId: string | null = null;
+    if (file) {
+      const up = await uploadCustomerFile(customerId, file, true);
+      if (!up.ok) {
+        setSaving(false);
+        return setError(`${file.name} wasn’t uploaded. ${up.error}`);
+      }
+      fileId = up.data.file.id;
+    }
+    const res = await addInvoice(customerId, {
+      number: number.trim(),
+      title: title.trim(),
+      amountCents,
+      gstIncluded,
+      issuedOn,
+      dueOn,
+      fileId,
+    });
+    setSaving(false);
+    if (!res.ok) return setError(`The invoice wasn’t added. ${res.error}`);
+    await onAdded(res.data.invoice);
+  }
+
+  return (
+    <form className="form" onSubmit={(e) => void onSubmit(e)}>
+      <Field label="Invoice number" hint="As it appears on the invoice, so their payment reference matches.">
+        <input
+          type="text"
+          required
+          maxLength={40}
+          autoComplete="off"
+          value={number}
+          onChange={(e) => setNumber(e.target.value)}
+          placeholder="INV-0042"
+        />
+      </Field>
+      <Field label="What it’s for" hint="Optional. One line the customer will recognise.">
+        <input
+          type="text"
+          maxLength={200}
+          autoComplete="off"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Care plan, December"
+        />
+      </Field>
+      <Field label="Total ($)" hint="The full amount they pay.">
+        <input
+          type="text"
+          required
+          inputMode="decimal"
+          autoComplete="off"
+          className="num"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          placeholder="440"
+        />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={gstIncluded} onChange={(e) => setGstIncluded(e.target.checked)} />
+        <span>The total includes GST</span>
+      </label>
+      <div className="form__pair">
+        <Field label="Invoice date">
+          <input type="date" required value={issuedOn} onChange={(e) => setIssuedOn(e.target.value)} />
+        </Field>
+        <Field label="Due">
+          <input type="date" required value={dueOn} onChange={(e) => setDueOn(e.target.value)} />
+        </Field>
+      </div>
+      <Field
+        label="Invoice PDF"
+        hint={`Optional. ${customerName} can open it from their portal.`}
+      >
+        <input
+          type="file"
+          className="file-input"
+          accept="application/pdf,.pdf"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+      </Field>
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form__actions">
+        <button type="submit" className="btn btn--primary" disabled={saving}>
+          {saving ? "Adding…" : "Add invoice"}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PaidForm({
+  invoice,
+  today,
+  onCancel,
+  onDone,
+}: {
+  invoice: Invoice;
+  today: string;
+  onCancel: () => void;
+  onDone: (recorded: boolean) => void | Promise<void>;
+}) {
+  const [paidOn, setPaidOn] = useState(today);
+  const [record, setRecord] = useState(true);
+  const [category, setCategory] = useState<string>(DEFAULT_CATEGORIES.in[0] ?? "Project work");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    const res = await setInvoiceStatus(invoice.id, {
+      status: "paid",
+      paidOn,
+      recordInFinances: record,
+      category: record ? category.trim() || undefined : undefined,
+    });
+    setSaving(false);
+    if (!res.ok) return setError(`It wasn’t marked as paid. ${res.error}`);
+    await onDone(record);
+  }
+
+  return (
+    <form className="form" onSubmit={(e) => void onSubmit(e)}>
+      <p className="form__note">
+        {formatAud(invoice.amountCents)}
+        {invoice.title ? ` for ${invoice.title}` : ""}.
+      </p>
+      <Field label="Day the money arrived">
+        <input type="date" required max={today} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={record} onChange={(e) => setRecord(e.target.checked)} />
+        <span>Also add it to Finances as money in</span>
+      </label>
+      {record && (
+        <Field label="Category">
+          <input
+            type="text"
+            required
+            maxLength={60}
+            list="invoice-categories"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          />
+          <datalist id="invoice-categories">
+            {DEFAULT_CATEGORIES.in.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </Field>
+      )}
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form__actions">
+        <button type="submit" className="btn btn--primary" disabled={saving}>
+          {saving ? "Saving…" : "Mark as paid"}
+        </button>
+        <button type="button" className="btn btn--ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

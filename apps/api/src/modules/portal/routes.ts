@@ -4,6 +4,10 @@ import {
   CustomerStepSchema,
   FileOps,
   FileShareInputSchema,
+  InvoiceCreateInputSchema,
+  InvoiceOps,
+  InvoiceSchema,
+  InvoiceUpdateInputSchema,
   MessageOps,
   MessageSchema,
   MessageSendInputSchema,
@@ -62,6 +66,16 @@ import {
   type CustomerScope,
 } from "./onboarding.js";
 import { recordActivity, recordCustomerActivity } from "../activity/service.js";
+import {
+  claimInvoicePaid,
+  createInvoice,
+  getInvoiceInBusiness,
+  listInvoices,
+  listUnpaidInvoices,
+  removeInvoice,
+  serializeInvoice,
+  setInvoiceStatus,
+} from "./billing.js";
 import {
   getMessageInBusiness,
   listAwaitingReply,
@@ -728,9 +742,12 @@ portalRoutes.get("/waiting", async (c) => {
   const guard = staffGuard(c, "client:read");
   if ("status" in guard) return c.json(guard.body, guard.status);
   const db = getDb(c.env);
-  const [signoffs, steps] = await Promise.all([
+  // Money is for owners and admins; everyone else gets an empty list, not an error.
+  const seesMoney = hasModule(guard.tenant, "financials") && can(guard.tenant.role, "finance:manage");
+  const [signoffs, steps, unpaid] = await Promise.all([
     listOutstandingSignoffs(db, guard.tenant),
     customerStepsWaiting(db, guard.tenant),
+    seesMoney ? listUnpaidInvoices(db, guard.tenant) : [],
   ]);
   const view = (s: (typeof signoffs)[number]) => ({
     id: s.id,
@@ -746,6 +763,16 @@ portalRoutes.get("/waiting", async (c) => {
     withCustomer: signoffs.filter((s) => s.status === "pending").map(view),
     changesRequested: signoffs.filter((s) => s.status === "changes_requested").map(view),
     steps,
+    invoices: unpaid.map((i) => ({
+      id: i.id,
+      clientId: i.clientId,
+      customerName: i.customerName,
+      number: i.number,
+      title: i.title,
+      amountCents: i.amountCents,
+      dueOn: i.dueOn,
+      claimedPaidAt: i.claimedPaidAt?.toISOString() ?? null,
+    })),
   });
 });
 
@@ -823,6 +850,127 @@ portalRoutes.post("/messages/:id/turn-into", async (c) => {
     op: MessageOps.turnInto,
     message: MessageSchema.parse(serializeMessage(result.message, files)),
   });
+});
+
+/* ——— Invoices: owners and admins, with Finances on ——— */
+
+function moneyGuard(c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] }): Guard {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return guard;
+  if (!hasModule(guard.tenant, "financials")) {
+    return {
+      status: 403,
+      body: { error: "module_disabled", message: "Finances is turned off for this business." },
+    };
+  }
+  if (!can(guard.tenant.role, "finance:manage")) {
+    return {
+      status: 403,
+      body: { error: "forbidden", message: "Only owners and admins can manage invoices." },
+    };
+  }
+  return guard;
+}
+
+/** Domain op: invoices.list */
+portalRoutes.get("/customers/:id/invoices", async (c) => {
+  const guard = moneyGuard(c);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const { rows, files } = await listInvoices(db, scope);
+  return c.json({
+    op: InvoiceOps.list,
+    invoices: rows.map((i) => InvoiceSchema.parse(serializeInvoice(i, files))),
+  });
+});
+
+/** Domain op: invoices.add — the customer's copy of an invoice made elsewhere. */
+portalRoutes.post("/customers/:id/invoices", async (c) => {
+  const guard = moneyGuard(c);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = InvoiceCreateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const result = await createInvoice(db, scope, parsed.data, guard.tenant.actorUserId);
+  if ("error" in result) {
+    return c.json({ error: result.error, message: "That file isn’t on this customer." }, 400);
+  }
+  // Amounts stay out of the activity log, as with the ledger.
+  await recordActivity(db, guard.tenant, {
+    action: InvoiceOps.add,
+    entityType: "customer_invoice",
+    entityId: result.invoice.id,
+    metadata: { clientId: scope.clientId, title: `Invoice ${result.invoice.number}` },
+  });
+  return c.json(
+    { op: InvoiceOps.add, invoice: InvoiceSchema.parse(serializeInvoice(result.invoice, result.files)) },
+    201,
+  );
+});
+
+/** Domain ops: invoices.markPaid / markDue / void */
+portalRoutes.patch("/invoices/:id", async (c) => {
+  const guard = moneyGuard(c);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = InvoiceUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const invoice = await getInvoiceInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!invoice) return c.json({ error: "not_found" }, 404);
+  const result = await setInvoiceStatus(
+    db,
+    guard.tenant,
+    invoice,
+    parsed.data,
+    guard.tenant.actorUserId,
+  );
+  if ("error" in result) return c.json({ error: "not_allowed", message: result.error }, 400);
+  const action =
+    parsed.data.status === "paid"
+      ? InvoiceOps.markPaid
+      : parsed.data.status === "void"
+        ? InvoiceOps.void
+        : InvoiceOps.markDue;
+  await recordActivity(db, guard.tenant, {
+    action,
+    entityType: "customer_invoice",
+    entityId: invoice.id,
+    metadata: { clientId: invoice.clientId, title: `Invoice ${invoice.number}` },
+  });
+  const { files } = await listInvoices(db, scopeOf(guard.tenant, invoice.clientId));
+  return c.json({ op: action, invoice: InvoiceSchema.parse(serializeInvoice(result.invoice, files)) });
+});
+
+/** Domain op: invoices.remove — only while it isn't marked paid. */
+portalRoutes.delete("/invoices/:id", async (c) => {
+  const guard = moneyGuard(c);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const invoice = await getInvoiceInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!invoice) return c.json({ error: "not_found" }, 404);
+  const result = await removeInvoice(db, invoice);
+  if ("error" in result) return c.json({ error: "not_allowed", message: result.error }, 400);
+  await recordActivity(db, guard.tenant, {
+    action: InvoiceOps.remove,
+    entityType: "customer_invoice",
+    entityId: invoice.id,
+    metadata: { clientId: invoice.clientId, title: `Invoice ${invoice.number}` },
+  });
+  return c.json({ op: InvoiceOps.remove, id: invoice.id });
 });
 
 /** What this business shows its customers. Readable by staff, changed by owners and admins. */
@@ -1102,6 +1250,31 @@ portalRoutes.post("/portal/accounts/:accessId/signoffs/:signoffId/respond", asyn
     });
   }
   return c.json({ op: action, id: signoff.id });
+});
+
+/** Domain op: invoices.customerSaysPaid — tells the business to check; it settles nothing. */
+portalRoutes.post("/portal/accounts/:accessId/invoices/:invoiceId/paid", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const db = getDb(c.env);
+  const settings = await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId);
+  if (!settings.sections.billing || !(await moduleEnabled(db, ctx.scope.businessId, "financials"))) {
+    return c.json(sectionOff, 403);
+  }
+  const invoice = await getInvoiceInBusiness(db, ctx.scope, c.req.param("invoiceId"));
+  // Another customer's invoice, a voided one, or a made-up id all look the same.
+  if (!invoice || invoice.clientId !== ctx.scope.clientId || invoice.status === "void") {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const result = await claimInvoicePaid(db, invoice, ctx.personName);
+  if ("error" in result) return c.json({ error: "not_allowed", message: result.error }, 400);
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: InvoiceOps.customerSaysPaid,
+    entityType: "customer_invoice",
+    entityId: invoice.id,
+    metadata: { title: `Invoice ${invoice.number}` },
+  });
+  return c.json({ op: InvoiceOps.customerSaysPaid, id: invoice.id });
 });
 
 /** Domain op: messages.customerSend */

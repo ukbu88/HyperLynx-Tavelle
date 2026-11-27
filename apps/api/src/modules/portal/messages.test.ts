@@ -106,6 +106,7 @@ describe("what each side sees of a message", () => {
       approvals: null,
       updates: null,
       messages: [serializeMessageForCustomer(base, [])],
+      billing: null,
       documents: null,
       contacts: null,
     };
