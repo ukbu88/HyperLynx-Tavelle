@@ -8,21 +8,21 @@
 
 :root {
   /* ——— Colour roles ——— */
-  --paper: #f7f7f4; /* the page */
+  --paper: #f1f1ec; /* the page: far enough from white that a card still reads as a card on a dull screen */
   --white: #ffffff;
   --surface: #ffffff; /* cards, tables, inputs: anything that sits above the page */
-  --sunken: #f4f4f1; /* table headers, wells: a step below a surface */
+  --sunken: #efefea; /* table headers, wells: a step below a surface */
   --canvas: var(--paper);
   --ink: #14161a;
   --ink-hover: #2a2d33;
   --ink-2: #4a4f57;
-  --ink-3: #6c717a;
+  --ink-3: #5f646c;
   --on-ink: #f7f7f4; /* text on an ink fill */
   --on-fill: #ffffff; /* text on a signal, danger or other strong fill */
-  --line: rgb(20 22 26 / 0.1);
-  --line-strong: rgb(20 22 26 / 0.2);
-  --wash: rgb(20 22 26 / 0.04); /* hover */
-  --wash-strong: rgb(20 22 26 / 0.07); /* pressed, selected */
+  --line: rgb(20 22 26 / 0.14);
+  --line-strong: rgb(20 22 26 / 0.26);
+  --wash: rgb(20 22 26 / 0.05); /* hover */
+  --wash-strong: rgb(20 22 26 / 0.09); /* pressed, selected */
   --scrim: rgb(20 22 26 / 0.32); /* behind panels and dialogs */
   --glass: rgb(255 255 255 / 0.6); /* frosted chrome over the ambient layer */
   --glass-strong: rgb(255 255 255 / 0.82);
@@ -39,13 +39,13 @@
   --ok-ink: #17603c;
   --danger: #b42318;
   --danger-bg: rgb(180 35 24 / 0.08);
-  --neutral-bg: rgb(20 22 26 / 0.06);
+  --neutral-bg: rgb(20 22 26 / 0.08);
 
   /* Ambient background: three layered sheets (organisation, business, customer). */
-  --sheet-1: rgb(20 22 26 / 0.022); /* furthest: a shade below the page */
-  --sheet-2: rgb(255 255 255 / 0.55); /* nearer: catching light */
-  --sheet-3: rgb(255 255 255 / 0.92); /* nearest */
-  --sheet-line: rgb(20 22 26 / 0.05);
+  --sheet-1: rgb(20 22 26 / 0.03); /* furthest: a shade below the page */
+  --sheet-2: rgb(255 255 255 / 0.5); /* nearer: catching light */
+  --sheet-3: rgb(255 255 255 / 0.82); /* nearest */
+  --sheet-line: rgb(20 22 26 / 0.07);
   --sheet-shadow-2: -18px 22px 60px -22px rgb(20 22 26 / 0.14);
   --sheet-shadow-3: -22px 28px 70px -20px rgb(20 22 26 / 0.2);
 
@@ -56,8 +56,8 @@
   --slate: #52656b;
 
   /* ——— Elevation ——— */
-  --shadow-1: 0 1px 2px rgb(20 22 26 / 0.05), 0 1px 1px rgb(20 22 26 / 0.03);
-  --shadow-2: 0 4px 14px -4px rgb(20 22 26 / 0.1), 0 1px 3px rgb(20 22 26 / 0.05);
+  --shadow-1: 0 1px 2px rgb(20 22 26 / 0.08), 0 1px 1px rgb(20 22 26 / 0.04);
+  --shadow-2: 0 4px 14px -4px rgb(20 22 26 / 0.14), 0 1px 3px rgb(20 22 26 / 0.07);
   --shadow-3: 0 18px 44px -14px rgb(20 22 26 / 0.26), 0 4px 10px -2px rgb(20 22 26 / 0.07);
 
   /* ——— Type ——— */
