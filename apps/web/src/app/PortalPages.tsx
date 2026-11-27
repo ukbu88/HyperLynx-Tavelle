@@ -5,10 +5,10 @@ import { authClient } from "../lib/auth-client";
 import { acceptPortalInvite, fetchPortalHome, fetchPortalMe } from "../lib/api";
 import { withNextParam } from "../lib/auth-redirect";
 import { useAmbient } from "../shell/Ambient";
+import { AppNudges } from "../shell/AppNudges";
 import { PageArrive } from "../shell/PageArrive";
 import { Splash } from "../shell/Splash";
 import { PortalHomeView, asPortalScreen, type PortalScreen } from "./PortalHomeView";
-import { monogram } from "./ui";
 import "./app.css";
 
 /**
@@ -103,11 +103,10 @@ export function PortalPage() {
   return (
     <div className="portal">
       <header className="portal__bar">
+        {/* The portal is Tavelle; whose account it is shows on the page itself. */}
         <div className="portal__brand">
-          <span className="plate" aria-hidden="true">
-            {monogram(account.businessName)}
-          </span>
-          <span className="portal__business">{account.businessName}</span>
+          <span className="tavelle-mark" aria-hidden="true" />
+          <span className="portal__business">Tavelle</span>
         </div>
         <div className="portal__account">
           {accounts.length > 1 && (
@@ -153,6 +152,7 @@ export function PortalPage() {
             </div>
           </div>
         )}
+        {home && screen === "home" && <AppNudges business={account.businessName} />}
         {home && (
           <PortalHomeView
             home={home}

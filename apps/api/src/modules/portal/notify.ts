@@ -1,0 +1,288 @@
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import {
+  businesses,
+  customerNotifications,
+  portalAccess,
+  pushSubscriptions,
+  type TavelleDb,
+} from "@tavelle/db";
+import {
+  formatAud,
+  messageTitle,
+  type NotificationKind,
+  type NotificationView,
+  type PushSubscribeInput,
+} from "@tavelle/contracts";
+import type { Env } from "../../env.js";
+import { newId } from "../../lib/ids.js";
+import { sendEmptyPush, type VapidKeys } from "../../lib/webpush.js";
+import type { CustomerScope } from "./onboarding.js";
+
+/**
+ * The one place that tells a customer something is waiting for them.
+ *
+ * Everything that should reach a customer goes through tellCustomer(): it
+ * records what happened, then hands it to each channel. Phone notifications
+ * work today. Email and WhatsApp are the two functions marked below: fill
+ * them in and every kind of notice starts going out that way too.
+ */
+
+/** Something that has just happened that a customer should hear about. */
+export type CustomerEvent =
+  | { kind: "approval" | "signature"; title: string }
+  | { kind: "quote"; title: string; totalCents: number }
+  | { kind: "message"; body: string; hasFile: boolean }
+  | { kind: "invoice"; number: string; amountCents: number; dueOn: string };
+
+/** What a notice says, whichever channel carries it. */
+export type Notice = {
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  view: NotificationView;
+};
+
+const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+
+/** The words for an event. Plain, and it says who it is from. */
+export function describeEvent(business: string, event: CustomerEvent): Notice {
+  switch (event.kind) {
+    case "approval":
+      return {
+        kind: event.kind,
+        title: `${business} needs your approval`,
+        body: event.title,
+        view: "home",
+      };
+    case "signature":
+      return {
+        kind: event.kind,
+        title: `${business} sent you something to sign`,
+        body: event.title,
+        view: "home",
+      };
+    case "quote":
+      return {
+        kind: event.kind,
+        title: `${business} sent you a quote`,
+        body: `${event.title} · ${formatAud(event.totalCents)}`,
+        view: "home",
+      };
+    case "message":
+      return {
+        kind: event.kind,
+        title: `New message from ${business}`,
+        body: messageTitle(event.body, 120) || (event.hasFile ? "Sent you a file" : ""),
+        view: "messages",
+      };
+    case "invoice":
+      return {
+        kind: event.kind,
+        title: `New invoice from ${business}`,
+        body: `Invoice ${event.number} · ${formatAud(event.amountCents)} · due ${DAY.format(
+          new Date(`${event.dueOn}T00:00:00Z`),
+        )}`,
+        view: "billing",
+      };
+  }
+}
+
+/** A person on the customer's account who can be told. */
+type Recipient = { userId: string | null; name: string; email: string };
+
+/* ——— Channels ——— */
+
+/**
+ * EMAIL: not wired yet. Send `notice` to `person.email` here and return true
+ * once the provider has accepted it. `portalUrl` opens the right screen.
+ */
+async function sendEmail(
+  _env: Env,
+  _person: Recipient,
+  _notice: Notice,
+  _portalUrl: string,
+): Promise<boolean> {
+  return false;
+}
+
+/**
+ * WHATSAPP: not wired yet. Look up the person's mobile number and send
+ * `notice` here, returning true once the provider has accepted it.
+ */
+async function sendWhatsApp(
+  _env: Env,
+  _person: Recipient,
+  _notice: Notice,
+  _portalUrl: string,
+): Promise<boolean> {
+  return false;
+}
+
+export function vapidKeys(env: Env, fallbackSubject: string): VapidKeys | null {
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return null;
+  return {
+    publicKey: env.VAPID_PUBLIC_KEY,
+    privateKey: env.VAPID_PRIVATE_KEY,
+    subject: env.VAPID_SUBJECT || fallbackSubject,
+  };
+}
+
+/** Wakes every phone and browser these people have allowed. Returns how many it reached. */
+async function sendPush(db: TavelleDb, keys: VapidKeys, userIds: string[]): Promise<number> {
+  if (userIds.length === 0) return 0;
+  const subs = await db
+    .select()
+    .from(pushSubscriptions)
+    .where(inArray(pushSubscriptions.userId, userIds))
+    .all();
+  let sent = 0;
+  const gone: string[] = [];
+  await Promise.all(
+    subs.map(async (sub) => {
+      const result = await sendEmptyPush(sub.endpoint, keys);
+      if (result === "sent") sent += 1;
+      if (result === "gone") gone.push(sub.id);
+    }),
+  );
+  if (gone.length > 0) {
+    await db.delete(pushSubscriptions).where(inArray(pushSubscriptions.id, gone));
+  }
+  return sent;
+}
+
+/**
+ * Tells everyone on a customer's account that something is waiting. It never
+ * throws: failing to notify must not undo the thing that was just sent.
+ */
+export async function tellCustomer(
+  env: Env,
+  db: TavelleDb,
+  scope: CustomerScope,
+  event: CustomerEvent,
+  origin: string,
+) {
+  try {
+    const business = await db
+      .select({ name: businesses.name })
+      .from(businesses)
+      .where(eq(businesses.id, scope.businessId))
+      .get();
+    const notice = describeEvent(business?.name ?? "Tavelle", event);
+    await db.insert(customerNotifications).values({
+      id: newId(),
+      ...scope,
+      kind: notice.kind,
+      title: notice.title,
+      body: notice.body,
+      view: notice.view,
+      createdAt: new Date(),
+    });
+
+    const people = await db
+      .select({
+        accessId: portalAccess.id,
+        userId: portalAccess.userId,
+        name: portalAccess.name,
+        email: portalAccess.email,
+      })
+      .from(portalAccess)
+      .where(
+        and(
+          eq(portalAccess.orgId, scope.orgId),
+          eq(portalAccess.businessId, scope.businessId),
+          eq(portalAccess.clientId, scope.clientId),
+          eq(portalAccess.status, "active"),
+        ),
+      )
+      .all();
+
+    const keys = vapidKeys(env, origin);
+    const userIds = people.map((p) => p.userId).filter((id): id is string => Boolean(id));
+    const pushed = keys ? await sendPush(db, keys, userIds) : 0;
+
+    let emailed = 0;
+    let messaged = 0;
+    for (const person of people) {
+      const portalUrl = `${origin}${portalPath(person.accessId, notice.view)}`;
+      if (await sendEmail(env, person, notice, portalUrl).catch(() => false)) emailed += 1;
+      if (await sendWhatsApp(env, person, notice, portalUrl).catch(() => false)) messaged += 1;
+    }
+    // Counts only: who was told, and what they were told, stay out of the logs.
+    console.info(
+      JSON.stringify({ type: "customer_told", kind: notice.kind, people: people.length, pushed, emailed, messaged }),
+    );
+  } catch (error) {
+    console.error(JSON.stringify({ type: "customer_tell_failed", message: String(error) }));
+  }
+}
+
+/** The address inside the portal that a notice leads to, for one account. */
+export function portalPath(accessId: string, view: NotificationView): string {
+  const params = new URLSearchParams({ account: accessId });
+  if (view !== "home") params.set("view", view);
+  return `/portal?${params}`;
+}
+
+/* ——— A person's phones and browsers ——— */
+
+export async function savePushSubscription(db: TavelleDb, userId: string, input: PushSubscribeInput) {
+  // A phone belongs to whoever is signed in on it now.
+  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, input.endpoint));
+  await db.insert(pushSubscriptions).values({
+    id: newId(),
+    userId,
+    endpoint: input.endpoint,
+    p256dh: input.keys.p256dh,
+    auth: input.keys.auth,
+    createdAt: new Date(),
+  });
+}
+
+export async function removePushSubscription(db: TavelleDb, userId: string, endpoint: string) {
+  await db
+    .delete(pushSubscriptions)
+    .where(and(eq(pushSubscriptions.endpoint, endpoint), eq(pushSubscriptions.userId, userId)));
+}
+
+/**
+ * The newest thing this person has been told about, across the accounts they
+ * can open, if it is recent enough to be what a push was for.
+ */
+export async function latestNotificationFor(
+  db: TavelleDb,
+  accounts: Array<{ accessId: string; businessId: string; clientId: string }>,
+  now: Date = new Date(),
+) {
+  if (accounts.length === 0) return null;
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select()
+    .from(customerNotifications)
+    .where(
+      and(
+        inArray(
+          customerNotifications.clientId,
+          accounts.map((a) => a.clientId),
+        ),
+        gte(customerNotifications.createdAt, since),
+      ),
+    )
+    .orderBy(desc(customerNotifications.createdAt))
+    .limit(20)
+    .all();
+  // The client id alone isn't enough: it has to be one of their accounts in that business.
+  for (const row of rows) {
+    const account = accounts.find(
+      (a) => a.clientId === row.clientId && a.businessId === row.businessId,
+    );
+    if (account) {
+      return {
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        url: portalPath(account.accessId, row.view as NotificationView),
+      };
+    }
+  }
+  return null;
+}

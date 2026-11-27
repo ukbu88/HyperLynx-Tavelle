@@ -16,6 +16,15 @@ export type Env = {
   /** Optional transactional email (stubbed when unset). */
   EMAIL_FROM?: string;
   EMAIL_API_KEY?: string;
+  /**
+   * Phone notifications (Web Push). A key pair made once per environment with
+   * `node scripts/make-vapid-keys.mjs`; the private half is a secret. With no
+   * keys set, notifications are simply off.
+   */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  /** Who a push service can contact about these notifications: a mailto: or https: address. */
+  VAPID_SUBJECT?: string;
 };
 
 export type AppSessionUser = {

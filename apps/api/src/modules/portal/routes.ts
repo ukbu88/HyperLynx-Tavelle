@@ -17,6 +17,10 @@ import {
   OnboardingOps,
   OnboardingTemplateSchema,
   PortalAcceptInputSchema,
+  PortalNotificationSchema,
+  PushSubscribeInputSchema,
+  PushUnsubscribeInputSchema,
+  quoteTotals,
   PortalAccessSchema,
   PortalHomeSchema,
   PortalInviteInputSchema,
@@ -66,6 +70,13 @@ import {
   type CustomerScope,
 } from "./onboarding.js";
 import { recordActivity, recordCustomerActivity } from "../activity/service.js";
+import {
+  latestNotificationFor,
+  removePushSubscription,
+  savePushSubscription,
+  tellCustomer,
+  type CustomerEvent,
+} from "./notify.js";
 import {
   claimInvoicePaid,
   createInvoice,
@@ -117,6 +128,30 @@ import {
 type Ctx = { Bindings: Env; Variables: AppVariables };
 
 export const portalRoutes = new Hono<Ctx>();
+
+/**
+ * Tells the customer about something that was just sent, after the response
+ * has gone back, so a slow phone network never holds up the person sending.
+ */
+function tellLater(
+  c: {
+    env: Env;
+    req: { url: string; header: (name: string) => string | undefined };
+    executionCtx: { waitUntil: (work: Promise<unknown>) => void };
+  },
+  scope: CustomerScope,
+  event: CustomerEvent,
+) {
+  // The address people use to reach the app, which links in a notice are built on.
+  const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+  const work = tellCustomer(c.env, getDb(c.env), scope, event, origin);
+  try {
+    c.executionCtx.waitUntil(work);
+  } catch {
+    // No background context (tests): the work still runs, it just isn't waited for.
+    void work;
+  }
+}
 
 /* ——— Staff side: full control over customer accounts ——— */
 
@@ -632,6 +667,17 @@ portalRoutes.post("/customers/:id/signoffs", async (c) => {
     entityId: result.signoff.id,
     metadata: { clientId: scope.clientId, title: result.signoff.title, kind: result.signoff.kind },
   });
+  tellLater(
+    c,
+    scope,
+    parsed.data.kind === "quote"
+      ? {
+          kind: "quote",
+          title: result.signoff.title,
+          totalCents: quoteTotals(parsed.data.items ?? [], parsed.data.gstIncluded ?? true).totalCents,
+        }
+      : { kind: parsed.data.kind, title: result.signoff.title },
+  );
   return c.json(
     {
       op: SignoffOps.request,
@@ -709,6 +755,11 @@ portalRoutes.post("/customers/:id/messages", async (c) => {
     return c.json({ error: result.error, message: problemFor(result.error) }, 400);
   }
   // The conversation is its own record; only what changes the work goes on the timeline.
+  tellLater(c, scope, {
+    kind: "message",
+    body: result.message.body,
+    hasFile: result.message.fileId !== null,
+  });
   return c.json(
     { op: MessageOps.send, message: MessageSchema.parse(serializeMessage(result.message, result.files)) },
     201,
@@ -911,6 +962,12 @@ portalRoutes.post("/customers/:id/invoices", async (c) => {
     entityId: result.invoice.id,
     metadata: { clientId: scope.clientId, title: `Invoice ${result.invoice.number}` },
   });
+  tellLater(c, scope, {
+    kind: "invoice",
+    number: result.invoice.number,
+    amountCents: result.invoice.amountCents,
+    dueOn: result.invoice.dueOn,
+  });
   return c.json(
     { op: InvoiceOps.add, invoice: InvoiceSchema.parse(serializeInvoice(result.invoice, result.files)) },
     201,
@@ -999,6 +1056,45 @@ portalRoutes.put("/businesses/:id/portal-settings", async (c) => {
 });
 
 /* ——— Customer side: resolved from the session only, never from staff tenancy ——— */
+
+/* ——— Phone notifications: for whoever is signed in ——— */
+
+/** The public key a browser needs to subscribe. Null when notifications aren't set up. */
+portalRoutes.get("/portal/push/key", (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const ready = Boolean(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY);
+  return c.json({ publicKey: ready ? c.env.VAPID_PUBLIC_KEY : null });
+});
+
+portalRoutes.post("/portal/push/subscribe", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = PushSubscribeInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message }, 400);
+  }
+  await savePushSubscription(getDb(c.env), user.id, parsed.data);
+  return c.json({ ok: true }, 201);
+});
+
+portalRoutes.post("/portal/push/unsubscribe", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = PushUnsubscribeInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  await removePushSubscription(getDb(c.env), user.id, parsed.data.endpoint);
+  return c.json({ ok: true });
+});
+
+/** What a push was about. Asked by the phone when one arrives, as the signed-in person. */
+portalRoutes.get("/portal/notifications/latest", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const db = getDb(c.env);
+  const accounts = await listAccountsForUser(db, user.id);
+  const latest = await latestNotificationFor(db, accounts);
+  return c.json({ notification: latest ? PortalNotificationSchema.parse(latest) : null });
+});
 
 portalRoutes.get("/portal/me", async (c) => {
   const user = requireSessionUser(c);

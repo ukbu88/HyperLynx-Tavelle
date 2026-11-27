@@ -303,3 +303,59 @@ export const customerMessages = sqliteTable(
     index("customer_messages_request_idx").on(table.businessId, table.requestStatus),
   ],
 );
+
+/**
+ * Something a customer has been told about: sent for approval, a new message,
+ * an invoice. One row per event, whatever channels carried it. A phone asks
+ * for the latest one when a push arrives, so no content travels with the push.
+ * view is where in the portal it leads: home | messages | billing.
+ */
+export const customerNotifications = sqliteTable(
+  "customer_notifications",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    view: text("view").notNull().default("home"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_notifications_client_idx").on(table.businessId, table.clientId, table.createdAt),
+  ],
+);
+
+/**
+ * A phone or browser a person has allowed to notify them. Belongs to the
+ * person, not to one account, so it covers every account they can open.
+ */
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull().default(""),
+    auth: text("auth").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("push_subscriptions_endpoint_uidx").on(table.endpoint),
+    index("push_subscriptions_user_idx").on(table.userId),
+  ],
+);

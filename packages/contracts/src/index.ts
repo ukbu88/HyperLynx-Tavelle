@@ -291,3 +291,16 @@ export {
   type PaymentDetails,
   type PortalBilling,
 } from "./billing.js";
+
+export {
+  NotificationKindSchema,
+  NotificationViewSchema,
+  PortalNotificationSchema,
+  PushSubscribeInputSchema,
+  PushUnsubscribeInputSchema,
+  isPushServiceUrl,
+  type NotificationKind,
+  type NotificationView,
+  type PortalNotification,
+  type PushSubscribeInput,
+} from "./notifications.js";

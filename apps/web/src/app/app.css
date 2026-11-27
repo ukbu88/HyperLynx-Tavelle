@@ -5455,3 +5455,54 @@
     grid-column: 1 / -1;
   }
 }
+
+/* ——— A quiet offer at the top of the customer's Home ——— */
+
+.nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.nudge__text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.nudge__text p {
+  margin: 0;
+}
+
+.nudge__title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.nudge__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+/* Opened from the home screen there is no browser bar, so the page keeps clear
+   of the phone's own status bar and home indicator. */
+@media (display-mode: standalone) {
+  .portal__bar {
+    padding-top: calc(var(--s-2) + env(safe-area-inset-top, 0px));
+  }
+
+  .portal__main {
+    padding-bottom: calc(var(--s-8) + env(safe-area-inset-bottom, 0px));
+  }
+}

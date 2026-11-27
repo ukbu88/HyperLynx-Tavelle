@@ -970,3 +970,20 @@ export function sayInvoicePaid(accessId: string, invoiceId: string) {
     { method: "POST", body: "{}" },
   );
 }
+
+/* ——— Phone notifications ——— */
+
+/** The key a browser needs to subscribe. Null when notifications aren't set up on the server. */
+export function getPushKey() {
+  return api<{ publicKey: string | null }>("/api/portal/push/key");
+}
+
+export function savePushSubscription(input: {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}) {
+  return api<{ ok: boolean }>("/api/portal/push/subscribe", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

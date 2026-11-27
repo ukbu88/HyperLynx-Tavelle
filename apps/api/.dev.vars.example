@@ -20,3 +20,10 @@ PLATFORM_ADMIN_EMAILS=ukbu88@proton.me
 # Ignored unless ENVIRONMENT=development. Never add this to wrangler.toml.
 # DEV_AUTH_BYPASS=1
 # DEV_AUTH_EMAIL=you@example.com
+
+# Phone notifications (Web Push). Make a pair with: node scripts/make-vapid-keys.mjs
+# Leave unset and notifications are simply off.
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# A mailto: or https: address a push service can contact. Defaults to the app's own address.
+# VAPID_SUBJECT=
