@@ -708,20 +708,19 @@ export function OverviewPage() {
                 </button>
               ))}
             </div>
-            <label className="inline-select">
-              <span className="inline-select__label">Showing</span>
-              <select
-                className="select-inline"
-                value={period}
-                onChange={(e) => setPeriod(Number(e.target.value) as Period)}
-              >
-                {PERIODS.map((p) => (
-                  <option key={p} value={p}>
-                    Last {p} months
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="views views--inline" role="group" aria-label="How far back">
+              {PERIODS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={period === p}
+                  className={period === p ? "view view--active" : "view"}
+                  onClick={() => setPeriod(p)}
+                >
+                  {p} months
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="dash__split" role="tabpanel" id="trend-panel" aria-labelledby={`trend-${tab}`}>

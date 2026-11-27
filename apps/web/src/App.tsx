@@ -10,6 +10,7 @@ import { CustomerDetailPage } from "./app/CustomerDetailPage";
 import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage";
 import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
 import { Ambient } from "./shell/Ambient";
+import { useSlidingLine } from "./shell/useSlidingLine";
 import { PipelinePage } from "./app/SalesPages";
 import { ProjectsPage } from "./app/ProjectsPages";
 import { FinancePage } from "./app/FinancePages";
@@ -20,6 +21,7 @@ import {
 } from "./app/OrgPages";
 
 export function App() {
+  useSlidingLine();
   return (
     <BrowserRouter>
       <Ambient />

@@ -156,29 +156,9 @@
     color var(--t-quick) var(--ease-std);
 }
 
-.topnav__link:hover {
-  background: var(--wash);
-  color: var(--ink);
-}
-
+.topnav__link:hover,
 .topnav__link--active {
-  padding-left: calc(var(--s-3) + 11px);
-  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-1);
-}
-
-/* Active marker: the brand square, in signal. */
-.topnav__link--active::before {
-  content: "";
-  position: absolute;
-  left: var(--s-3);
-  top: 50%;
-  width: 5px;
-  height: 5px;
-  margin-top: -2.5px;
-  border-radius: 1px;
-  background: var(--signal);
 }
 
 .appbar__new {
@@ -1230,9 +1210,27 @@
   transform: scale(0.985);
 }
 
-.glance--on,
-.glance--on:hover {
-  border-color: var(--ink-2);
+/* The tile whose subject is in the graph carries the same line as a chosen tab. */
+.glance {
+  position: relative;
+}
+
+.glance::after {
+  content: "";
+  position: absolute;
+  left: var(--s-5);
+  right: var(--s-5);
+  bottom: -1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--t-base) var(--ease-out);
+}
+
+.glance--on::after {
+  transform: none;
 }
 
 .glance__label {
@@ -2692,14 +2690,6 @@
     font-size: var(--fs-sm);
   }
 
-  .topnav__link--active {
-    padding-left: 19px;
-  }
-
-  .topnav__link--active::before {
-    left: 8px;
-  }
-
   .appbar__new {
     width: 36px;
     padding: 0;
@@ -2983,14 +2973,25 @@
   overflow-wrap: anywhere;
 }
 
+/* A picker that sits on glass: an outline and our own arrow, no white box. */
 .select-inline {
   min-height: 36px;
-  padding: 0 var(--s-2);
+  padding: 0 30px 0 var(--s-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%234a4f57' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
   color: var(--ink);
   font: inherit;
+  font-weight: 500;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: border-color var(--t-quick) var(--ease-std);
+}
+
+.select-inline:hover {
+  border-color: var(--ink-3);
 }
 
 /* ——— Choices (radio / checkbox with a description) ——— */
@@ -3947,16 +3948,10 @@
   cursor: pointer;
 }
 
-.view:hover {
-  background: var(--wash);
-  color: var(--ink);
-}
-
+/* The chosen one is darker and has the row's line under it. No box. */
+.view:hover,
 .view--active {
-  border-color: var(--line);
-  background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-1);
 }
 
 .view__count {
@@ -4650,21 +4645,44 @@
     box-shadow var(--t-quick) var(--ease-std);
 }
 
-/* The line under a tab draws out from the middle when the tab is chosen. */
-.tab::after {
+/* One line per row of choices, under whichever is chosen. It belongs to the
+   row, so choosing another slides it across (see shell/useSlidingLine.ts). */
+.views,
+.tabs,
+.topnav {
+  position: relative;
+}
+
+.views::after,
+.tabs::after,
+.topnav::after {
   content: "";
   position: absolute;
   left: 0;
-  right: 0;
-  bottom: -1px;
+  top: calc(50% + 13px);
+  width: var(--line-w, 0);
   height: 2px;
+  border-radius: 1px;
   background: var(--ink);
-  transform: scaleX(0);
-  transition: transform var(--t-base) var(--ease-out);
+  transform: translateX(var(--line-x, 0));
+  opacity: 0;
+  pointer-events: none;
 }
 
-.tab--active::after {
-  transform: none;
+/* Real tabs sit on a rule, so their line sits on it too. */
+.tabs::after {
+  top: auto;
+  bottom: 0;
+}
+
+.views[data-line="on"]::after,
+.tabs[data-line="on"]::after,
+.topnav[data-line="on"]::after {
+  opacity: 1;
+  transition:
+    transform var(--t-base) var(--ease-out),
+    width var(--t-base) var(--ease-out),
+    opacity var(--t-quick) var(--ease-std);
 }
 
 .row-link__chev {
@@ -4692,14 +4710,40 @@
   animation: rise-in var(--t-base) var(--ease-out) both;
 }
 
-/* A page, or a tab that holds cards, settles into place without fading. */
-.page__content,
+/* A tab that holds cards settles into place without fading. */
 .tabpanel {
   animation: settle-in var(--t-base) var(--ease-out);
 }
 
+/* ——— Pages arrive ———
+   A page stays out of sight until its data is back, then each piece comes
+   forward out of blur and depth, top row first: the HyperLynx site's own
+   arrival (arrive-near, 760ms, 90ms between rows). See shell/PageArrive.tsx. */
+
 .page__content {
   min-width: 0;
+}
+
+.page__content[data-enter="wait"] {
+  visibility: hidden;
+}
+
+.page__content[data-enter="wait"] :is(dialog, .slideover) {
+  visibility: visible;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-arrive] {
+    animation: arrive-near var(--t-arrive) var(--ease-out) var(--arrive-delay, 0ms) backwards;
+  }
+}
+
+@keyframes arrive-near {
+  from {
+    opacity: 0;
+    transform: translateY(1.25rem) scale(0.965);
+    filter: blur(8px);
+  }
 }
 
 @keyframes grow-in {

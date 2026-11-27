@@ -26,6 +26,7 @@ import {
 } from "../lib/api";
 import { useAmbient } from "../shell/Ambient";
 import { Splash } from "../shell/Splash";
+import { PageArrive } from "../shell/PageArrive";
 import { Icon, monogram, type IconName } from "./ui";
 import "./app.css";
 
@@ -682,11 +683,10 @@ export function AppLayout() {
       </aside>
 
       <main id="main" className="page" key={`${env}:${activeBusiness?.id ?? "none"}`}>
-        {/* Each page settles into place as it opens. It moves but never fades:
-            fading a page would switch its cards' frost off until the fade ended. */}
-        <div className="page__content" key={location.pathname}>
+        {/* Each page waits for its data, then its pieces come forward together. */}
+        <PageArrive key={location.pathname}>
           <Outlet context={workspace} />
-        </div>
+        </PageArrive>
       </main>
 
       <ToastRegion toast={toast} />
