@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import type { PortalHome } from "@tavelle/contracts";
 import {
   completePortalStep,
-  createPortalRequest,
   portalFileUrl,
   respondToSignoff,
+  sendPortalMessage,
   uploadPortalDocument,
   uploadPortalFile,
 } from "../lib/api";
+import { Composer, Thread, type About } from "./Conversation";
 import { linkHost } from "./CustomerSignoffs";
 import { StageTrack } from "./ProjectsPages";
 import { formatDay } from "./SalesPages";
@@ -18,8 +19,8 @@ type Approval = NonNullable<PortalHome["approvals"]>[number];
 type Refresh = () => void | Promise<void>;
 
 /** Home, and the three places its links lead to. */
-export type PortalScreen = "home" | "requests" | "documents" | "account";
-const SCREENS: PortalScreen[] = ["home", "requests", "documents", "account"];
+export type PortalScreen = "home" | "messages" | "documents" | "account";
+const SCREENS: PortalScreen[] = ["home", "messages", "documents", "account"];
 
 export function asPortalScreen(value: string | null | undefined): PortalScreen {
   return SCREENS.includes(value as PortalScreen) ? (value as PortalScreen) : "home";
@@ -64,10 +65,14 @@ function recentActivity(home: PortalHome) {
   for (const u of home.updates ?? []) {
     events.push({ key: `update-${u.id}`, at: u.createdAt, text: `${business}: ${u.body}` });
   }
-  for (const r of home.requests ?? []) {
-    events.push({ key: `ask-${r.id}`, at: r.createdAt, text: `${r.authorName} asked: ${r.body}` });
-    if (r.reply && r.repliedAt) {
-      events.push({ key: `reply-${r.id}`, at: r.repliedAt, text: `${business} replied: ${r.reply}` });
+  // The conversation has its own screen; here only the changes asked for are worth a line.
+  for (const m of home.messages ?? []) {
+    if (m.requestStatus && m.from === "customer") {
+      events.push({
+        key: `change-${m.id}`,
+        at: m.createdAt,
+        text: `${m.authorName} asked for a change: ${m.body}`,
+      });
     }
   }
   for (const f of home.documents ?? []) {
@@ -118,14 +123,21 @@ export function PortalHomeView({
   const needs = pending.length + mySteps.length;
   const settingUp = Boolean(home.onboarding && home.onboarding.done < home.onboarding.total);
   const projects = home.projects ?? [];
-  const requests = home.requests;
+  const messages = home.messages;
   const updates = home.updates ?? [];
-  const latest = updates[0];
+  // The latest word from the business, whether it was posted as an update or said in the conversation.
+  const lastSaid = [...(messages ?? [])].reverse().find((m) => m.from === "staff" && m.body);
+  const latest = [
+    ...(updates[0] ? [{ body: updates[0].body, createdAt: updates[0].createdAt }] : []),
+    ...(lastSaid ? [{ body: lastSaid.body, createdAt: lastSaid.createdAt }] : []),
+  ].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+  const openChanges = (messages ?? []).filter((m) => m.requestStatus && m.requestStatus !== "done").length;
   const activity = recentActivity(home);
+  const [about, setAbout] = useState<About | null>(null);
 
   const has: Record<PortalScreen, boolean> = {
     home: true,
-    requests: requests !== null || home.updates !== null,
+    messages: messages !== null || home.updates !== null,
     documents: hasFiles || answered.length > 0,
     account: hasPeople || hasSteps,
   };
@@ -148,74 +160,58 @@ export function PortalHomeView({
 
   const [open, setOpen] = useState<string | null>(null);
 
-  if (current === "requests") {
-    return (
-      <Screen title="Requests and updates" titleRef={titleRef} onBack={() => go("home")}>
-        {requests && (
-          <section className="frame" aria-labelledby="portal-ask">
-            <div className="frame__head">
-              <h2 id="portal-ask" className="frame__title">
-                Ask {business} for something
-              </h2>
-            </div>
-            <div className="portal-home__block">
-              <RequestForm accessId={accessId} onChanged={onChanged} live={live} business={business} />
-            </div>
-            {requests.length > 0 && (
-              <ul className="requests requests--ruled">
-                {requests.map((r) => (
-                  <li key={r.id} className="request">
-                    <div className="request__head">
-                      <span className="request__who">{r.authorName}</span>
-                      <time className="request__time num" dateTime={r.createdAt}>
-                        {formatDateTime(r.createdAt)}
-                      </time>
-                      <span className={`tag request__status request__status--${r.status}`}>
-                        {r.status === "open" ? "Sent" : r.status === "answered" ? "Answered" : "Closed"}
-                      </span>
-                    </div>
-                    <p className="request__body">{r.body}</p>
-                    {r.reply && (
-                      <div className="request__reply">
-                        <span className="request__reply-label">
-                          {business} replied
-                          {r.repliedAt ? ` · ${formatDateTime(r.repliedAt)}` : ""}
-                        </span>
-                        <p>{r.reply}</p>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+  /** Start a message that is already about something, and go to where it is written. */
+  const askAbout = messages !== null
+    ? (subject: About) => {
+        setAbout(subject);
+        go("messages");
+      }
+    : undefined;
 
-        {home.updates && (
-          <section className="frame" aria-labelledby="portal-updates">
-            <div className="frame__head">
-              <h2 id="portal-updates" className="frame__title">
-                Updates from {business}
-              </h2>
-            </div>
-            {updates.length === 0 ? (
-              <p className="portal-home__none portal-home__none--pad">
-                No updates yet. Anything {business} posts for you appears here.
-              </p>
-            ) : (
-              <ol className="timeline">
-                {updates.map((u) => (
-                  <li key={u.id} className="timeline__item">
-                    <time className="timeline__time num" dateTime={u.createdAt}>
-                      {formatDateTime(u.createdAt)}
-                    </time>
-                    <p className="timeline__body">{u.body}</p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        )}
+  if (current === "messages") {
+    return (
+      <Screen title="Messages" titleRef={titleRef} onBack={() => go("home")}>
+        <section className="frame chat" aria-label={`Your conversation with ${business}`}>
+          <Thread
+            messages={messages ?? []}
+            notes={updates.map((u) => ({ ...u, label: `${business} · Update` }))}
+            viewer="customer"
+            staffName={business}
+            fileHref={accessId ? (fileId) => portalFileUrl(accessId, fileId) : undefined}
+            empty={
+              <>
+                <p className="thread__empty-title">Nothing said yet</p>
+                <p>
+                  Ask {business} a question, tell them about a change you’d like, or send them a
+                  photo or file.
+                </p>
+              </>
+            }
+          />
+          {messages !== null && (
+            <Composer
+              disabled={!live}
+              placeholder={`Write to ${business}`}
+              about={about}
+              onClearAbout={() => setAbout(null)}
+              allowRequest
+              upload={
+                hasFiles && accessId
+                  ? async (file) => {
+                      const res = await uploadPortalDocument(accessId, file);
+                      return res.ok ? { id: res.data.id } : { error: res.error };
+                    }
+                  : undefined
+              }
+              onSend={async (draft) => {
+                if (!accessId) return;
+                const res = await sendPortalMessage(accessId, draft);
+                if (!res.ok) return `Your message wasn’t sent. ${res.error}`;
+                await onChanged?.();
+              }}
+            />
+          )}
+        </section>
       </Screen>
     );
   }
@@ -381,6 +377,7 @@ export function PortalHomeView({
                   accessId={accessId}
                   onChanged={onChanged}
                   business={business}
+                  onAsk={askAbout}
                 />
               ))}
               {mySteps.map((s) => (
@@ -401,16 +398,18 @@ export function PortalHomeView({
 
       {/* 2. What can I do here? */}
       <nav className="plinks" aria-label="What you can do here">
-        {requests !== null && (
+        {has.messages && (
           <PortalLink
             icon="message"
-            label="Ask for something"
+            label="Messages"
             sub={
-              requests.some((r) => r.status === "open")
-                ? `${plural(requests.filter((r) => r.status === "open").length, "request")} with ${business}`
-                : "A change, a question, an update"
+              openChanges > 0
+                ? `${plural(openChanges, "change")} in progress`
+                : lastSaid && messages && messages[messages.length - 1] === lastSaid
+                  ? `${business} replied ${shortDate(lastSaid.createdAt)}`
+                  : "Ask a question or request a change"
             }
-            onClick={() => go("requests")}
+            onClick={() => go("messages")}
           />
         )}
         {hasFiles && <SendFileLink accessId={accessId} onChanged={onChanged} business={business} />}
@@ -454,6 +453,15 @@ export function PortalHomeView({
             {p.dueDate && p.status !== "done" && (
               <p className="projectcard__due">Due {formatDay(p.dueDate)}</p>
             )}
+            {askAbout && (
+              <button
+                type="button"
+                className="link-btn link-btn--sm projectcard__ask"
+                onClick={() => askAbout({ kind: "project", id: p.id, label: p.name })}
+              >
+                Ask about this project
+              </button>
+            )}
           </div>
         </section>
       ))}
@@ -470,11 +478,9 @@ export function PortalHomeView({
           </div>
           <div className="portal-home__block">
             <p className="portal-home__update">{latest.body}</p>
-            {updates.length > 1 && (
-              <button type="button" className="link-btn link-btn--sm" onClick={() => go("requests")}>
-                See all {updates.length} updates
-              </button>
-            )}
+            <button type="button" className="link-btn link-btn--sm" onClick={() => go("messages")}>
+              Open messages
+            </button>
           </div>
         </section>
       )}
@@ -613,6 +619,7 @@ function NeedApproval({
   accessId,
   onChanged,
   business,
+  onAsk,
 }: {
   item: Approval;
   open: boolean;
@@ -620,6 +627,7 @@ function NeedApproval({
   accessId?: string;
   onChanged?: Refresh;
   business: string;
+  onAsk?: (subject: About) => void;
 }) {
   const signing = item.kind === "signature";
   const bodyId = `need-${item.id}`;
@@ -644,7 +652,13 @@ function NeedApproval({
       </div>
       {open && (
         <div className="need__body" id={bodyId}>
-          <ApprovalDetail item={item} accessId={accessId} onChanged={onChanged} business={business} />
+          <ApprovalDetail
+            item={item}
+            accessId={accessId}
+            onChanged={onChanged}
+            business={business}
+            onAsk={onAsk}
+          />
         </div>
       )}
     </li>
@@ -815,68 +829,6 @@ function PortalStep({
   );
 }
 
-function RequestForm({
-  accessId,
-  onChanged,
-  live,
-  business,
-}: {
-  accessId?: string;
-  onChanged?: Refresh;
-  live: boolean;
-  business: string;
-}) {
-  const [body, setBody] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!accessId || !body.trim()) return;
-    setBusy(true);
-    setError(null);
-    setSent(false);
-    const res = await createPortalRequest(accessId, body.trim());
-    setBusy(false);
-    if (!res.ok) return setError(`Your request wasn’t sent. ${res.error}`);
-    setBody("");
-    setSent(true);
-    await onChanged?.();
-  }
-
-  return (
-    <form className="composer" onSubmit={(e) => void onSubmit(e)}>
-      <label className="field">
-        <span className="field__label">Your request</span>
-        <textarea
-          rows={2}
-          maxLength={2000}
-          value={body}
-          disabled={!live}
-          onChange={(e) => setBody(e.target.value)}
-          placeholder="Where are things up to? Anything you need from us?"
-        />
-      </label>
-      {error && (
-        <p className="form__error" role="alert">
-          {error}
-        </p>
-      )}
-      {sent && (
-        <p className="form__ok" role="status">
-          Request sent. {business}’s reply will appear below.
-        </p>
-      )}
-      <div className="composer__actions">
-        <button type="submit" className="btn btn--primary" disabled={!live || busy || !body.trim()}>
-          {busy ? "Sending…" : "Send request"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 /** One thing to approve or sign, with the customer's answer once given. */
 function PortalApproval({
   item,
@@ -920,11 +872,14 @@ function ApprovalDetail({
   accessId,
   onChanged,
   business,
+  onAsk,
 }: {
   item: Approval;
   accessId?: string;
   onChanged?: Refresh;
   business: string;
+  /** Lets them ask a question about this before answering it. */
+  onAsk?: (subject: About) => void;
 }) {
   const signing = item.kind === "signature";
   const [mode, setMode] = useState<"answer" | "changes">("answer");
@@ -1096,6 +1051,15 @@ function ApprovalDetail({
         <p className="form__error" role="alert">
           {error}
         </p>
+      )}
+      {onAsk && item.status === "pending" && mode === "answer" && (
+        <button
+          type="button"
+          className="link-btn link-btn--sm request__ask"
+          onClick={() => onAsk({ kind: "signoff", id: item.id, label: item.title })}
+        >
+          Ask a question about this first
+        </button>
       )}
     </>
   );

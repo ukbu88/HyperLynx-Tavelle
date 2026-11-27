@@ -15,9 +15,9 @@ import { newId, newToken } from "../../lib/ids.js";
 import {
   customerCanSeeFile,
   getPortalSettings,
-  listRequests,
   listSteps,
 } from "./onboarding.js";
+import { listMessages, serializeMessageForCustomer } from "./messages.js";
 import { listSignoffs, serializeSignoffForCustomer } from "./signoffs.js";
 import { listProjectsForCustomer, serializeProjectForCustomer } from "../projects/service.js";
 
@@ -286,7 +286,7 @@ export async function buildPortalHome(
   // Projects need both the portal section and the Projects feature itself.
   const projectsOn = show.projects && (await moduleEnabled(db, scope.businessId, "projects"));
 
-  const [people, updates, checklist, requests, signoffs, projectRows] = await Promise.all([
+  const [people, updates, checklist, conversation, signoffs, projectRows] = await Promise.all([
     show.people
       ? db
           .select()
@@ -312,7 +312,7 @@ export async function buildPortalHome(
           .all()
       : null,
     show.onboarding || show.documents ? listSteps(db, scope) : null,
-    show.requests ? listRequests(db, scope) : null,
+    show.requests ? listMessages(db, scope) : null,
     show.approvals ? listSignoffs(db, scope, { forCustomer: true }) : null,
     projectsOn ? listProjectsForCustomer(db, scope) : null,
   ]);
@@ -354,16 +354,8 @@ export async function buildPortalHome(
     updates: updates
       ? updates.map((u) => ({ id: u.id, body: u.body, createdAt: u.createdAt.toISOString() }))
       : null,
-    requests: requests
-      ? requests.map((r) => ({
-          id: r.id,
-          authorName: r.authorName,
-          body: r.body,
-          status: r.status as "open" | "answered" | "closed",
-          reply: r.reply,
-          repliedAt: r.repliedAt?.toISOString() ?? null,
-          createdAt: r.createdAt.toISOString(),
-        }))
+    messages: conversation
+      ? conversation.rows.map((m) => serializeMessageForCustomer(m, conversation.files))
       : null,
     documents: show.documents
       ? [...customerFiles]

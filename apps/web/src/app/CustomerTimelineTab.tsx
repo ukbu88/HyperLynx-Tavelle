@@ -126,6 +126,24 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return "A request was answered";
     case "requests.setStatus":
       return text("status") === "closed" ? "A request was closed" : "A request was reopened";
+    case "messages.customerSend":
+      return named("Customer asked for a change", "title");
+    case "messages.setRequest":
+      return named(
+        text("status") === "done"
+          ? "Change request finished"
+          : text("status") === "in_progress"
+            ? "Change request started"
+            : text("status") === "open"
+              ? "Marked as a change request"
+              : "No longer a change request",
+        "title",
+      );
+    case "messages.turnInto":
+      return named(
+        text("into") === "opportunity" ? "Message turned into an opportunity" : "Message turned into a project",
+        "title",
+      );
     default:
       return item.action;
   }

@@ -33,12 +33,16 @@ describe("portal home contract", () => {
       "contacts",
       "customer",
       "documents",
+      "messages",
       "onboarding",
       "projects",
-      "requests",
       "updates",
       "welcome",
     ]);
+    // Messages never say what staff turned them into, or carry internal ids.
+    const message = PortalHomeSchema.shape.messages.unwrap().element.shape;
+    expect(Object.keys(message)).not.toContain("linked");
+    expect(Object.keys(message)).not.toContain("clientId");
     // Updates are shared notes: no author, no visibility flag, no internal ids.
     const update = PortalHomeSchema.shape.updates.unwrap().element.shape;
     expect(Object.keys(update).sort()).toEqual(["body", "createdAt", "id"]);

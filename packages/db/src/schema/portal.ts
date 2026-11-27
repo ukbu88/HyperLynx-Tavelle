@@ -245,3 +245,45 @@ export const customerSignoffs = sqliteTable(
     index("customer_signoffs_status_idx").on(table.businessId, table.status),
   ],
 );
+
+/**
+ * The running conversation between a business and one customer.
+ * author_kind: customer | staff. A message may carry one file, say what it is
+ * about (a project or something sent to approve), and be a change request
+ * (request_status: open | in_progress | done; null when it is just a message).
+ * linked_* records what staff turned the message into, so the work keeps a
+ * way back to the words that started it.
+ */
+export const customerMessages = sqliteTable(
+  "customer_messages",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    authorKind: text("author_kind").notNull(),
+    authorUserId: text("author_user_id").references(() => user.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull().default(""),
+    fileId: text("file_id").references(() => customerFiles.id, { onDelete: "set null" }),
+    aboutKind: text("about_kind"),
+    aboutId: text("about_id"),
+    aboutLabel: text("about_label"),
+    requestStatus: text("request_status"),
+    linkedKind: text("linked_kind"),
+    linkedId: text("linked_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_messages_client_idx").on(table.businessId, table.clientId, table.createdAt),
+    index("customer_messages_request_idx").on(table.businessId, table.requestStatus),
+  ],
+);

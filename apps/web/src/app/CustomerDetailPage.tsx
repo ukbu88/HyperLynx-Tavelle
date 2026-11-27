@@ -7,7 +7,7 @@ import {
   getCustomer,
   listContacts,
   listMembers,
-  openRequestCounts,
+  unansweredCounts,
   updateContact,
 } from "../lib/api";
 import { CustomerEditForm, CustomerFacts } from "./CustomerEditForm";
@@ -17,7 +17,8 @@ import { CustomerPortalTab } from "./CustomerPortalTab";
 import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
 import { CustomerMoneyCard } from "./FinancePages";
-import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
+import { MessagesTab } from "./CustomerMessages";
+import { OnboardingTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
   ConfirmDialog,
@@ -32,7 +33,7 @@ import {
 type Tab = "notes" | "contacts" | "sales" | "onboarding" | "portal";
 /** What goes back and forth through the customer's portal. */
 const PORTAL_VIEWS = [
-  { key: "requests", label: "Requests" },
+  { key: "requests", label: "Messages" },
   { key: "approvals", label: "Approvals" },
   { key: "files", label: "Files" },
   { key: "access", label: "Access" },
@@ -134,7 +135,7 @@ export function CustomerDetailPage() {
   useEffect(() => {
     if (!hasPortal || !id) return;
     let cancelled = false;
-    void openRequestCounts([id]).then((res) => {
+    void unansweredCounts([id]).then((res) => {
       if (!cancelled && res.ok) setCount("portal", res.data.counts[id] ?? 0);
     });
     return () => {
@@ -343,10 +344,10 @@ export function CustomerDetailPage() {
                   ))}
                 </div>
                 {portalView === "requests" && (
-                  <RequestsTab
+                  <MessagesTab
                     customerId={customer.id}
                     customerName={customer.name}
-                    onOpenCount={onRequestsCount}
+                    onUnanswered={onRequestsCount}
                   />
                 )}
                 {portalView === "approvals" && (

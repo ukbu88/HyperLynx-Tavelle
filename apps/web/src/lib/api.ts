@@ -8,7 +8,10 @@ import type {
   Member,
   MeResponse,
   CustomerFile,
-  CustomerRequest,
+  Message,
+  MessageLinkKind,
+  MessageRequestStatus,
+  MessageSendInput,
   Direction,
   FinanceEntry,
   FinanceSummary,
@@ -546,26 +549,41 @@ export function withdrawSignoff(signoffId: string) {
   });
 }
 
-export function listRequests(customerId: string) {
-  return api<{ op: string; requests: CustomerRequest[] }>(
-    `/api/customers/${customerId}/requests`,
-  );
+/* ——— The conversation with a customer ——— */
+
+type MessageDraft = Pick<MessageSendInput, "fileId" | "about" | "asRequest"> & { body: string };
+
+export function listMessages(customerId: string) {
+  return api<{ op: string; messages: Message[] }>(`/api/customers/${customerId}/messages`);
 }
 
-export function openRequestCounts(customerIds: string[]) {
-  return api<{ counts: Record<string, number> }>(
-    `/api/customer-requests/open-counts?ids=${customerIds.map(encodeURIComponent).join(",")}`,
-  );
-}
-
-export function updateRequest(
-  id: string,
-  input: { reply?: string; status?: "open" | "answered" | "closed" },
-) {
-  return api<{ op: string; request: CustomerRequest }>(`/api/customer-requests/${id}`, {
-    method: "PATCH",
+export function sendMessage(customerId: string, input: MessageDraft) {
+  return api<{ op: string; message: Message }>(`/api/customers/${customerId}/messages`, {
+    method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+/** Make a message a change request, move it along, or (null) make it a plain message again. */
+export function setMessageRequest(id: string, requestStatus: MessageRequestStatus | null) {
+  return api<{ op: string; message: Message }>(`/api/messages/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ requestStatus }),
+  });
+}
+
+export function turnMessageInto(id: string, kind: MessageLinkKind) {
+  return api<{ op: string; message: Message }>(`/api/messages/${id}/turn-into`, {
+    method: "POST",
+    body: JSON.stringify({ kind }),
+  });
+}
+
+/** For each customer: how many of their messages have had no answer. */
+export function unansweredCounts(customerIds: string[]) {
+  return api<{ counts: Record<string, number> }>(
+    `/api/messages/unanswered-counts?ids=${customerIds.map(encodeURIComponent).join(",")}`,
+  );
 }
 
 export function getPortalSettings(businessId: string) {
@@ -628,10 +646,10 @@ export function portalFileUrl(accessId: string, fileId: string) {
   return `/api/portal/accounts/${accessId}/files/${fileId}`;
 }
 
-export function createPortalRequest(accessId: string, body: string) {
-  return api<{ op: string; id: string }>(`/api/portal/accounts/${accessId}/requests`, {
+export function sendPortalMessage(accessId: string, input: MessageDraft) {
+  return api<{ op: string; id: string }>(`/api/portal/accounts/${accessId}/messages`, {
     method: "POST",
-    body: JSON.stringify({ body }),
+    body: JSON.stringify(input),
   });
 }
 
@@ -644,8 +662,9 @@ export type OpenRequest = {
   createdAt: string;
 };
 
+/** Customers whose last word in the conversation is still theirs. */
 export function listOpenRequests() {
-  return api<{ op: string; requests: OpenRequest[] }>("/api/customer-requests/open");
+  return api<{ op: string; requests: OpenRequest[] }>("/api/messages/awaiting-reply");
 }
 
 /* ——— Relationship layer: history, and editing contacts and notes ——— */

@@ -1,10 +1,15 @@
 import { Hono } from "hono";
 import {
   CustomerFileSchema,
-  CustomerRequestSchema,
   CustomerStepSchema,
   FileOps,
   FileShareInputSchema,
+  MessageOps,
+  MessageSchema,
+  MessageSendInputSchema,
+  MessageTurnIntoInputSchema,
+  MessageUpdateInputSchema,
+  messageTitle,
   OnboardingOps,
   OnboardingTemplateSchema,
   PortalAcceptInputSchema,
@@ -15,9 +20,6 @@ import {
   PortalOps,
   PortalSetStatusInputSchema,
   PortalSettingsSchema,
-  RequestCreateInputSchema,
-  RequestOps,
-  RequestUpdateInputSchema,
   SignoffCreateInputSchema,
   SignoffOps,
   SignoffRespondInputSchema,
@@ -34,7 +36,6 @@ import { hasModule, requireBusinessTenant, requireTenant } from "../../middlewar
 import { getBusinessInOrgAnyStatus } from "../businesses/service.js";
 import {
   applyTemplate,
-  createRequest,
   createStep,
   customerCanSeeFile,
   customerExists,
@@ -43,30 +44,34 @@ import {
   getFile,
   getFileInBusiness,
   getPortalSettings,
-  getRequestInBusiness,
   getStepInBusiness,
   listFiles,
-  listOpenRequests,
-  listRequests,
   listSteps,
   listTemplates,
-  openRequestCounts,
   removeFile,
   removeStep,
   removeTemplate,
   saveTemplateFromCustomer,
   serializeFile,
-  serializeRequest,
   serializeStep,
   setFileShared,
   setPortalSettings,
   storeCustomerUpload,
   storeLooseFile,
-  updateRequest,
   updateStep,
   type CustomerScope,
 } from "./onboarding.js";
 import { recordActivity, recordCustomerActivity } from "../activity/service.js";
+import {
+  getMessageInBusiness,
+  listAwaitingReply,
+  listMessages,
+  sendMessage,
+  serializeMessage,
+  setRequestStatus,
+  turnMessageInto,
+  unansweredCounts,
+} from "./messages.js";
 import { sendTransactionalEmail } from "../identity/email.js";
 import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
@@ -634,28 +639,72 @@ portalRoutes.post("/signoffs/:id/withdraw", async (c) => {
   return c.json({ op: SignoffOps.withdraw, id: signoff.id });
 });
 
-/** Domain op: requests.list */
-portalRoutes.get("/customers/:id/requests", async (c) => {
+/** Domain op: messages.list — the whole conversation with one customer. */
+portalRoutes.get("/customers/:id/messages", async (c) => {
   const guard = staffGuard(c, "client:read");
   if ("status" in guard) return c.json(guard.body, guard.status);
   const db = getDb(c.env);
   const scope = scopeOf(guard.tenant, c.req.param("id"));
   if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
-  const rows = await listRequests(db, scope);
+  const { rows, files } = await listMessages(db, scope);
   return c.json({
-    op: RequestOps.list,
-    requests: rows.map((r) => CustomerRequestSchema.parse(serializeRequest(r))),
+    op: MessageOps.list,
+    messages: rows.map((m) => MessageSchema.parse(serializeMessage(m, files))),
   });
 });
 
-/** Everything customers are waiting on, across the business. */
-portalRoutes.get("/customer-requests/open", async (c) => {
+const messageProblems: Record<string, string> = {
+  file_not_found: "That file isn’t on this customer’s account.",
+  about_not_found: "What this message is about couldn’t be found.",
+  already_linked: "This message has already been turned into something.",
+  no_pipeline: "Add a pipeline first, then try again.",
+  customer_not_found: "That customer couldn’t be found.",
+};
+const problemFor = (code: string | undefined) => (code ? messageProblems[code] : undefined);
+
+/** Domain op: messages.send */
+portalRoutes.post("/customers/:id/messages", async (c) => {
+  const guard = staffGuard(c, "client:write");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = MessageSendInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message }, 400);
+  }
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const user = requireSessionUser(c)!;
+  const result = await sendMessage(db, scope, parsed.data, {
+    kind: "staff",
+    userId: guard.tenant.actorUserId,
+    // With no name on the staff account, the customer reads the business's name instead.
+    name: user.name?.trim() ?? "",
+  });
+  if ("error" in result) {
+    return c.json({ error: result.error, message: problemFor(result.error) }, 400);
+  }
+  // The conversation is its own record; only what changes the work goes on the timeline.
+  return c.json(
+    { op: MessageOps.send, message: MessageSchema.parse(serializeMessage(result.message, result.files)) },
+    201,
+  );
+});
+
+/** Customers whose last word in the conversation is still theirs. */
+portalRoutes.get("/messages/awaiting-reply", async (c) => {
   const guard = staffGuard(c, "client:read");
   if ("status" in guard) return c.json(guard.body, guard.status);
-  const rows = await listOpenRequests(getDb(c.env), guard.tenant);
+  const rows = await listAwaitingReply(getDb(c.env), guard.tenant);
   return c.json({
-    op: RequestOps.list,
-    requests: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+    op: MessageOps.list,
+    requests: rows.map((r) => ({
+      id: r.id,
+      clientId: r.clientId,
+      customerName: r.customerName,
+      authorName: r.authorName,
+      body: r.body,
+      createdAt: r.createdAt.toISOString(),
+    })),
   });
 });
 
@@ -689,34 +738,79 @@ portalRoutes.get("/waiting", async (c) => {
   });
 });
 
-/** Open request counts for a set of customers (badges). ?ids=a,b,c */
-portalRoutes.get("/customer-requests/open-counts", async (c) => {
+/** Unanswered customer messages for a set of customers (badges). ?ids=a,b,c */
+portalRoutes.get("/messages/unanswered-counts", async (c) => {
   const guard = staffGuard(c, "client:read");
   if ("status" in guard) return c.json(guard.body, guard.status);
   const ids = (c.req.query("ids") ?? "").split(",").filter(Boolean).slice(0, 200);
-  const counts = await openRequestCounts(getDb(c.env), guard.tenant, ids);
+  const counts = await unansweredCounts(getDb(c.env), guard.tenant, ids);
   return c.json({ counts: Object.fromEntries(counts) });
 });
 
-/** Domain ops: requests.reply / requests.setStatus */
-portalRoutes.patch("/customer-requests/:id", async (c) => {
+/** Domain op: messages.setRequest — make it a change request, move it along, or undo that. */
+portalRoutes.patch("/messages/:id", async (c) => {
   const guard = staffGuard(c, "client:write");
   if ("status" in guard) return c.json(guard.body, guard.status);
-  const parsed = RequestUpdateInputSchema.safeParse(await c.req.json());
+  const parsed = MessageUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
   const db = getDb(c.env);
-  const request = await getRequestInBusiness(db, guard.tenant, c.req.param("id"));
-  if (!request) return c.json({ error: "not_found" }, 404);
-  const updated = await updateRequest(db, request, parsed.data, guard.tenant.actorUserId);
+  const message = await getMessageInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!message) return c.json({ error: "not_found" }, 404);
+  const updated = await setRequestStatus(db, message, parsed.data.requestStatus);
   await recordActivity(db, guard.tenant, {
-    action: parsed.data.reply !== undefined ? RequestOps.reply : RequestOps.setStatus,
-    entityType: "customer_request",
+    action: MessageOps.setRequest,
+    entityType: "customer_message",
     entityId: updated.id,
-    metadata: { clientId: updated.clientId, status: updated.status },
+    metadata: {
+      clientId: updated.clientId,
+      status: updated.requestStatus,
+      title: messageTitle(updated.body),
+    },
   });
+  const { files } = await listMessages(db, scopeOf(guard.tenant, updated.clientId));
   return c.json({
-    op: RequestOps.reply,
-    request: CustomerRequestSchema.parse(serializeRequest(updated)),
+    op: MessageOps.setRequest,
+    message: MessageSchema.parse(serializeMessage(updated, files)),
+  });
+});
+
+/** Domain op: messages.turnInto — an opportunity or a project that remembers where it came from. */
+portalRoutes.post("/messages/:id/turn-into", async (c) => {
+  const guard = staffGuard(c, "client:write");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = MessageTurnIntoInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const needs = parsed.data.kind === "opportunity" ? "sales" : "projects";
+  if (!hasModule(guard.tenant, needs)) {
+    return c.json(
+      {
+        error: "module_disabled",
+        message: `${needs === "sales" ? "Sales" : "Projects"} is turned off for this business.`,
+      },
+      403,
+    );
+  }
+  const db = getDb(c.env);
+  const message = await getMessageInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!message) return c.json({ error: "not_found" }, 404);
+  const result = await turnMessageInto(db, guard.tenant, message, parsed.data.kind);
+  if ("error" in result) {
+    return c.json({ error: result.error, message: problemFor(result.error) }, 400);
+  }
+  await recordActivity(db, guard.tenant, {
+    action: MessageOps.turnInto,
+    entityType: "customer_message",
+    entityId: message.id,
+    metadata: {
+      clientId: message.clientId,
+      into: parsed.data.kind,
+      title: messageTitle(message.body),
+    },
+  });
+  const { files } = await listMessages(db, scopeOf(guard.tenant, message.clientId));
+  return c.json({
+    op: MessageOps.turnInto,
+    message: MessageSchema.parse(serializeMessage(result.message, files)),
   });
 });
 
@@ -968,26 +1062,34 @@ portalRoutes.post("/portal/accounts/:accessId/signoffs/:signoffId/respond", asyn
   return c.json({ op: action, id: signoff.id });
 });
 
-/** Domain op: requests.customerCreate */
-portalRoutes.post("/portal/accounts/:accessId/requests", async (c) => {
+/** Domain op: messages.customerSend */
+portalRoutes.post("/portal/accounts/:accessId/messages", async (c) => {
   const ctx = await customerGuard(c);
   if ("status" in ctx) return c.json(ctx.body, ctx.status);
-  const parsed = RequestCreateInputSchema.safeParse(await c.req.json());
-  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const parsed = MessageSendInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message }, 400);
+  }
   const db = getDb(c.env);
   if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.requests) {
     return c.json(sectionOff, 403);
   }
-  const request = await createRequest(
-    db,
-    ctx.scope,
-    { userId: ctx.user.id, name: ctx.personName },
-    parsed.data.body,
-  );
-  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
-    action: RequestOps.customerCreate,
-    entityType: "customer_request",
-    entityId: request.id,
+  const result = await sendMessage(db, ctx.scope, parsed.data, {
+    kind: "customer",
+    userId: ctx.user.id,
+    name: ctx.personName,
   });
-  return c.json({ op: RequestOps.customerCreate, id: request.id }, 201);
+  if ("error" in result) {
+    return c.json({ error: result.error, message: problemFor(result.error) }, 400);
+  }
+  // The conversation is its own record; a change request also goes on the timeline.
+  if (result.message.requestStatus !== null) {
+    await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+      action: MessageOps.customerSend,
+      entityType: "customer_message",
+      entityId: result.message.id,
+      metadata: { title: messageTitle(result.message.body) },
+    });
+  }
+  return c.json({ op: MessageOps.customerSend, id: result.message.id }, 201);
 });

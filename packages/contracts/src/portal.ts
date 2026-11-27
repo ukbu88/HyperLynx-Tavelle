@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PortalMessageSchema } from "./messages.js";
 
 /**
  * Customer accounts (client portal). Staff ops control who has access and what
@@ -152,44 +153,6 @@ export const TemplateApplyInputSchema = z.object({
   templateId: z.string().min(1),
 });
 
-/* ——— Requests from the customer ——— */
-
-export const RequestOps = {
-  list: "requests.list",
-  reply: "requests.reply",
-  setStatus: "requests.setStatus",
-  customerCreate: "requests.customerCreate",
-} as const;
-
-export const RequestStatusSchema = z.enum(["open", "answered", "closed"]);
-export type RequestStatus = z.infer<typeof RequestStatusSchema>;
-
-export const CustomerRequestSchema = z.object({
-  id: z.string(),
-  clientId: z.string(),
-  authorName: z.string(),
-  body: z.string(),
-  status: RequestStatusSchema,
-  reply: z.string().nullable(),
-  repliedAt: z.string().nullable(),
-  createdAt: z.string(),
-});
-export type CustomerRequest = z.infer<typeof CustomerRequestSchema>;
-
-export const RequestCreateInputSchema = z.object({
-  body: z.string().trim().min(1).max(2000),
-});
-
-export const RequestUpdateInputSchema = z
-  .object({
-    reply: z.string().trim().min(1).max(4000).optional(),
-    status: RequestStatusSchema.optional(),
-  })
-  .refine((v) => v.reply !== undefined || v.status !== undefined, {
-    message: "Nothing to change",
-  });
-export type RequestUpdateInput = z.infer<typeof RequestUpdateInputSchema>;
-
 /* ——— Files shared in either direction ——— */
 
 export const FileOps = {
@@ -301,7 +264,7 @@ export const PORTAL_SECTIONS = [
   { key: "projects", name: "Projects", description: "Where each project is up to. Needs the Projects feature." },
   { key: "approvals", name: "Approvals", description: "Things you’ve sent them to approve or sign." },
   { key: "updates", name: "Updates", description: "Notes you’ve chosen to share." },
-  { key: "requests", name: "Requests", description: "Lets them ask you for an update and see your reply." },
+  { key: "requests", name: "Messages", description: "The conversation between you: questions, change requests and your replies." },
   { key: "documents", name: "Files", description: "Files you’ve shared with them, and files they send you." },
   { key: "people", name: "People", description: "The contacts on their account." },
 ] as const;
@@ -400,19 +363,8 @@ export const PortalHomeSchema = z.object({
   updates: z
     .array(z.object({ id: z.string(), body: z.string(), createdAt: z.string() }))
     .nullable(),
-  requests: z
-    .array(
-      z.object({
-        id: z.string(),
-        authorName: z.string(),
-        body: z.string(),
-        status: RequestStatusSchema,
-        reply: z.string().nullable(),
-        repliedAt: z.string().nullable(),
-        createdAt: z.string(),
-      }),
-    )
-    .nullable(),
+  /** The conversation, oldest first. Null when messages are switched off. */
+  messages: z.array(PortalMessageSchema).nullable(),
   documents: z
     .array(
       z.object({

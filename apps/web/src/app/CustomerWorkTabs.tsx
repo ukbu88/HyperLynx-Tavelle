@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type {
-  CustomerRequest,
   CustomerStep,
   OnboardingTemplate,
 } from "@tavelle/contracts";
@@ -8,12 +7,10 @@ import {
   applyTemplate,
   createStep,
   listOnboarding,
-  listRequests,
   listTemplates,
   removeStep,
   saveTemplate,
   staffFileUrl,
-  updateRequest,
   updateStep,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
@@ -348,160 +345,6 @@ export function OnboardingTab({
           </div>
         </form>
       </SlideOver>
-    </div>
-  );
-}
-
-/* ——— Requests from the customer ——— */
-
-const REQUEST_STATUS: Record<CustomerRequest["status"], string> = {
-  open: "Waiting on you",
-  answered: "Answered",
-  closed: "Closed",
-};
-
-export function RequestsTab({
-  customerId,
-  customerName,
-  onOpenCount,
-}: {
-  customerId: string;
-  customerName: string;
-  onOpenCount: (n: number) => void;
-}) {
-  const { notify } = useWorkspace();
-  const [requests, setRequests] = useState<CustomerRequest[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listRequests(customerId);
-    if (!res.ok) return setError(res.error);
-    setRequests(res.data.requests);
-    onOpenCount(res.data.requests.filter((r) => r.status === "open").length);
-  }, [customerId, onOpenCount]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function reply(r: CustomerRequest) {
-    const text = (drafts[r.id] ?? "").trim();
-    if (!text) return;
-    setBusyId(r.id);
-    const res = await updateRequest(r.id, { reply: text });
-    setBusyId(null);
-    if (!res.ok) return notify(`The reply wasn’t sent. ${res.error}`, "error");
-    setDrafts((d) => ({ ...d, [r.id]: "" }));
-    notify(`Reply sent to ${customerName}’s portal`);
-    await load();
-  }
-
-  async function setStatus(r: CustomerRequest, status: "open" | "closed") {
-    setBusyId(r.id);
-    const res = await updateRequest(r.id, { status });
-    setBusyId(null);
-    if (!res.ok) return notify(`The request wasn’t changed. ${res.error}`, "error");
-    await load();
-  }
-
-  return (
-    <div className="stack">
-      <p className="section-bar__text">
-        What {customerName} has asked for from their portal. Your reply appears there.
-      </p>
-      <section className="frame" aria-label="Requests">
-        {error && (
-          <div className="frame__state">
-            <p>Requests didn’t load. {error}</p>
-            <button type="button" className="btn btn--ghost" onClick={() => void load()}>
-              Try again
-            </button>
-          </div>
-        )}
-        {requests === null && !error && (
-          <div className="frame__state">
-            <span className="skeleton" style={{ width: "45%" }} />
-          </div>
-        )}
-        {requests !== null && requests.length === 0 && (
-          <div className="frame__state">
-            <p className="frame__state-title">No requests yet</p>
-            <p>When {customerName} asks for an update from their portal, it shows up here.</p>
-          </div>
-        )}
-        {requests !== null && requests.length > 0 && (
-          <ul className="requests">
-            {requests.map((r) => (
-              <li key={r.id} className="request">
-                <div className="request__head">
-                  <span className="request__who">{r.authorName}</span>
-                  <time className="request__time num" dateTime={r.createdAt}>
-                    {formatDateTime(r.createdAt)}
-                  </time>
-                  <span className={`tag request__status request__status--${r.status}`}>
-                    {REQUEST_STATUS[r.status]}
-                  </span>
-                </div>
-                <p className="request__body">{r.body}</p>
-                {r.reply && (
-                  <div className="request__reply">
-                    <span className="request__reply-label">
-                      Your reply{r.repliedAt ? ` · ${formatDateTime(r.repliedAt)}` : ""}
-                    </span>
-                    <p>{r.reply}</p>
-                  </div>
-                )}
-                {r.status !== "closed" && (
-                  <div className="request__form">
-                    <label className="field">
-                      <span className="field__label">{r.reply ? "Replace reply" : "Reply"}</span>
-                      <textarea
-                        rows={2}
-                        maxLength={4000}
-                        value={drafts[r.id] ?? ""}
-                        onChange={(e) => setDrafts((d) => ({ ...d, [r.id]: e.target.value }))}
-                      />
-                    </label>
-                    <div className="request__actions">
-                      <button
-                        type="button"
-                        className="btn btn--primary btn--sm"
-                        disabled={busyId === r.id || !(drafts[r.id] ?? "").trim()}
-                        onClick={() => void reply(r)}
-                      >
-                        Send reply
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--ghost btn--sm"
-                        disabled={busyId === r.id}
-                        onClick={() => void setStatus(r, "closed")}
-                      >
-                        Close request
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {r.status === "closed" && (
-                  <div className="request__actions">
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      disabled={busyId === r.id}
-                      onClick={() => void setStatus(r, "open")}
-                    >
-                      Reopen
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
     </div>
   );
 }

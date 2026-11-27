@@ -3,7 +3,6 @@ import {
   businessModuleConfig,
   clients,
   customerFiles,
-  customerRequests,
   customerSteps,
   onboardingTemplates,
   type TavelleDb,
@@ -16,7 +15,6 @@ import {
   TemplateStepSchema,
   stepRuleError,
   type PortalSettings,
-  type RequestUpdateInput,
   type StepCreateInput,
   type StepUpdateInput,
   type TemplateStep,
@@ -29,7 +27,6 @@ export type CustomerScope = { orgId: string; businessId: string; clientId: strin
 
 type StepRow = typeof customerSteps.$inferSelect;
 type FileRow = typeof customerFiles.$inferSelect;
-type RequestRow = typeof customerRequests.$inferSelect;
 
 export function serializeFile(f: FileRow) {
   return {
@@ -57,19 +54,6 @@ export function serializeStep(s: StepRow, files: FileRow[]) {
     doneAt: s.doneAt?.toISOString() ?? null,
     doneByKind: (s.doneByKind as "staff" | "customer" | null) ?? null,
     files: files.filter((f) => f.stepId === s.id).map(serializeFile),
-  };
-}
-
-export function serializeRequest(r: RequestRow) {
-  return {
-    id: r.id,
-    clientId: r.clientId,
-    authorName: r.authorName,
-    body: r.body,
-    status: r.status as "open" | "answered" | "closed",
-    reply: r.reply,
-    repliedAt: r.repliedAt?.toISOString() ?? null,
-    createdAt: r.createdAt.toISOString(),
   };
 }
 
@@ -590,131 +574,4 @@ export async function downloadResponse(bucket: R2Bucket, file: FileRow) {
       "cache-control": "private, no-store",
     },
   });
-}
-
-/* ——— Requests ——— */
-
-export async function listRequests(db: TavelleDb, scope: CustomerScope) {
-  return db
-    .select()
-    .from(customerRequests)
-    .where(
-      and(
-        eq(customerRequests.orgId, scope.orgId),
-        eq(customerRequests.businessId, scope.businessId),
-        eq(customerRequests.clientId, scope.clientId),
-      ),
-    )
-    .orderBy(desc(customerRequests.createdAt))
-    .all();
-}
-
-export async function createRequest(
-  db: TavelleDb,
-  scope: CustomerScope,
-  author: { userId: string; name: string },
-  body: string,
-) {
-  const row: RequestRow = {
-    id: newId(),
-    ...scope,
-    authorName: author.name,
-    authorUserId: author.userId,
-    body,
-    status: "open",
-    reply: null,
-    repliedByUserId: null,
-    repliedAt: null,
-    createdAt: new Date(),
-  };
-  await db.insert(customerRequests).values(row);
-  return row;
-}
-
-export async function getRequestInBusiness(
-  db: TavelleDb,
-  where: { orgId: string; businessId: string },
-  requestId: string,
-) {
-  return db
-    .select()
-    .from(customerRequests)
-    .where(
-      and(
-        eq(customerRequests.id, requestId),
-        eq(customerRequests.orgId, where.orgId),
-        eq(customerRequests.businessId, where.businessId),
-      ),
-    )
-    .get();
-}
-
-export async function updateRequest(
-  db: TavelleDb,
-  request: RequestRow,
-  input: RequestUpdateInput,
-  staffUserId: string,
-) {
-  const now = new Date();
-  const patch = {
-    ...(input.reply !== undefined
-      ? { reply: input.reply, repliedByUserId: staffUserId, repliedAt: now }
-      : {}),
-    // Replying answers the request unless a status was chosen explicitly.
-    status: input.status ?? (input.reply !== undefined ? "answered" : request.status),
-  };
-  await db.update(customerRequests).set(patch).where(eq(customerRequests.id, request.id));
-  return { ...request, ...patch } as RequestRow;
-}
-
-/** Open requests per customer, for badges on the staff side. */
-export async function openRequestCounts(
-  db: TavelleDb,
-  where: { orgId: string; businessId: string },
-  clientIds: string[],
-) {
-  if (clientIds.length === 0) return new Map<string, number>();
-  const rows = await db
-    .select({ clientId: customerRequests.clientId, count: sql<number>`count(*)` })
-    .from(customerRequests)
-    .where(
-      and(
-        eq(customerRequests.orgId, where.orgId),
-        eq(customerRequests.businessId, where.businessId),
-        eq(customerRequests.status, "open"),
-        inArray(customerRequests.clientId, clientIds),
-      ),
-    )
-    .groupBy(customerRequests.clientId)
-    .all();
-  return new Map(rows.map((r) => [r.clientId, Number(r.count)]));
-}
-
-/** Every open request in the business, newest first, with the customer's name. */
-export async function listOpenRequests(
-  db: TavelleDb,
-  where: { orgId: string; businessId: string },
-) {
-  return db
-    .select({
-      id: customerRequests.id,
-      clientId: customerRequests.clientId,
-      customerName: clients.name,
-      authorName: customerRequests.authorName,
-      body: customerRequests.body,
-      createdAt: customerRequests.createdAt,
-    })
-    .from(customerRequests)
-    .innerJoin(clients, eq(clients.id, customerRequests.clientId))
-    .where(
-      and(
-        eq(customerRequests.orgId, where.orgId),
-        eq(customerRequests.businessId, where.businessId),
-        eq(customerRequests.status, "open"),
-        isNull(clients.deletedAt),
-      ),
-    )
-    .orderBy(desc(customerRequests.createdAt))
-    .limit(50)
-    .all();
 }
