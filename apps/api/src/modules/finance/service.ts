@@ -351,7 +351,14 @@ export async function recordRecurring(
 
 /* ——— Summary: what the Finances page and the Overview read ——— */
 
-type Money = { direction: string; amountCents: number; gstCents: number; date: string };
+type Money = {
+  direction: string;
+  amountCents: number;
+  gstCents: number;
+  date: string;
+  /** Whether it was recorded from a recurring item. */
+  recurring: boolean;
+};
 
 /** Totals worked out from plain rows, so the sums can be tested without a database. */
 export function summarise(
@@ -366,7 +373,12 @@ export function summarise(
   today: string,
   monthCount: number,
 ) {
-  const months = lastMonths(today, monthCount).map((month) => ({ month, inCents: 0, outCents: 0 }));
+  const months = lastMonths(today, monthCount).map((month) => ({
+    month,
+    inCents: 0,
+    outCents: 0,
+    recurringOutCents: 0,
+  }));
   const byMonth = new Map(months.map((m) => [m.month, m]));
   const quarter = basQuarter(today);
   let collectedCents = 0;
@@ -375,7 +387,10 @@ export function summarise(
     const bucket = byMonth.get(monthOf(e.date));
     if (bucket) {
       if (e.direction === "in") bucket.inCents += e.amountCents;
-      else bucket.outCents += e.amountCents;
+      else {
+        bucket.outCents += e.amountCents;
+        if (e.recurring) bucket.recurringOutCents += e.amountCents;
+      }
     }
     if (e.date >= quarter.from && e.date <= quarter.to) {
       if (e.direction === "in") collectedCents += e.gstCents;
@@ -409,6 +424,7 @@ export async function buildSummary(db: TavelleDb, where: Where, today: string, m
         amountCents: financeEntries.amountCents,
         gstCents: financeEntries.gstCents,
         date: financeEntries.entryDate,
+        recurringId: financeEntries.recurringId,
       })
       .from(financeEntries)
       .where(and(entriesIn(where), gte(financeEntries.entryDate, from)))
@@ -416,7 +432,7 @@ export async function buildSummary(db: TavelleDb, where: Where, today: string, m
     listRecurring(db, where),
   ]);
   const totals = summarise(
-    entries,
+    entries.map((e) => ({ ...e, recurring: e.recurringId !== null })),
     recurring.map((r) => r.item),
     today,
     monthCount,

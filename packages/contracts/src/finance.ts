@@ -138,7 +138,15 @@ export const RecurringRecordInputSchema = z.object({
 
 export const FinanceSummarySchema = z.object({
   /** Oldest first, one per calendar month, including months with nothing in them. */
-  months: z.array(z.object({ month: z.string(), inCents: z.number(), outCents: z.number() })),
+  months: z.array(
+    z.object({
+      month: z.string(),
+      inCents: z.number(),
+      outCents: z.number(),
+      /** The part of outCents that was recorded from a recurring item. */
+      recurringOutCents: z.number(),
+    }),
+  ),
   thisMonth: z.object({ inCents: z.number(), outCents: z.number() }),
   /** The BAS quarter the given day falls in. */
   gst: z.object({

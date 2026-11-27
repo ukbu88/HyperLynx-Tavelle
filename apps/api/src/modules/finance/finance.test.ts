@@ -63,12 +63,13 @@ describe("periods", () => {
 
 describe("summary", () => {
   const entries = [
-    { direction: "in", amountCents: 2200_00, gstCents: 200_00, date: "2026-11-03" },
-    { direction: "in", amountCents: 550_00, gstCents: 50_00, date: "2026-11-20" },
-    { direction: "out", amountCents: 110_00, gstCents: 10_00, date: "2026-11-21" },
-    { direction: "out", amountCents: 330_00, gstCents: 30_00, date: "2026-10-05" },
+    { direction: "in", amountCents: 2200_00, gstCents: 200_00, date: "2026-11-03", recurring: false },
+    { direction: "in", amountCents: 550_00, gstCents: 50_00, date: "2026-11-20", recurring: true },
+    { direction: "out", amountCents: 110_00, gstCents: 10_00, date: "2026-11-21", recurring: false },
+    { direction: "out", amountCents: 30_00, gstCents: 0, date: "2026-11-22", recurring: true },
+    { direction: "out", amountCents: 330_00, gstCents: 30_00, date: "2026-10-05", recurring: false },
     // Outside the quarter and the six months: counted nowhere.
-    { direction: "in", amountCents: 9999_00, gstCents: 909_00, date: "2026-03-01" },
+    { direction: "in", amountCents: 9999_00, gstCents: 909_00, date: "2026-03-01", recurring: false },
   ];
   const recurring = [
     { amountCents: 440_00, direction: "in", frequency: "monthly", active: true, nextDue: "2026-12-01" },
@@ -80,10 +81,15 @@ describe("summary", () => {
 
   it("totals each month, including empty ones", () => {
     expect(s.months.map((m) => m.month)).toEqual(["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]);
-    expect(s.months[5]).toEqual({ month: "2026-11", inCents: 2750_00, outCents: 110_00 });
-    expect(s.months[4]).toEqual({ month: "2026-10", inCents: 0, outCents: 330_00 });
-    expect(s.months[0]).toEqual({ month: "2026-06", inCents: 0, outCents: 0 });
-    expect(s.thisMonth).toEqual({ inCents: 2750_00, outCents: 110_00 });
+    expect(s.months[5]).toEqual({
+      month: "2026-11",
+      inCents: 2750_00,
+      outCents: 140_00,
+      recurringOutCents: 30_00,
+    });
+    expect(s.months[4]).toEqual({ month: "2026-10", inCents: 0, outCents: 330_00, recurringOutCents: 0 });
+    expect(s.months[0]).toEqual({ month: "2026-06", inCents: 0, outCents: 0, recurringOutCents: 0 });
+    expect(s.thisMonth).toEqual({ inCents: 2750_00, outCents: 140_00 });
   });
 
   it("totals GST for the quarter the day falls in", () => {

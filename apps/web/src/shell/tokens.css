@@ -70,10 +70,12 @@
   --arc-shadow-2: 0 0 4vmax -1vmax rgb(20 22 26 / 0.24);
   --arc-shadow-3: 0 0 4.6vmax -1vmax rgb(20 22 26 / 0.24);
 
-  /* Charts. Two series colours, checked for contrast and colour-blind separation
-     against the page: the business and customer colours from the arcs. */
+  /* Charts. Three series colours, used in this order and checked together for
+     contrast and colour-blind separation against the page. The first two are
+     the business and customer colours from the arcs. */
   --viz-1: #5a5fcf;
   --viz-2: #d4587a;
+  --viz-3: #a8731a;
   --viz-track: rgb(20 22 26 / 0.07);
 
   /* Registered Space (available; not default chrome) */

@@ -1171,6 +1171,7 @@
 
 /* ——— Overview: the dashboard ——— */
 
+/* Two cards: the graph with its tabs, and what is waiting. Made to fit one screen. */
 .dash {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1178,77 +1179,68 @@
   align-items: start;
 }
 
-.dash__block {
+@media (min-width: 1180px) {
+  .dash {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
+}
+
+.dash__main {
+  container-type: inline-size;
   min-width: 0;
 }
 
-@media (min-width: 1180px) {
-  .dash {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .dash__block {
-    grid-column: span 2;
-  }
-
-  .dash__block--wide {
-    grid-column: span 4;
-  }
-
-  .dash__block--half {
-    grid-column: span 3;
-  }
-
-  .dash__block--full {
-    grid-column: 1 / -1;
-  }
+.dash__waiting {
+  min-width: 0;
 }
 
-@media (min-width: 768px) and (max-width: 1179.98px) {
-  .dash {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .dash__block--wide,
-  .dash__block--full {
-    grid-column: 1 / -1;
-  }
+.dash__head {
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  padding-block: var(--s-2);
 }
 
-.dash__body {
+/* The graph beside its supporting detail; the detail drops below when the card is narrow. */
+.dash__split {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-4);
+  gap: var(--s-5);
   padding: var(--s-4) var(--s-5) var(--s-5);
 }
 
-.dash__tools {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--s-2) var(--s-4);
+@container (min-width: 760px) {
+  .dash__split {
+    grid-template-columns: minmax(0, 1fr) 260px;
+    gap: var(--s-6);
+  }
+
+  .dash__side {
+    padding-left: var(--s-5);
+    border-left: 1px solid var(--line);
+  }
 }
 
-/* On a phone the period switch and link drop under the block's title. */
-@media (max-width: 767.98px) {
-  .dash__block > .frame__head {
-    flex-wrap: wrap;
-    padding-block: var(--s-3);
-  }
+.dash__chart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  min-width: 0;
+}
 
-  .dash__tools {
-    flex: 1 1 100%;
-    justify-content: space-between;
-  }
+.dash__side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s-3);
+  min-width: 0;
+}
 
-  .dash__tools:has(> :only-child) {
-    flex: 0 1 auto;
-  }
+.dash__side-link {
+  justify-self: start;
 }
 
 .dash__sub {
-  margin: var(--s-2) 0 0;
+  margin: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--ink-2);
@@ -1290,17 +1282,78 @@
   grid-column: 1 / -1;
 }
 
+.dash__pairs {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.dash__pairs > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.dash__pairs dt {
+  color: var(--ink-2);
+}
+
+.dash__pairs dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.dash__pairs-total {
+  padding-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+
+.dash__links {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.dash__links li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 32px;
+}
+
+.dash__links a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .dash__links li {
+    min-height: var(--hit);
+  }
+
+  .dash__links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--hit);
+  }
+}
+
 /* Headline figures inside a block: a label over a number, side by side. */
 .figures {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-4) var(--s-6);
   margin: 0;
-}
-
-.figures--stack {
-  display: grid;
-  gap: var(--s-3);
 }
 
 .figure {
@@ -1318,14 +1371,6 @@
   font-weight: 600;
   line-height: 1.15;
   letter-spacing: -0.02em;
-}
-
-.figures--stack .figure dd {
-  font-size: var(--fs-title);
-}
-
-.rows__name .tag {
-  font-weight: 500;
 }
 
 /* ——— Charts ——— */
@@ -1357,12 +1402,6 @@
   gap: var(--s-2);
 }
 
-.chart__swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-}
-
 .chart__grid {
   stroke: var(--line);
   stroke-width: 1;
@@ -1389,8 +1428,22 @@
   fill: transparent;
 }
 
-.chart__band--on {
-  fill: var(--wash);
+.chart__line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* A ring in the page colour keeps a dot readable where it crosses a line. */
+.chart__dot {
+  stroke: var(--paper);
+  stroke-width: 2;
+}
+
+.chart__cross {
+  stroke: var(--line-strong);
+  stroke-width: 1;
 }
 
 .chart__group {
@@ -1399,8 +1452,12 @@
 
 .chart__group:focus-visible .chart__band {
   fill: var(--wash);
-  stroke: var(--ink);
-  stroke-width: 2;
+}
+
+.chart__group:focus-visible .chart__x {
+  fill: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
 }
 
 .chart__tip {

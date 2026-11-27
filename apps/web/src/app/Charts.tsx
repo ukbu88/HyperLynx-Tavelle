@@ -24,80 +24,79 @@ function useWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-/** A round number at or above `max`, and the tick step that divides it cleanly. */
-export function niceScale(max: number, ticks = 4): { top: number; step: number } {
-  if (max <= 0) return { top: 1, step: 1 };
+/**
+ * A round number at or above `max`, and the tick step that divides it cleanly.
+ * `whole` keeps the step to whole numbers, for things that are counted.
+ */
+export function niceScale(max: number, whole = false, ticks = 4): { top: number; step: number } {
+  if (max <= 0) return { top: whole ? ticks : 1, step: whole ? 1 : 0.25 };
   const rough = max / ticks;
   const power = 10 ** Math.floor(Math.log10(rough));
   const unit = rough / power;
-  const step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 2.5 ? 2.5 : unit <= 5 ? 5 : 10) * power;
+  let step = (unit <= 1 ? 1 : unit <= 2 ? 2 : unit <= 2.5 ? 2.5 : unit <= 5 ? 5 : 10) * power;
+  if (whole) step = Math.max(1, Math.ceil(step));
   return { top: Math.ceil(max / step) * step, step };
 }
 
-/** A column with a 4px rounded top and a square foot on the baseline. */
-function columnPath(x: number, y: number, w: number, h: number) {
-  if (h <= 0) return "";
-  const r = Math.min(4, w / 2, h);
-  return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`;
-}
-
-export type ColumnSeries = { key: string; name: string; colour: string };
-export type ColumnGroup = { label: string; longLabel: string; values: Record<string, number> };
+export type LineSeries = { key: string; name: string; colour: string };
+export type LinePoint = { label: string; longLabel: string; values: Record<string, number> };
 
 /**
- * Columns grouped by period, one column per series, on one shared axis.
- * Hovering or focusing a period shows every series for it.
+ * Lines over time on one shared axis. Pointing anywhere in a period, or
+ * tabbing to it, shows every line's value for that period.
  */
-export function ColumnChart({
+export function LineChart({
   title,
   series,
-  groups,
+  points,
   format,
   formatTick,
+  whole,
   extraRow,
 }: {
   /** What the chart shows, for screen readers. */
   title: string;
-  series: ColumnSeries[];
-  groups: ColumnGroup[];
+  series: LineSeries[];
+  points: LinePoint[];
   format: (value: number) => string;
   formatTick: (value: number) => string;
-  /** One more line in the readout, worked out from the group (such as what was left). */
-  extraRow?: (group: ColumnGroup) => { name: string; value: string };
+  /** The values are counts, so the axis keeps to whole numbers. */
+  whole?: boolean;
+  /** One more line in the readout, worked out from the point (such as what was left). */
+  extraRow?: (point: LinePoint) => { name: string; value: string };
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const tipId = useId();
 
-  const height = 220;
-  const pad = { top: 12, right: 4, bottom: 26, left: 44 };
+  const height = 264;
+  const pad = { top: 12, right: 12, bottom: 26, left: 44 };
   const plotW = Math.max(0, width - pad.left - pad.right);
   const plotH = height - pad.top - pad.bottom;
-  const max = Math.max(0, ...groups.flatMap((g) => series.map((s) => g.values[s.key] ?? 0)));
-  const { top, step } = niceScale(max);
+  const max = Math.max(0, ...points.flatMap((p) => series.map((s) => p.values[s.key] ?? 0)));
+  const { top, step } = niceScale(max, whole);
   const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step);
   const y = (v: number) => pad.top + plotH - (v / top) * plotH;
+  const band = points.length > 0 ? plotW / points.length : 0;
+  const x = (i: number) => pad.left + band * (i + 0.5);
+  const last = points.length - 1;
 
-  const band = groups.length > 0 ? plotW / groups.length : 0;
-  const gap = 2;
-  // Columns are capped so they never fill the band: the leftover is air.
-  const colW = Math.max(3, Math.min(24, (band * 0.62 - gap * (series.length - 1)) / series.length));
-  const groupW = colW * series.length + gap * (series.length - 1);
-
-  const shown = active !== null ? groups[active] : undefined;
-  const tipLeft =
-    active === null ? 0 : Math.min(Math.max(pad.left + band * (active + 0.5), 96), width - 96);
+  const shown = active !== null ? points[active] : undefined;
+  const tipLeft = active === null ? 0 : Math.min(Math.max(x(active), 96), Math.max(96, width - 96));
 
   return (
     <div className="chart" ref={ref}>
-      <ul className="chart__legend" aria-hidden="true">
-        {series.map((s) => (
-          <li key={s.key}>
-            <span className="chart__swatch" style={{ background: s.colour }} />
-            {s.name}
-          </li>
-        ))}
-      </ul>
+      {/* One line needs no legend: the tab already says what it is. */}
+      {series.length > 1 && (
+        <ul className="chart__legend" aria-hidden="true">
+          {series.map((s) => (
+            <li key={s.key}>
+              <span className="chart__key" style={{ background: s.colour }} />
+              {s.name}
+            </li>
+          ))}
+        </ul>
+      )}
       {width > 0 && (
         <svg
           className="chart__svg"
@@ -115,51 +114,6 @@ export function ColumnChart({
               </text>
             </g>
           ))}
-          {groups.map((g, i) => {
-            const x0 = pad.left + band * i + (band - groupW) / 2;
-            const readout = series.map((s) => `${s.name} ${format(g.values[s.key] ?? 0)}`).join(", ");
-            return (
-              <g
-                key={g.label + i}
-                tabIndex={0}
-                role="img"
-                aria-label={`${g.longLabel}: ${readout}`}
-                aria-describedby={active === i ? tipId : undefined}
-                className="chart__group"
-                onPointerEnter={() => setActive(i)}
-                onPointerMove={() => setActive(i)}
-                onFocus={() => setActive(i)}
-                onBlur={() => setActive((a) => (a === i ? null : a))}
-              >
-                {/* The whole band is the target, not just the painted columns. */}
-                <rect
-                  className={active === i ? "chart__band chart__band--on" : "chart__band"}
-                  x={pad.left + band * i}
-                  y={pad.top}
-                  width={band}
-                  height={plotH}
-                />
-                {series.map((s, j) => {
-                  const v = g.values[s.key] ?? 0;
-                  return (
-                    <path
-                      key={s.key}
-                      d={columnPath(x0 + j * (colW + gap), y(v), colW, pad.top + plotH - y(v))}
-                      fill={s.colour}
-                    />
-                  );
-                })}
-                <text
-                  className={i === groups.length - 1 ? "chart__x chart__x--now" : "chart__x"}
-                  x={pad.left + band * (i + 0.5)}
-                  y={height - 8}
-                  textAnchor="middle"
-                >
-                  {g.label}
-                </text>
-              </g>
-            );
-          })}
           <line
             className="chart__axis"
             x1={pad.left}
@@ -167,6 +121,65 @@ export function ColumnChart({
             y1={pad.top + plotH}
             y2={pad.top + plotH}
           />
+          {active !== null && (
+            <line className="chart__cross" x1={x(active)} x2={x(active)} y1={pad.top} y2={pad.top + plotH} />
+          )}
+          {series.map((s) => (
+            <g key={s.key}>
+              <polyline
+                className="chart__line"
+                stroke={s.colour}
+                points={points.map((p, i) => `${x(i)},${y(p.values[s.key] ?? 0)}`).join(" ")}
+              />
+              {/* A dot marks the latest period, and the one being read. */}
+              {points.map((p, i) =>
+                i === last || i === active ? (
+                  <circle
+                    key={i}
+                    className="chart__dot"
+                    cx={x(i)}
+                    cy={y(p.values[s.key] ?? 0)}
+                    r={4.5}
+                    fill={s.colour}
+                  />
+                ) : null,
+              )}
+            </g>
+          ))}
+          {points.map((p, i) => {
+            const readout = series.map((s) => `${s.name} ${format(p.values[s.key] ?? 0)}`).join(", ");
+            return (
+              <g
+                key={p.label + i}
+                tabIndex={0}
+                role="img"
+                aria-label={`${p.longLabel}: ${readout}`}
+                aria-describedby={active === i ? tipId : undefined}
+                className="chart__group"
+                onPointerEnter={() => setActive(i)}
+                onPointerMove={() => setActive(i)}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive((a) => (a === i ? null : a))}
+              >
+                {/* The whole period is the target, so the pointer never has to find a 2px line. */}
+                <rect
+                  className="chart__band"
+                  x={pad.left + band * i}
+                  y={pad.top}
+                  width={band}
+                  height={plotH + pad.bottom}
+                />
+                <text
+                  className={i === last ? "chart__x chart__x--now" : "chart__x"}
+                  x={x(i)}
+                  y={height - 8}
+                  textAnchor="middle"
+                >
+                  {p.label}
+                </text>
+              </g>
+            );
+          })}
         </svg>
       )}
       {shown && (
