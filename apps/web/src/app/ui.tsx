@@ -21,6 +21,10 @@ const PATHS = {
   plus: "M8 3v10M3 8h10",
   chevronRight: "M6 3.5L10.5 8 6 12.5",
   chevronDown: "M3.5 6L8 10.5 12.5 6",
+  chevronLeft: "M10 3.5L5.5 8 10 12.5",
+  message: "M2.5 3h11v8H7.5l-3 2.5V11h-2z",
+  upload: "M8 10.5v-8M4.5 6L8 2.5 11.5 6M2.5 10.5v3h11v-3",
+  file: "M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5",
   check: "M3 8.5l3.2 3.2L13 4.8",
   overview: "M2.5 2.5h4.5v6H2.5zM9 2.5h4.5v3.5H9zM9 8h4.5v5.5H9zM2.5 10.5h4.5v3H2.5z",
   customers:

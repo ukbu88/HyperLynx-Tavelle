@@ -3386,7 +3386,7 @@
   gap: var(--s-2) var(--s-4);
   min-height: var(--header-h);
   /* The bar spans the screen; what is in it lines up with the page below. */
-  padding: var(--s-2) max(clamp(16px, 4vw, 40px), calc((100% - 1120px) / 2 + 40px));
+  padding: var(--s-2) max(clamp(16px, 4vw, 40px), calc((100% - 840px) / 2 + 40px));
   border-bottom: 1px solid var(--line);
   background: var(--glass-strong);
   -webkit-backdrop-filter: var(--frost);
@@ -3430,7 +3430,7 @@
 
 .portal__main {
   width: 100%;
-  max-width: 1120px;
+  max-width: 840px;
   margin-inline: auto;
   padding: var(--s-7) clamp(16px, 4vw, 40px) var(--s-8);
 }
@@ -3440,35 +3440,235 @@
   outline-offset: 2px;
 }
 
-/* The customer's view. It lays itself out by its own width, so the same view
-   works full-screen in the portal and in the narrow staff preview panel. */
+/* The customer's view: one calm column, built for a phone first. It lays
+   itself out by its own width, so the same view works full-screen in the
+   portal and in the narrow staff preview panel. */
 .portal-home {
   container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-5);
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
 }
 
-.portal-home__grid,
-.portal-home__main,
-.portal-home__rail {
+/* The way back to Home from one of its screens. */
+.portal-home__back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-height: var(--hit);
+  margin: calc(-1 * var(--s-3)) 0 0 -3px;
+  padding: 0 var(--s-3) 0 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--t-quick) var(--ease-std);
+}
+
+.portal-home__back:hover {
+  color: var(--ink);
+}
+
+/* The title takes focus when the screen changes; that needs no ring. */
+.portal .portal-home__title:focus-visible {
+  outline: none;
+}
+
+.portal-home--screen > .frame {
+  animation: rise-in var(--t-base) var(--ease-out) both;
+}
+
+/* ——— Home: what needs the customer ——— */
+
+.needs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.need + .need {
+  border-top: 1px solid var(--line);
+}
+
+.need__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3) var(--s-4);
+  padding: var(--s-4) var(--s-5);
+}
+
+.need__stack {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s-5);
-  align-items: start;
+  gap: 2px;
+  flex: 1 1 220px;
   min-width: 0;
 }
 
-/* One column of sections reads better narrow than stretched across the screen. */
-.portal-home__grid:not(.portal-home__grid--split) {
-  max-width: 760px;
+.need__title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
-@container (min-width: 900px) {
-  .portal-home__grid--split {
-    grid-template-columns: minmax(0, 1fr) 320px;
-    gap: var(--s-6);
+.need__sub {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.need__body {
+  display: grid;
+  gap: var(--s-3);
+  padding: 0 var(--s-5) var(--s-5);
+  animation: rise-in var(--t-base) var(--ease-out) both;
+}
+
+.need__error {
+  margin: 0;
+  padding: 0 var(--s-5) var(--s-4);
+}
+
+.need--clear {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5);
+}
+
+.need--clear .step__mark {
+  margin-top: 0;
+}
+
+.portal-home__setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2) var(--s-5);
+  padding: var(--s-4) var(--s-5);
+  border-top: 1px solid var(--line);
+}
+
+.portal-home__setup .progress {
+  flex: 1 1 240px;
+}
+
+/* ——— Home: the direct links ——— */
+
+.plinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
+}
+
+@container (min-width: 620px) {
+  .plinks {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
+}
+
+.plink {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  min-height: 104px;
+  padding: var(--s-4);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  box-shadow: var(--panel-shadow);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--t-quick) var(--ease-std),
+    transform var(--t-quick) var(--ease-out);
+}
+
+.plink:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.plink:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.plink:disabled {
+  cursor: default;
+}
+
+.plink__icon {
+  width: 20px;
+  height: 20px;
+  margin-bottom: var(--s-2);
+  color: var(--ink-2);
+}
+
+.plink__label {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.plink__sub {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.plink__sub--alert {
+  color: var(--danger);
+}
+
+/* ——— Home: the latest word, and what has happened ——— */
+
+.portal-home__when {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.portal-home__update {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.portal-home__update + .link-btn {
+  margin-top: var(--s-3);
+}
+
+.portal-home__none--pad {
+  padding-bottom: var(--s-5);
+}
+
+.timeline--brief .timeline__item {
+  grid-template-columns: 5rem minmax(0, 1fr);
+  padding-block: var(--s-3);
+}
+
+.timeline--brief .timeline__body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  color: var(--ink-2);
 }
 
 .portal-home__block {

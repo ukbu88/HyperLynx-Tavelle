@@ -7,7 +7,7 @@ import { withNextParam } from "../lib/auth-redirect";
 import { useAmbient } from "../shell/Ambient";
 import { PageArrive } from "../shell/PageArrive";
 import { Splash } from "../shell/Splash";
-import { PortalHomeView } from "./PortalHomeView";
+import { PortalHomeView, asPortalScreen, type PortalScreen } from "./PortalHomeView";
 import { monogram } from "./ui";
 import "./app.css";
 
@@ -52,6 +52,16 @@ export function PortalPage() {
     setHome(null);
     void loadHome();
   }, [loadHome]);
+
+  // Each screen is in the address, so the phone's Back button returns to Home.
+  const screen = asPortalScreen(params.get("view"));
+  const showScreen = (next: PortalScreen) => {
+    const to = new URLSearchParams(params);
+    if (next === "home") to.delete("view");
+    else to.set("view", next);
+    setParams(to);
+    window.scrollTo(0, 0);
+  };
 
   if (isPending) return <Splash>Loading…</Splash>;
   if (!session?.user) return <Navigate to={withNextParam("/sign-in", "/portal")} replace />;
@@ -144,7 +154,13 @@ export function PortalPage() {
           </div>
         )}
         {home && (
-          <PortalHomeView home={home} accessId={account.accessId} onChanged={loadHome} />
+          <PortalHomeView
+            home={home}
+            accessId={account.accessId}
+            onChanged={loadHome}
+            screen={screen}
+            onScreen={showScreen}
+          />
         )}
         </PageArrive>
       </main>
