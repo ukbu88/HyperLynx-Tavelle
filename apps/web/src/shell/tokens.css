@@ -25,6 +25,9 @@
   --wash-strong: rgb(20 22 26 / 0.09); /* pressed, selected */
   --scrim: rgb(20 22 26 / 0.32); /* behind panels and dialogs */
   --glass: rgb(255 255 255 / 0.35); /* frosted chrome over the ambient layer */
+  /* The frost on every see-through surface: the same clear blur as the HyperLynx site's
+     top menu. Blur and a lift in saturation; the surface adds its own faint tint. */
+  --frost: blur(16px) saturate(1.45);
   --lane: rgb(20 22 26 / 0.04); /* a column that holds white cards: darker than the page, never lighter */
   --glass-strong: rgb(255 255 255 / 0.82);
   --glass-org: rgb(240 243 242 / 0.7);
@@ -132,6 +135,18 @@
     --hit: 44px;
     /* iOS zooms the page when a focused input is under 16px. */
     --fs-input: 1rem;
+  }
+}
+
+/* People who ask their device for less transparency get solid surfaces instead of frost. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --frost: none;
+    --glass: #f2f2ee;
+    --glass-strong: #fbfbfa;
+    --glass-org: #eef0ee;
+    --glass-platform: #e8e8e4;
+    --lane: #dfdfda;
   }
 }
 

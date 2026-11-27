@@ -57,8 +57,8 @@
   padding: var(--s-4) var(--s-3) var(--s-3);
   border-right: 1px solid var(--line);
   background: var(--glass);
-  backdrop-filter: blur(20px) saturate(1.15);
-  -webkit-backdrop-filter: blur(20px) saturate(1.15);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 .sidebar__top {
@@ -1839,8 +1839,8 @@
     padding: var(--safe-top) var(--s-3) 0 var(--s-1);
     border-bottom: 1px solid var(--line);
     background: var(--glass-strong);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: var(--frost);
+    backdrop-filter: var(--frost);
   }
 
   .topbar__name {
@@ -2505,8 +2505,8 @@
   padding: var(--s-2) max(clamp(16px, 4vw, 40px), calc((100% - 1120px) / 2 + 40px));
   border-bottom: 1px solid var(--line);
   background: var(--glass-strong);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 .portal__brand {
@@ -3336,7 +3336,10 @@
   max-width: 340px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+  /* Frosted, not see-through: the background layers soften behind a lane. */
   background: var(--lane);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   scroll-snap-align: start;
   transition:
     border-color var(--t-quick) var(--ease-std),
