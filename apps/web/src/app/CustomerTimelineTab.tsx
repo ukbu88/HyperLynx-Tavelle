@@ -132,6 +132,12 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return "A request was answered";
     case "requests.setStatus":
       return text("status") === "closed" ? "A request was closed" : "A request was reopened";
+    case "tasks.create":
+      return named("Task added", "title");
+    case "tasks.complete":
+      return named("Task done", "title");
+    case "tasks.reopen":
+      return named("Task reopened", "title");
     case "projects.finish":
       return named(
         text("ending") === "managed"
@@ -181,7 +187,11 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       );
     case "messages.turnInto":
       return named(
-        text("into") === "opportunity" ? "Message turned into an opportunity" : "Message turned into a project",
+        text("into") === "opportunity"
+          ? "Message turned into an opportunity"
+          : text("into") === "task"
+            ? "Message turned into a task"
+            : "Message turned into a project",
         "title",
       );
     default:

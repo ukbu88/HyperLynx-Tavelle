@@ -17,6 +17,7 @@ import {
 import type { BusinessTenantContext } from "../../env.js";
 import { newId } from "../../lib/ids.js";
 import { createProject } from "../projects/service.js";
+import { createTask } from "../tasks/service.js";
 import { createOpportunity, listPipelines } from "../sales/service.js";
 import { customerCanSeeFile, type CustomerScope } from "./onboarding.js";
 
@@ -241,6 +242,20 @@ export async function turnMessageInto(
     });
     if ("error" in made) return { error: made.error };
     linkedId = made.opportunity.id;
+  } else if (kind === "task") {
+    const made = await createTask(
+      db,
+      tenant,
+      {
+        title,
+        notes: message.body.length > title.length ? message.body.slice(0, 4000) : "",
+        customerId: message.clientId,
+      },
+      tenant.actorUserId,
+      { messageId: message.id },
+    );
+    if ("error" in made) return { error: made.error };
+    linkedId = made.found.task.id;
   } else {
     const made = await createProject(db, tenant, {
       customerId: message.clientId,

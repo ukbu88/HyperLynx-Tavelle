@@ -332,3 +332,17 @@ export {
   type LockInInput,
   type LockInResult,
 } from "./journey.js";
+
+export {
+  TaskOps,
+  TaskSchema,
+  TaskCreateInputSchema,
+  TaskUpdateInputSchema,
+  TASK_GROUPS,
+  parseQuickTask,
+  taskGroup,
+  type Task,
+  type TaskCreateInput,
+  type TaskUpdateInput,
+  type TaskGroup,
+} from "./tasks.js";

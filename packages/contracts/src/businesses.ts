@@ -44,8 +44,8 @@ export const MODULE_CATALOG = [
   {
     key: "tasks",
     name: "Tasks",
-    description: "Follow-ups and day-to-day work.",
-    status: "planned",
+    description: "What you and your team have to do, with due dates, on its own or for a customer.",
+    status: "available",
   },
   {
     key: "projects",

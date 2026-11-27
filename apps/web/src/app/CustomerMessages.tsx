@@ -39,6 +39,7 @@ export function MessagesTab({
   const canWrite = activeOrg.role !== "viewer";
   const hasSales = activeBusiness.modules.includes("sales");
   const hasProjects = activeBusiness.modules.includes("projects");
+  const hasTasks = activeBusiness.modules.includes("tasks");
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -77,7 +78,13 @@ export function MessagesTab({
       return notify(`The ${kind} wasn’t created. ${res.error}`, "error");
     }
     replace(res.data.message);
-    notify(kind === "opportunity" ? "Opportunity added to the pipeline" : "Project created, hidden from the customer for now");
+    notify(
+      kind === "opportunity"
+        ? "Opportunity added to the pipeline"
+        : kind === "task"
+          ? "Task added for you"
+          : "Project created, hidden from the customer for now",
+    );
   }
 
   // What the conversation has touched on, so a long thread can be narrowed to one subject.
@@ -157,6 +164,7 @@ export function MessagesTab({
                         customerId={customerId}
                         hasSales={hasSales}
                         hasProjects={hasProjects}
+                        hasTasks={hasTasks}
                         onRequest={(status) => void setRequest(m, status)}
                         onTurnInto={(kind) => void turnInto(m, kind)}
                       />
@@ -193,6 +201,7 @@ function MessageActions({
   customerId,
   hasSales,
   hasProjects,
+  hasTasks,
   onRequest,
   onTurnInto,
 }: {
@@ -201,6 +210,7 @@ function MessageActions({
   customerId: string;
   hasSales: boolean;
   hasProjects: boolean;
+  hasTasks: boolean;
   onRequest: (status: MessageRequestStatus | null) => void;
   onTurnInto: (kind: MessageLinkKind) => void;
 }) {
@@ -237,13 +247,24 @@ function MessageActions({
           to={
             message.linked.kind === "opportunity"
               ? `/app/customers/${customerId}?tab=sales`
-              : `/app/customers/${customerId}?tab=onboarding&show=projects`
+              : message.linked.kind === "task"
+                ? `/app/tasks?who=all&task=${message.linked.id}`
+                : `/app/customers/${customerId}?tab=onboarding&show=projects`
           }
         >
-          {message.linked.kind === "opportunity" ? "Open the opportunity" : "Open the project"}
+          {message.linked.kind === "opportunity"
+            ? "Open the opportunity"
+            : message.linked.kind === "task"
+              ? "Open the task"
+              : "Open the project"}
         </Link>
       ) : (
         <>
+          {hasTasks && (
+            <button type="button" className="link-btn link-btn--sm" disabled={busy} onClick={() => onTurnInto("task")}>
+              Make a task
+            </button>
+          )}
           {hasSales && (
             <button type="button" className="link-btn link-btn--sm" disabled={busy} onClick={() => onTurnInto("opportunity")}>
               Make an opportunity

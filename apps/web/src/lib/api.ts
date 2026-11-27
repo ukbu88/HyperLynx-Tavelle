@@ -33,6 +33,7 @@ import type {
   Project,
   ProjectStatus,
   Signoff,
+  Task,
   SignoffKind,
   WorkspaceNote,
 } from "@tavelle/contracts";
@@ -1095,4 +1096,37 @@ export function markFinalInvoiceDone(projectId: string) {
     method: "POST",
     body: "{}",
   });
+}
+
+/* ——— Tasks ——— */
+
+export type TaskInput = {
+  title?: string;
+  notes?: string;
+  dueDate?: string | null;
+  assigneeUserId?: string | null;
+  customerId?: string | null;
+  projectId?: string | null;
+  done?: boolean;
+};
+
+/** for "me" is mine and nobody's; leave it out for everyone's. */
+export function listTasks(filter: { for?: "me"; customerId?: string; done?: boolean } = {}) {
+  const qs = new URLSearchParams();
+  if (filter.for) qs.set("for", filter.for);
+  if (filter.customerId) qs.set("customerId", filter.customerId);
+  if (filter.done) qs.set("done", "1");
+  return api<{ op: string; tasks: Task[] }>(`/api/tasks?${qs}`);
+}
+
+export function createTask(input: TaskInput & { title: string }) {
+  return api<{ op: string; task: Task }>("/api/tasks", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateTask(id: string, input: TaskInput) {
+  return api<{ op: string; task: Task }>(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify(input) });
+}
+
+export function removeTask(id: string) {
+  return api<{ op: string; id: string }>(`/api/tasks/${id}`, { method: "DELETE" });
 }

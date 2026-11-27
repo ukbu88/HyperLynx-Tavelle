@@ -16,6 +16,7 @@ import { portalRoutes } from "./modules/portal/routes.js";
 import { salesRoutes } from "./modules/sales/routes.js";
 import { projectRoutes } from "./modules/projects/routes.js";
 import { financeRoutes } from "./modules/finance/routes.js";
+import { taskRoutes } from "./modules/tasks/routes.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -45,6 +46,7 @@ app.route("/api", portalRoutes);
 app.route("/api", salesRoutes);
 app.route("/api", projectRoutes);
 app.route("/api", financeRoutes);
+app.route("/api", taskRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {

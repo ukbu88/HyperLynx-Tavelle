@@ -2682,11 +2682,11 @@
   }
 
   .switcher__button {
-    max-width: 190px;
+    max-width: 150px;
   }
 
   .topnav__link {
-    padding-inline: 8px;
+    padding-inline: 5px;
     font-size: var(--fs-sm);
   }
 
@@ -5753,4 +5753,225 @@
   padding-left: var(--s-5);
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%231f7a4d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3C/svg%3E")
     no-repeat left 3px;
+}
+
+/* ——— Tasks ———
+   A list of things to do: a round box to tick, the task, and a quiet line of
+   when and for whom. Grouped by when it is due. */
+
+.tasks-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  margin-bottom: var(--s-4);
+}
+
+.tasks {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tasks__add {
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.quickadd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+
+.quickadd__field {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: var(--hit);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--t-quick) var(--ease-std);
+}
+
+.quickadd__field:focus-within {
+  border-color: var(--ink-2);
+}
+
+.quickadd__icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.quickadd__field input {
+  flex: 1;
+  min-width: 0;
+  min-height: calc(var(--hit) - 2px);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-input);
+  outline: none;
+}
+
+.quickadd__field input::placeholder {
+  color: var(--ink-3);
+}
+
+.quickadd__due {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.quickadd__error {
+  flex-basis: 100%;
+}
+
+.quickadd--compact .quickadd__field {
+  flex-basis: 180px;
+}
+
+.tasks__group {
+  padding: var(--s-3) 0 var(--s-2);
+}
+
+.tasks__group + .tasks__group {
+  border-top: 1px solid var(--line);
+}
+
+.tasks__heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-2) var(--s-5) var(--s-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.tasks__heading--late {
+  color: var(--danger);
+}
+
+.tasks__count {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.tasks__done-toggle {
+  margin: 0 var(--s-5);
+}
+
+.tasklist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-1);
+  padding: 0 var(--s-3);
+}
+
+.task__check {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: color var(--t-quick) var(--ease-std);
+}
+
+.task__check svg {
+  width: 20px;
+  height: 20px;
+}
+
+.task__check:hover {
+  color: var(--ink);
+}
+
+.task--done .task__check {
+  color: var(--ok);
+}
+
+.task__main {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--hit);
+  padding: var(--s-3) var(--s-2) var(--s-3) 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task__title {
+  overflow-wrap: anywhere;
+}
+
+.task--done .task__title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.task__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s-3);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.task__meta:empty {
+  display: none;
+}
+
+.task__due--late {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.task__has-notes {
+  color: var(--ink-3);
+}
+
+@media (hover: hover) {
+  .task__main:hover .task__title {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.tasklist--card .task {
+  padding: 0 var(--s-2);
+}
+
+.factcard__add {
+  padding: var(--s-3) var(--s-4) var(--s-4);
+  border-top: 1px solid var(--line);
+}
+
+.form__actions-end {
+  margin-left: auto;
 }

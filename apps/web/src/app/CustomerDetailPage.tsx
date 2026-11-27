@@ -17,6 +17,7 @@ import { CustomerSalesTab } from "./SalesPages";
 import { CustomerPortalTab } from "./CustomerPortalTab";
 import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
+import { CustomerTasksCard } from "./TasksPages";
 import { CustomerMoneyCard } from "./FinancePages";
 import { BillingSection } from "./CustomerBilling";
 import { JourneyStrip, LockInPanel } from "./CustomerJourney";
@@ -268,6 +269,7 @@ export function CustomerDetailPage() {
             error={contactsError}
             onOpenContacts={() => setParams({ tab: "contacts" }, { replace: true })}
           />
+          {activeBusiness.modules.includes("tasks") && <CustomerTasksCard customerId={customer.id} refresh={currentTab ?? "notes"} />}
           {showMoney && <CustomerMoneyCard customerId={customer.id} />}
         </aside>
 

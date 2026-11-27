@@ -22,6 +22,7 @@ describe("resolveInitialModules", () => {
     expect(resolveInitialModules(input({ name: "A", kind: "service" }))).toEqual([
       "crm",
       "sales",
+      "tasks",
       "projects",
       "portal",
       "financials",
@@ -29,6 +30,7 @@ describe("resolveInitialModules", () => {
     expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual([
       "crm",
       "sales",
+      "tasks",
       "financials",
     ]);
   });
@@ -37,7 +39,7 @@ describe("resolveInitialModules", () => {
     expect(resolveInitialModules(input({ name: "A", modules: [] }))).toEqual([]);
     expect(
       resolveInitialModules(input({ name: "A", modules: ["crm", "crm", "tasks", "made-up"] })),
-    ).toEqual(["crm"]);
+    ).toEqual(["crm", "tasks"]);
   });
 });
 

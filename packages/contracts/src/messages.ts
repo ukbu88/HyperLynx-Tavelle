@@ -31,7 +31,7 @@ export const MessageAboutKindSchema = z.enum(["project", "signoff"]);
 export type MessageAboutKind = z.infer<typeof MessageAboutKindSchema>;
 
 /** What staff can turn a message into. */
-export const MessageLinkKindSchema = z.enum(["opportunity", "project"]);
+export const MessageLinkKindSchema = z.enum(["opportunity", "project", "task"]);
 export type MessageLinkKind = z.infer<typeof MessageLinkKindSchema>;
 
 const MessageFileSchema = z.object({ id: z.string(), name: z.string(), size: z.number() });

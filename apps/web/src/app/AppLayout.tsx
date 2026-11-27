@@ -117,6 +117,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
   }
   return [
     { to: "/app", label: "Overview", icon: "overview", end: true },
+    ...(business?.modules.includes("tasks")
+      ? [{ to: "/app/tasks", label: "Tasks", icon: "tasks" as const }]
+      : []),
     ...(business?.modules.includes("crm")
       ? [{ to: "/app/customers", label: "Customers", icon: "customers" as const }]
       : []),
@@ -360,7 +363,10 @@ export function AppLayout() {
   const openCustomer = /^\/app\/customers\/([^/?#]+)/.exec(location.pathname)?.[1];
   const forCustomer = openCustomer ? `&customer=${encodeURIComponent(openCustomer)}` : "";
   const modules = env === "business" ? (activeBusiness?.modules ?? []) : [];
-  const newItems = modules.includes("crm")
+  const newItems = [
+    ...(modules.includes("tasks") ? [{ label: "New task", to: `/app/tasks?new=1${forCustomer}` }] : []),
+  ];
+  newItems.push(...(modules.includes("crm")
     ? [
         { label: "New lead", to: "/app/customers?new=lead" },
         { label: "New customer", to: "/app/customers?new=1" },
@@ -371,7 +377,7 @@ export function AppLayout() {
           ? [{ label: "New project", to: `/app/projects?new=1${forCustomer}` }]
           : []),
       ]
-    : [];
+    : []));
   if (canManage && modules.includes("financials")) {
     newItems.push({ label: "New money entry", to: "/app/finance?new=1" });
   }

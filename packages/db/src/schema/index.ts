@@ -40,4 +40,5 @@ export {
 } from "./portal.js";
 export { pipelines, pipelineStages, opportunities } from "./sales.js";
 export { projects } from "./projects.js";
+export { tasks } from "./tasks.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";

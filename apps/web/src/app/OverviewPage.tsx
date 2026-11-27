@@ -11,6 +11,7 @@ import {
   type Opportunity,
   type Pipeline,
   type Project,
+  type Task,
 } from "@tavelle/contracts";
 import {
   getFinanceSummary,
@@ -20,6 +21,7 @@ import {
   listOpportunities,
   listPipelines,
   listProjects,
+  listTasks,
   type OpenRequest,
   type WaitingDeposit,
   type WaitingFinal,
@@ -112,6 +114,7 @@ export function OverviewPage() {
   const hasPortal = hasCustomers && modules.includes("portal");
   const hasSales = hasCustomers && modules.includes("sales");
   const hasProjects = hasCustomers && modules.includes("projects");
+  const hasTasks = modules.includes("tasks");
   const hasMoney = canManage && modules.includes("financials");
   const today = todayIso();
 
@@ -121,6 +124,7 @@ export function OverviewPage() {
   const [opps, setOpps] = useState<Opportunity[] | null>(null);
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [money, setMoney] = useState<FinanceSummary | null>(null);
   const [period, setPeriod] = useState<Period>(6);
   const [waitView, setWaitView] = useState<"you" | "customers">("you");
@@ -156,6 +160,17 @@ export function OverviewPage() {
       cancelled = true;
     };
   }, [hasSales]);
+
+  useEffect(() => {
+    if (!hasTasks) return;
+    let cancelled = false;
+    void listTasks({ for: "me" }).then((res) => {
+      if (!cancelled && res.ok) setTasks(res.data.tasks);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasTasks]);
 
   useEffect(() => {
     if (!hasProjects) return;
@@ -254,6 +269,17 @@ export function OverviewPage() {
 
   /* ——— Waiting ——— */
   const onYou: WaitRow[] = [
+    // Your own tasks that are due now come first: they're the ones nobody else will do.
+    ...tasks
+      .filter((t) => !t.done && t.dueDate && t.dueDate <= today)
+      .map((t) => ({
+        key: `task-${t.id}`,
+        tag: t.dueDate! < today ? "Task overdue" : "Task due today",
+        title: t.title,
+        sub: t.customerName ?? "Your task",
+        when: t.dueDate! < today ? formatDay(t.dueDate!) : "Today",
+        to: `/app/tasks?task=${t.id}`,
+      })),
     ...requests.map((r) => ({
       key: `req-${r.id}`,
       tag: "Reply needed",
@@ -351,6 +377,18 @@ export function OverviewPage() {
   const horizon = addDays(today, 14);
   const soon = (date: string | null): date is string => Boolean(date && date > today && date <= horizon);
   const comingUp: SoonRow[] = [
+    ...tasks
+      .filter((t) => !t.done && soon(t.dueDate))
+      .map((t) => ({
+        key: `task-${t.id}`,
+        tag: "Task",
+        title: t.title,
+        sub: t.customerName ?? "Your task",
+        date: t.dueDate!,
+        late: false,
+        when: "",
+        to: `/app/tasks?task=${t.id}`,
+      })),
     ...(projects ?? [])
       .filter((p) => p.status !== "done" && (p.dueDate === today || soon(p.dueDate)))
       .map((p) => ({

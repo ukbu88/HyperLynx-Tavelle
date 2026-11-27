@@ -904,13 +904,12 @@ portalRoutes.post("/messages/:id/turn-into", async (c) => {
   if ("status" in guard) return c.json(guard.body, guard.status);
   const parsed = MessageTurnIntoInputSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
-  const needs = parsed.data.kind === "opportunity" ? "sales" : "projects";
-  if (!hasModule(guard.tenant, needs)) {
+  const needs = { opportunity: "sales", project: "projects", task: "tasks" } as const;
+  const named = { sales: "Sales", projects: "Projects", tasks: "Tasks" } as const;
+  const module = needs[parsed.data.kind];
+  if (!hasModule(guard.tenant, module)) {
     return c.json(
-      {
-        error: "module_disabled",
-        message: `${needs === "sales" ? "Sales" : "Projects"} is turned off for this business.`,
-      },
+      { error: "module_disabled", message: `${named[module]} is turned off for this business.` },
       403,
     );
   }
