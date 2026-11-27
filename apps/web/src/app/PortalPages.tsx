@@ -5,6 +5,7 @@ import { authClient } from "../lib/auth-client";
 import { acceptPortalInvite, fetchPortalHome, fetchPortalMe } from "../lib/api";
 import { withNextParam } from "../lib/auth-redirect";
 import { useAmbient } from "../shell/Ambient";
+import { PageArrive } from "../shell/PageArrive";
 import { Splash } from "../shell/Splash";
 import { PortalHomeView } from "./PortalHomeView";
 import { monogram } from "./ui";
@@ -126,6 +127,8 @@ export function PortalPage() {
         </div>
       </header>
       <main className="portal__main">
+        {/* The account waits for its data, then its pieces come forward together. */}
+        <PageArrive key={account.accessId}>
         {error && (
           <div className="frame">
             <div className="frame__state">
@@ -143,6 +146,7 @@ export function PortalPage() {
         {home && (
           <PortalHomeView home={home} accessId={account.accessId} onChanged={loadHome} />
         )}
+        </PageArrive>
       </main>
     </div>
   );
