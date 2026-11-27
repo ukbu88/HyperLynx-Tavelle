@@ -192,3 +192,23 @@ export {
   type OpportunitiesCreateInput,
   type OpportunitiesUpdateInput,
 } from "./sales.js";
+
+export {
+  ProjectOps,
+  DEFAULT_PROJECT_STAGES,
+  MAX_PROJECT_STAGES,
+  ProjectStatusSchema,
+  ProjectStageSchema,
+  StageStateSchema,
+  ProjectSchema,
+  ProjectsCreateInputSchema,
+  ProjectsUpdateInputSchema,
+  stageStates,
+  projectProgress,
+  type ProjectStatus,
+  type ProjectStage,
+  type StageState,
+  type Project,
+  type ProjectsCreateInput,
+  type ProjectsUpdateInput,
+} from "./projects.js";

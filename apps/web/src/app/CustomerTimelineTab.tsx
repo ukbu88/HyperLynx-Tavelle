@@ -81,6 +81,22 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return named("Opportunity reopened", "title");
     case "opportunities.update":
       return named("Opportunity updated", "title");
+    case "projects.create":
+      return named("Project started");
+    case "projects.moveStage":
+      return `${text("name") || "Project"} moved to ${text("to") || "a new stage"}`;
+    case "projects.setStatus":
+      return `${text("name") || "Project"} ${
+        text("status") === "done"
+          ? "finished"
+          : text("status") === "on_hold"
+            ? "put on hold"
+            : "back in progress"
+      }`;
+    case "projects.update":
+      return named("Project updated");
+    case "projects.remove":
+      return named("Project removed");
     case "files.staffUpload":
       return text("fileName")
         ? `File added: ${text("fileName")}${m.shared === true ? " (shared with customer)" : ""}`

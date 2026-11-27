@@ -36,3 +36,4 @@ export {
   onboardingTemplates,
 } from "./portal.js";
 export { pipelines, pipelineStages, opportunities } from "./sales.js";
+export { projects } from "./projects.js";

@@ -19,6 +19,7 @@ import {
   listSteps,
 } from "./onboarding.js";
 import { listSignoffs, serializeSignoffForCustomer } from "./signoffs.js";
+import { listProjectsForCustomer, serializeProjectForCustomer } from "../projects/service.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -236,6 +237,20 @@ export async function removeAccess(
   return row;
 }
 
+async function moduleEnabled(db: TavelleDb, businessId: string, moduleKey: string) {
+  const row = await db
+    .select({ enabled: businessModuleConfig.enabled })
+    .from(businessModuleConfig)
+    .where(
+      and(
+        eq(businessModuleConfig.businessId, businessId),
+        eq(businessModuleConfig.moduleKey, moduleKey),
+      ),
+    )
+    .get();
+  return row?.enabled === true;
+}
+
 /**
  * The one place that decides what a customer can see. Used by the portal itself
  * and by the staff preview, so the preview can never drift from the truth.
@@ -268,7 +283,10 @@ export async function buildPortalHome(
   const settings = await getPortalSettings(db, scope.orgId, scope.businessId);
   const show = settings.sections;
 
-  const [people, updates, checklist, requests, signoffs] = await Promise.all([
+  // Projects need both the portal section and the Projects feature itself.
+  const projectsOn = show.projects && (await moduleEnabled(db, scope.businessId, "projects"));
+
+  const [people, updates, checklist, requests, signoffs, projectRows] = await Promise.all([
     show.people
       ? db
           .select()
@@ -296,6 +314,7 @@ export async function buildPortalHome(
     show.onboarding || show.documents ? listSteps(db, scope) : null,
     show.requests ? listRequests(db, scope) : null,
     show.approvals ? listSignoffs(db, scope, { forCustomer: true }) : null,
+    projectsOn ? listProjectsForCustomer(db, scope) : null,
   ]);
 
   const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
@@ -328,6 +347,7 @@ export async function buildPortalHome(
             })),
           }
         : null,
+    projects: projectRows ? projectRows.map(serializeProjectForCustomer) : null,
     approvals: signoffs
       ? signoffs.rows.map((r) => serializeSignoffForCustomer(r, signoffs.files))
       : null,

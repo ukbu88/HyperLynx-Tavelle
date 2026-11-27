@@ -15,6 +15,7 @@ import { TimelineTab } from "./CustomerTimelineTab";
 import { CustomerSalesTab } from "./SalesPages";
 import { CustomerPortalTab } from "./CustomerPortalTab";
 import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
+import { CustomerProjectsSection } from "./ProjectsPages";
 import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
@@ -51,6 +52,7 @@ export function CustomerDetailPage() {
   const [params, setParams] = useSearchParams();
   const hasPortal = activeBusiness.modules.includes("portal");
   const hasSales = activeBusiness.modules.includes("sales");
+  const hasProjects = activeBusiness.modules.includes("projects");
   const tabs: Tab[] = [
     "notes",
     "contacts",
@@ -62,6 +64,9 @@ export function CustomerDetailPage() {
   const requested = params.get("tab");
   const wanted = (requested === "requests" ? "portal" : requested) as Tab | null;
   const tab: Tab = wanted && tabs.includes(wanted) ? wanted : "notes";
+  // With Projects on, the Onboarding tab becomes Work: the checklist and the projects.
+  const workView: "onboarding" | "projects" =
+    hasProjects && params.get("show") === "projects" ? "projects" : "onboarding";
   const portalView: PortalView =
     PORTAL_VIEWS.find((v) => v.key === params.get("show"))?.key ?? "requests";
   const [customer, setCustomer] = useState<Customer | null>(null);
@@ -237,7 +242,7 @@ export function CustomerDetailPage() {
                 className={tab === t ? "tab tab--active" : "tab"}
                 onClick={() => setParams(t === "notes" ? {} : { tab: t }, { replace: true })}
               >
-                {TAB_LABEL[t]}
+                {t === "onboarding" && hasProjects ? "Work" : TAB_LABEL[t]}
                 {counts[t] !== undefined && (t !== "portal" || counts[t] !== 0) && (
                   <span className={t === "portal" ? "tab__count tab__count--alert" : "tab__count"}>
                     {counts[t]}
@@ -266,11 +271,43 @@ export function CustomerDetailPage() {
               />
             )}
             {tab === "onboarding" && (
-              <OnboardingTab
-                customerId={customer.id}
-                customerName={customer.name}
-                portalOn={hasPortal}
-              />
+              <div className="stack">
+                {hasProjects && (
+                  <div className="views views--inline" role="group" aria-label="Work sections">
+                    {(["onboarding", "projects"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        aria-pressed={workView === v}
+                        className={workView === v ? "view view--active" : "view"}
+                        onClick={() =>
+                          setParams(
+                            v === "onboarding"
+                              ? { tab: "onboarding" }
+                              : { tab: "onboarding", show: v },
+                            { replace: true },
+                          )
+                        }
+                      >
+                        {v === "onboarding" ? "Onboarding" : "Projects"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {workView === "onboarding" && (
+                  <OnboardingTab
+                    customerId={customer.id}
+                    customerName={customer.name}
+                    portalOn={hasPortal}
+                  />
+                )}
+                {workView === "projects" && (
+                  <CustomerProjectsSection
+                    customerId={customer.id}
+                    customerName={customer.name}
+                  />
+                )}
+              </div>
             )}
             {tab === "sales" && (
               <CustomerSalesTab

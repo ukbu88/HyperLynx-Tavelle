@@ -22,6 +22,7 @@ describe("resolveInitialModules", () => {
     expect(resolveInitialModules(input({ name: "A", kind: "service" }))).toEqual([
       "crm",
       "sales",
+      "projects",
       "portal",
     ]);
     expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual([

@@ -50,8 +50,8 @@ export const MODULE_CATALOG = [
   {
     key: "projects",
     name: "Projects",
-    description: "Delivery, milestones and deadlines.",
-    status: "planned",
+    description: "Work you’re delivering, its stages and due dates.",
+    status: "available",
   },
   {
     key: "documents",

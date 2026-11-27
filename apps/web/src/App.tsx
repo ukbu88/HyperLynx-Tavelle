@@ -11,6 +11,7 @@ import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage"
 import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
 import { Ambient } from "./shell/Ambient";
 import { PipelinePage } from "./app/SalesPages";
+import { ProjectsPage } from "./app/ProjectsPages";
 import {
   OrgBusinessesPage,
   OrgOverviewPage,
@@ -45,6 +46,9 @@ export function App() {
               <Route path="customers/:id" element={<CustomerDetailPage />} />
               <Route element={<ModuleGate module="sales" name="Sales pipeline" />}>
                 <Route path="pipeline" element={<PipelinePage />} />
+              </Route>
+              <Route element={<ModuleGate module="projects" name="Projects" />}>
+                <Route path="projects" element={<ProjectsPage />} />
               </Route>
             </Route>
             <Route path="settings" element={<SettingsPage />} />

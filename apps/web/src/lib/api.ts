@@ -19,6 +19,8 @@ import type {
   PortalHome,
   PortalMe,
   PortalSettings,
+  Project,
+  ProjectStatus,
   Signoff,
   SignoffKind,
   WorkspaceNote,
@@ -697,4 +699,47 @@ export function listOpportunityHistory(id: string) {
   return api<{ op: string; history: CustomerActivityItem[] }>(
     `/api/opportunities/${id}/history`,
   );
+}
+
+/* ——— Projects ——— */
+
+export function listProjects(filter: { customerId?: string } = {}) {
+  const qs = filter.customerId ? `?customerId=${encodeURIComponent(filter.customerId)}` : "";
+  return api<{ op: string; projects: Project[] }>(`/api/projects${qs}`);
+}
+
+export function createProject(input: {
+  customerId: string;
+  name: string;
+  summary?: string | null;
+  dueDate?: string | null;
+  customerVisible?: boolean;
+  stages?: string[];
+}) {
+  return api<{ op: string; project: Project }>("/api/projects", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateProject(
+  id: string,
+  input: {
+    name?: string;
+    summary?: string | null;
+    dueDate?: string | null;
+    customerVisible?: boolean;
+    status?: ProjectStatus;
+    currentStageId?: string;
+    stages?: { id?: string; name: string }[];
+  },
+) {
+  return api<{ op: string; project: Project }>(`/api/projects/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function removeProject(id: string) {
+  return api<{ op: string; id: string }>(`/api/projects/${id}`, { method: "DELETE" });
 }

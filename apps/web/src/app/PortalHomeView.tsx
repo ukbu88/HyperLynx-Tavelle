@@ -9,6 +9,8 @@ import {
   uploadPortalFile,
 } from "../lib/api";
 import { linkHost } from "./CustomerSignoffs";
+import { StageTrack } from "./ProjectsPages";
+import { formatDay } from "./SalesPages";
 import { Icon, Progress, formatBytes, formatDateTime } from "./ui";
 
 type Step = NonNullable<PortalHome["onboarding"]>["steps"][number];
@@ -36,8 +38,13 @@ export function PortalHomeView({
   const hasPeople = Boolean(home.contacts && home.contacts.length > 0);
   const approvals = home.approvals ?? [];
   const waiting = approvals.filter((a) => a.status === "pending").length;
+  const projects = home.projects ?? [];
   const hasMain =
-    hasSteps || approvals.length > 0 || Boolean(home.updates) || Boolean(home.requests);
+    hasSteps ||
+    projects.length > 0 ||
+    approvals.length > 0 ||
+    Boolean(home.updates) ||
+    Boolean(home.requests);
   const hasRail = hasFiles || hasPeople;
 
   const people = hasPeople && home.contacts && (
@@ -110,6 +117,33 @@ export function PortalHomeView({
     </section>
   );
 
+  // Anything waiting on them comes first; once answered, it sits under the projects.
+  const approvalsCard = approvals.length > 0 && (
+    <section className="frame" aria-labelledby="portal-approvals">
+      <div className="frame__head">
+        <h2 id="portal-approvals" className="frame__title">
+          For you to approve or sign
+        </h2>
+        {waiting > 0 && (
+          <span className="tag signoff-status--pending">
+            {waiting} waiting on you
+          </span>
+        )}
+      </div>
+      <ul className="requests">
+        {approvals.map((a) => (
+          <PortalApproval
+            key={a.id}
+            item={a}
+            accessId={accessId}
+            onChanged={onChanged}
+            business={business}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+
   return (
     <div className="portal-home">
       <header className="portal-home__head">
@@ -128,31 +162,33 @@ export function PortalHomeView({
         {hasMain && (
           <div className="portal-home__main">
             {home.welcome && <p className="portal-home__welcome">{home.welcome}</p>}
-            {approvals.length > 0 && (
-              <section className="frame" aria-labelledby="portal-approvals">
+            {waiting > 0 && approvalsCard}
+
+            {projects.map((p) => (
+              <section key={p.id} className="frame" aria-label={p.name}>
                 <div className="frame__head">
-                  <h2 id="portal-approvals" className="frame__title">
-                    For you to approve or sign
-                  </h2>
-                  {waiting > 0 && (
-                    <span className="tag signoff-status--pending">
-                      {waiting} waiting on you
-                    </span>
+                  <h2 className="frame__title">{p.name}</h2>
+                  <span
+                    className={`tag project-status--${p.status}`}
+                  >
+                    {p.status === "done"
+                      ? "Finished"
+                      : p.status === "on_hold"
+                        ? "On hold"
+                        : "In progress"}
+                  </span>
+                </div>
+                <div className="projectcard">
+                  {p.summary && <p className="projectcard__summary">{p.summary}</p>}
+                  <StageTrack stages={p.stages} />
+                  {p.dueDate && p.status !== "done" && (
+                    <p className="projectcard__due">Due {formatDay(p.dueDate)}</p>
                   )}
                 </div>
-                <ul className="requests">
-                  {approvals.map((a) => (
-                    <PortalApproval
-                      key={a.id}
-                      item={a}
-                      accessId={accessId}
-                      onChanged={onChanged}
-                      business={business}
-                    />
-                  ))}
-                </ul>
               </section>
-            )}
+            ))}
+
+            {waiting === 0 && approvalsCard}
 
             {hasSteps && home.onboarding && (
               <section className="frame" aria-labelledby="portal-steps">

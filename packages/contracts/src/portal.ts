@@ -298,6 +298,7 @@ export function signoffResponseError(
 
 export const PORTAL_SECTIONS = [
   { key: "onboarding", name: "Checklist", description: "Steps and progress, including anything you’ve asked them for." },
+  { key: "projects", name: "Projects", description: "Where each project is up to. Needs the Projects feature." },
   { key: "approvals", name: "Approvals", description: "Things you’ve sent them to approve or sign." },
   { key: "updates", name: "Updates", description: "Notes you’ve chosen to share." },
   { key: "requests", name: "Requests", description: "Lets them ask you for an update and see your reply." },
@@ -312,6 +313,7 @@ export const PortalSettingsSchema = z.object({
   sections: z
     .object({
       onboarding: z.boolean().default(true),
+      projects: z.boolean().default(true),
       approvals: z.boolean().default(true),
       updates: z.boolean().default(true),
       requests: z.boolean().default(true),
@@ -320,6 +322,7 @@ export const PortalSettingsSchema = z.object({
     })
     .default({
       onboarding: true,
+      projects: true,
       approvals: true,
       updates: true,
       requests: true,
@@ -359,6 +362,21 @@ export const PortalHomeSchema = z.object({
         }),
       ),
     })
+    .nullable(),
+  /** Projects marked visible to the customer. Null when switched off or the feature is off. */
+  projects: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        summary: z.string().nullable(),
+        status: z.enum(["active", "on_hold", "done"]),
+        dueDate: z.string().nullable(),
+        stages: z.array(
+          z.object({ name: z.string(), state: z.enum(["done", "current", "upcoming"]) }),
+        ),
+      }),
+    )
     .nullable(),
   /** Withdrawn requests are left out. No signer IP or file hash: that evidence is staff-only. */
   approvals: z

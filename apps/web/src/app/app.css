@@ -980,6 +980,212 @@
   gap: var(--s-2);
 }
 
+/* ——— Projects: where the work is up to ——— */
+
+/* One segment per stage. The names sit under the bar when there is room for them. */
+.track {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--s-3);
+}
+
+.track__summary {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.track__stages {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track__stage {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.track__bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+}
+
+.track__stage--done .track__bar {
+  background: var(--ink);
+}
+
+.track__stage--current .track__bar {
+  background: var(--signal);
+}
+
+.track__stage--done,
+.track__stage--current {
+  color: var(--ink-2);
+}
+
+.track__stage--current .track__name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.track__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Too narrow for names under every segment: the summary line above says where it is. */
+@container (max-width: 419.98px) {
+  .track__name {
+    display: none;
+  }
+}
+
+.projectcard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+
+.projectcard__summary,
+.projectcard__due {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.projectcard__summary {
+  max-width: 72ch;
+  white-space: pre-wrap;
+}
+
+.projectcard__due {
+  font-size: var(--fs-sm);
+}
+
+.projectcard__meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2);
+}
+
+.project-status--active {
+  border-color: transparent;
+  background: var(--signal-bg);
+  color: var(--signal-ink);
+}
+
+.project-status--done {
+  border-color: transparent;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+}
+
+.project-status--on_hold {
+  color: var(--ink-2);
+}
+
+/* The stage column of the projects table: where it is, over a thin progress line. */
+.stagecell {
+  display: grid;
+  gap: 6px;
+  min-width: 150px;
+}
+
+.stagecell__track {
+  display: block;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--wash-strong);
+  overflow: hidden;
+}
+
+.stagecell__track > span {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+}
+
+/* The staff panel: every stage with a way to move the project to it. */
+.stagelist {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.stagelist__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 48px;
+  padding: var(--s-2) var(--s-3);
+}
+
+.stagelist__row + .stagelist__row {
+  border-top: 1px solid var(--line);
+}
+
+.stagelist__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  color: var(--on-ink);
+}
+
+.stagelist__row--done .stagelist__mark {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.stagelist__row--current .stagelist__mark {
+  border-color: var(--signal);
+  box-shadow: inset 0 0 0 4px var(--surface), inset 0 0 0 10px var(--signal);
+}
+
+.stagelist__name {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stagelist__row--done .stagelist__name {
+  color: var(--ink-2);
+}
+
+.stagelist__row--current .stagelist__name {
+  font-weight: 600;
+}
+
+.project-heading {
+  margin: 0;
+}
+
+.form__actions-end {
+  margin-left: auto;
+}
+
 /* ——— Approvals, signatures and files ——— */
 
 .signoff__attached {

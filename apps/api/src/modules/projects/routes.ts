@@ -1,0 +1,159 @@
+import { Hono } from "hono";
+import {
+  ProjectOps,
+  ProjectSchema,
+  ProjectsCreateInputSchema,
+  ProjectsUpdateInputSchema,
+} from "@tavelle/contracts";
+import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
+import { requireSessionUser } from "../../middleware/session.js";
+import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import { recordActivity } from "../activity/service.js";
+import { getDb } from "../orgs/service.js";
+import { can, type Permission } from "../permissions/can.js";
+import {
+  createProject,
+  getProject,
+  listProjects,
+  removeProject,
+  serializeProject,
+  updateProject,
+} from "./service.js";
+
+export const projectRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
+
+type Guard =
+  | { tenant: BusinessTenantContext }
+  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
+
+/** Session + active business + Customers and Projects on + role permission. */
+function guard(
+  c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
+  permission: Permission,
+): Guard {
+  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
+  if (!hasModule(tenant, "crm") || !hasModule(tenant, "projects")) {
+    return {
+      status: 403,
+      body: { error: "module_disabled", message: "Projects is turned off for this business." },
+    };
+  }
+  if (!can(tenant.role, permission)) return { status: 403, body: { error: "forbidden" } };
+  return { tenant };
+}
+
+/** Domain op: projects.list — all of the business's projects, or one customer's with ?customerId= */
+projectRoutes.get("/projects", async (c) => {
+  const g = guard(c, "client:read");
+  if ("status" in g) return c.json(g.body, g.status);
+  const rows = await listProjects(getDb(c.env), g.tenant, {
+    customerId: c.req.query("customerId") || undefined,
+  });
+  return c.json({
+    op: ProjectOps.list,
+    projects: rows.map((r) => ProjectSchema.parse(serializeProject(r.project, r.customerName))),
+  });
+});
+
+/** Domain op: projects.create */
+projectRoutes.post("/projects", async (c) => {
+  const g = guard(c, "client:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ProjectsCreateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const result = await createProject(db, g.tenant, parsed.data);
+  if ("error" in result) {
+    return c.json({ error: result.error, message: "That customer isn’t in this business." }, 400);
+  }
+  await recordActivity(db, g.tenant, {
+    action: ProjectOps.create,
+    entityType: "project",
+    entityId: result.project.id,
+    metadata: { clientId: result.project.clientId, name: result.project.name },
+  });
+  return c.json(
+    {
+      op: ProjectOps.create,
+      project: ProjectSchema.parse(serializeProject(result.project, result.customerName)),
+    },
+    201,
+  );
+});
+
+/** Domain ops: projects.update / projects.moveStage / projects.setStatus */
+projectRoutes.patch("/projects/:id", async (c) => {
+  const g = guard(c, "client:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ProjectsUpdateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const found = await getProject(db, g.tenant, c.req.param("id"));
+  if (!found) return c.json({ error: "not_found" }, 404);
+  const result = await updateProject(db, found.project, parsed.data);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "One of those stages isn’t part of this project." },
+      400,
+    );
+  }
+  const base = { clientId: result.project.clientId, name: result.project.name };
+  // One timeline line per kind of change, so the history reads as what happened.
+  if (result.movedTo) {
+    await recordActivity(db, g.tenant, {
+      action: ProjectOps.moveStage,
+      entityType: "project",
+      entityId: result.project.id,
+      metadata: { ...base, to: result.movedTo },
+    });
+  }
+  if (result.statusChanged) {
+    await recordActivity(db, g.tenant, {
+      action: ProjectOps.setStatus,
+      entityType: "project",
+      entityId: result.project.id,
+      metadata: { ...base, status: result.project.status },
+    });
+  }
+  if (!result.movedTo && !result.statusChanged) {
+    await recordActivity(db, g.tenant, {
+      action: ProjectOps.update,
+      entityType: "project",
+      entityId: result.project.id,
+      metadata: base,
+    });
+  }
+  return c.json({
+    op: ProjectOps.update,
+    project: ProjectSchema.parse(serializeProject(result.project, found.customerName)),
+  });
+});
+
+/** Domain op: projects.remove */
+projectRoutes.delete("/projects/:id", async (c) => {
+  const g = guard(c, "client:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  const db = getDb(c.env);
+  const found = await getProject(db, g.tenant, c.req.param("id"));
+  if (!found) return c.json({ error: "not_found" }, 404);
+  await removeProject(db, found.project);
+  await recordActivity(db, g.tenant, {
+    action: ProjectOps.remove,
+    entityType: "project",
+    entityId: found.project.id,
+    metadata: { clientId: found.project.clientId, name: found.project.name },
+  });
+  return c.json({ op: ProjectOps.remove, id: found.project.id });
+});
