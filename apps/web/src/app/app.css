@@ -3336,7 +3336,7 @@
   max-width: 340px;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--glass-strong);
+  background: var(--lane);
   scroll-snap-align: start;
   transition:
     border-color var(--t-quick) var(--ease-std),
@@ -3345,7 +3345,7 @@
 
 .column--over {
   border-color: var(--ink);
-  background: var(--surface);
+  background: var(--wash-strong);
 }
 
 .column__head {
