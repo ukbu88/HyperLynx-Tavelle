@@ -34,6 +34,7 @@ describe("portal home contract", () => {
       "contacts",
       "customer",
       "documents",
+      "happenings",
       "messages",
       "onboarding",
       "projects",

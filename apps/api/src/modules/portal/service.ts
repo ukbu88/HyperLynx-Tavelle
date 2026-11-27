@@ -18,8 +18,14 @@ import {
   listSteps,
 } from "./onboarding.js";
 import { buildBilling } from "./billing.js";
+import { projectHappenings } from "./notify.js";
 import { listMessages, serializeMessageForCustomer } from "./messages.js";
-import { listSignoffs, serializeSignoffForCustomer } from "./signoffs.js";
+import {
+  listSignoffs,
+  replacedIds,
+  serializeSignoffForCustomer,
+  todayUtc,
+} from "./signoffs.js";
 import { listProjectsForCustomer, serializeProjectForCustomer } from "../projects/service.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
@@ -290,7 +296,7 @@ export async function buildPortalHome(
   // Billing needs both the portal section and the Finances feature itself.
   const billingOn = show.billing && (await moduleEnabled(db, scope.businessId, "financials"));
 
-  const [people, updates, checklist, conversation, signoffs, projectRows, billing] = await Promise.all([
+  const [people, updates, checklist, conversation, signoffs, projectRows, billing, happenings] = await Promise.all([
     show.people
       ? db
           .select()
@@ -320,7 +326,9 @@ export async function buildPortalHome(
     show.approvals ? listSignoffs(db, scope, { forCustomer: true }) : null,
     projectsOn ? listProjectsForCustomer(db, scope) : null,
     billingOn ? buildBilling(db, scope, settings.payment) : null,
+    projectsOn ? projectHappenings(db, scope) : [],
   ]);
+  const replaced = replacedIds(signoffs?.rows ?? []);
 
   const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
   // Customers see files they supplied, and staff files that were shared with them.
@@ -354,7 +362,7 @@ export async function buildPortalHome(
         : null,
     projects: projectRows ? projectRows.map(serializeProjectForCustomer) : null,
     approvals: signoffs
-      ? signoffs.rows.map((r) => serializeSignoffForCustomer(r, signoffs.files))
+      ? signoffs.rows.map((r) => serializeSignoffForCustomer(r, signoffs.files, todayUtc(), replaced))
       : null,
     updates: updates
       ? updates.map((u) => ({ id: u.id, body: u.body, createdAt: u.createdAt.toISOString() }))
@@ -363,6 +371,7 @@ export async function buildPortalHome(
       ? conversation.rows.map((m) => serializeMessageForCustomer(m, conversation.files))
       : null,
     billing,
+    happenings,
     documents: show.documents
       ? [...customerFiles]
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())

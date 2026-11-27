@@ -131,6 +131,8 @@ import {
   getSignoffInBusiness,
   applyQuoteAcceptance,
   listOutstandingSignoffs,
+  replacedIds,
+  todayUtc,
   listSignoffs,
   respondToSignoff,
   serializeSignoff,
@@ -640,9 +642,12 @@ portalRoutes.get("/customers/:id/signoffs", async (c) => {
   const scope = scopeOf(guard.tenant, c.req.param("id"));
   if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
   const { rows, files } = await listSignoffs(db, scope);
+  const replaced = replacedIds(rows);
   return c.json({
     op: SignoffOps.list,
-    signoffs: rows.map((r) => SignoffSchema.parse(serializeSignoff(r, files))),
+    signoffs: rows.map((r) =>
+      SignoffSchema.parse(serializeSignoff(r, files, todayUtc(), replaced)),
+    ),
   });
 });
 
@@ -668,7 +673,11 @@ portalRoutes.post("/customers/:id/signoffs", async (c) => {
         message:
           result.error === "opportunity_not_found"
             ? "That opportunity isn’t this customer’s."
-            : "That file isn’t on this customer.",
+            : result.error === "previous_not_found"
+              ? "The earlier version couldn’t be found."
+              : result.error === "previous_still_open"
+                ? "The earlier version is still waiting on the customer. Withdraw it first."
+                : "That file isn’t on this customer.",
       },
       400,
     );
@@ -682,7 +691,9 @@ portalRoutes.post("/customers/:id/signoffs", async (c) => {
   tellLater(
     c,
     scope,
-    parsed.data.kind === "quote"
+    result.signoff.version > 1
+      ? { kind: "revision", title: result.signoff.title, version: result.signoff.version }
+      : parsed.data.kind === "quote"
       ? {
           kind: "quote",
           title: result.signoff.title,

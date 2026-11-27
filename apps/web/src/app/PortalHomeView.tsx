@@ -64,9 +64,11 @@ function recentActivity(home: PortalHome) {
       key: `sent-${a.id}`,
       at: a.createdAt,
       text:
-        a.kind === "quote"
-          ? `${business} sent you a quote: “${a.title}”.`
-          : `${business} sent “${a.title}” for you to ${ASK[a.kind].verb}.`,
+        a.version > 1
+          ? `${business} sent version ${a.version} of “${a.title}”.`
+          : a.kind === "quote"
+            ? `${business} sent you a quote: “${a.title}”.`
+            : `${business} sent “${a.title}” for you to ${ASK[a.kind].verb}.`,
     });
     if (a.respondedAt) {
       const who = a.respondedByName ?? "You";
@@ -92,6 +94,10 @@ function recentActivity(home: PortalHome) {
         text: `${m.authorName} asked for a change: ${m.body}`,
       });
     }
+  }
+  // Projects moving on, pausing and finishing.
+  for (const h of home.happenings) {
+    events.push({ key: `project-${h.id}`, at: h.createdAt, text: h.text });
   }
   for (const inv of home.billing?.invoices ?? []) {
     events.push({
@@ -150,7 +156,9 @@ export function PortalHomeView({
   const hasPeople = Boolean(home.contacts && home.contacts.length > 0);
   const approvals = home.approvals ?? [];
   const pending = approvals.filter((a) => a.status === "pending");
-  const answered = approvals.filter((a) => a.status !== "pending");
+  // What was answered and still stands, and what has since been replaced by a newer version.
+  const answered = approvals.filter((a) => a.status !== "pending" && !a.replaced);
+  const replacedOnes = approvals.filter((a) => a.status !== "pending" && a.replaced);
   const mySteps = steps.filter((s) => s.assignee === "customer" && s.status !== "done");
   const billing = home.billing;
   const today = todayIso();
@@ -176,7 +184,7 @@ export function PortalHomeView({
   const has: Record<PortalScreen, boolean> = {
     home: true,
     messages: messages !== null || home.updates !== null,
-    documents: hasFiles || answered.length > 0,
+    documents: hasFiles || answered.length > 0 || replacedOnes.length > 0,
     billing: billing !== null,
     account: hasPeople || hasSteps,
   };
@@ -292,7 +300,7 @@ export function PortalHomeView({
           </section>
         )}
 
-        {answered.length > 0 && (
+        {(answered.length > 0 || replacedOnes.length > 0) && (
           <section className="frame" aria-labelledby="portal-answered">
             <div className="frame__head">
               <h2 id="portal-answered" className="frame__title">
@@ -304,6 +312,18 @@ export function PortalHomeView({
                 <PortalApproval key={a.id} item={a} accessId={accessId} onChanged={onChanged} business={business} />
               ))}
             </ul>
+            {replacedOnes.length > 0 && (
+              <details className="versions versions--foot">
+                <summary>
+                  Earlier versions ({replacedOnes.length}), since replaced
+                </summary>
+                <ul className="requests">
+                  {replacedOnes.map((a) => (
+                    <PortalApproval key={a.id} item={a} accessId={accessId} onChanged={onChanged} business={business} />
+                  ))}
+                </ul>
+              </details>
+            )}
           </section>
         )}
       </Screen>
@@ -967,7 +987,7 @@ function NeedApproval({
                       : ` · valid until ${quoteDay(item.quote.validUntil)}`
                     : ""
                 }`
-              : `${ASK[item.kind].todo} · sent ${shortDate(item.createdAt)}`}
+              : `${ASK[item.kind].todo}${item.version > 1 ? ` · version ${item.version}` : ""} · sent ${shortDate(item.createdAt)}`}
           </span>
         </span>
         <button
@@ -1176,6 +1196,7 @@ function PortalApproval({
     <li className="request">
       <div className="request__head">
         <span className="request__who">{item.title}</span>
+        {item.version > 1 && <span className="tag">Version {item.version}</span>}
         <time className="request__time num" dateTime={item.createdAt}>
           {formatDateTime(item.createdAt)}
         </time>

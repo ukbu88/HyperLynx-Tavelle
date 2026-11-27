@@ -14,6 +14,7 @@ import { customerCanSeeFile, looseUploadBlocker, parsePortalSettings } from "./o
 import {
   parseQuoteItems,
   quoteView,
+  replacedIds,
   serializeSignoff,
   serializeSignoffForCustomer,
 } from "./signoffs.js";
@@ -110,6 +111,8 @@ describe("what a customer can see", () => {
       opportunityId: null,
       startProject: false,
       projectId: null,
+      previousId: null,
+      version: 1,
       createdAt: now,
       updatedAt: now,
     };
@@ -170,6 +173,8 @@ describe("quotes", () => {
     opportunityId: "opp1" as string | null,
     startProject: true,
     projectId: null as string | null,
+    previousId: null as string | null,
+    version: 1,
     createdAt: new Date("2026-11-27T01:00:00Z"),
     updatedAt: new Date("2026-11-27T01:00:00Z"),
     ...over,
@@ -254,5 +259,35 @@ describe("quotes", () => {
     expect(parseQuoteItems(JSON.stringify([{ description: "A", amountCents: 100 }, { nope: true }]))).toEqual([
       { description: "A", amountCents: 100 },
     ]);
+  });
+});
+
+describe("new versions", () => {
+  const rows = [
+    { id: "v1", previousId: null, status: "changes_requested" },
+    { id: "v2", previousId: "v1", status: "changes_requested" },
+    { id: "v3", previousId: "v2", status: "pending" },
+    { id: "other", previousId: null, status: "approved" },
+  ];
+
+  it("marks everything that has had a newer version sent since", () => {
+    expect([...replacedIds(rows)].sort()).toEqual(["v1", "v2"]);
+  });
+
+  it("doesn't count a version that was withdrawn as replacing anything", () => {
+    const withdrawn = [
+      { id: "v1", previousId: null, status: "changes_requested" },
+      { id: "v2", previousId: "v1", status: "withdrawn" },
+    ];
+    expect(replacedIds(withdrawn).size).toBe(0);
+  });
+
+  it("accepts the earlier version's id when sending, and nothing else odd", () => {
+    expect(
+      SignoffCreateInputSchema.safeParse({ kind: "approval", title: "Homepage design", previousId: "v1" }).success,
+    ).toBe(true);
+    expect(
+      SignoffCreateInputSchema.safeParse({ kind: "approval", title: "Homepage design", previousId: "" }).success,
+    ).toBe(false);
   });
 });

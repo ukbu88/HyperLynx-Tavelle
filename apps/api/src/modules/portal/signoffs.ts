@@ -69,8 +69,25 @@ export function quoteView(s: SignoffRow, today: string) {
   };
 }
 
+/**
+ * Which of these have had a newer version sent since. A version that was
+ * itself withdrawn doesn't replace anything.
+ */
+export function replacedIds(rows: Array<{ previousId: string | null; status: string }>) {
+  return new Set(
+    rows
+      .filter((r) => r.previousId && r.status !== "withdrawn")
+      .map((r) => r.previousId as string),
+  );
+}
+
 /** The staff view, including the evidence kept for a signature. */
-export function serializeSignoff(s: SignoffRow, files: FileRow[], today = todayUtc()) {
+export function serializeSignoff(
+  s: SignoffRow,
+  files: FileRow[],
+  today = todayUtc(),
+  replaced: Set<string> = new Set(),
+) {
   const quote = quoteView(s, today);
   return {
     id: s.id,
@@ -87,6 +104,9 @@ export function serializeSignoff(s: SignoffRow, files: FileRow[], today = todayU
     signedName: s.signedName,
     signedIp: s.signedIp,
     signedFileSha256: s.signedFileSha256,
+    version: s.version,
+    previousId: s.previousId,
+    replaced: replaced.has(s.id),
     quote: quote
       ? {
           ...quote,
@@ -103,7 +123,12 @@ export function serializeSignoff(s: SignoffRow, files: FileRow[], today = todayU
  * The customer's view: no withdrawn requests, no IP address, no file hash, and
  * nothing about the opportunity or project that sits behind a quote.
  */
-export function serializeSignoffForCustomer(s: SignoffRow, files: FileRow[], today = todayUtc()) {
+export function serializeSignoffForCustomer(
+  s: SignoffRow,
+  files: FileRow[],
+  today = todayUtc(),
+  replaced: Set<string> = new Set(),
+) {
   return {
     id: s.id,
     kind: s.kind as "approval" | "signature" | "quote",
@@ -116,6 +141,8 @@ export function serializeSignoffForCustomer(s: SignoffRow, files: FileRow[], tod
     respondedByName: s.respondedByName,
     respondedAt: s.respondedAt?.toISOString() ?? null,
     signedName: s.signedName,
+    version: s.version,
+    replaced: replaced.has(s.id),
     quote: quoteView(s, today),
     createdAt: s.createdAt.toISOString(),
   };
@@ -176,6 +203,18 @@ export async function createSignoff(
       file = { ...file, sharedWithCustomer: true };
     }
   }
+  // A new version follows something already answered or withdrawn, for the same customer.
+  let version = 1;
+  if (input.previousId) {
+    const previous = await db
+      .select({ status: customerSignoffs.status, version: customerSignoffs.version })
+      .from(customerSignoffs)
+      .where(and(eq(customerSignoffs.id, input.previousId), signoffWhere(scope)))
+      .get();
+    if (!previous) return { error: "previous_not_found" as const };
+    if (previous.status === "pending") return { error: "previous_still_open" as const };
+    version = previous.version + 1;
+  }
   const isQuote = input.kind === "quote";
   if (isQuote && input.opportunityId) {
     // The opportunity has to be this customer's own; never trust the id alone.
@@ -218,6 +257,8 @@ export async function createSignoff(
     opportunityId: isQuote ? (input.opportunityId ?? null) : null,
     startProject: isQuote ? Boolean(input.startProject) : false,
     projectId: null,
+    previousId: input.previousId ?? null,
+    version,
     createdAt: now,
     updatedAt: now,
   };

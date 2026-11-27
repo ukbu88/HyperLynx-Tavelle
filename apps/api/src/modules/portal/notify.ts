@@ -32,7 +32,11 @@ export type CustomerEvent =
   | { kind: "approval" | "signature"; title: string }
   | { kind: "quote"; title: string; totalCents: number }
   | { kind: "message"; body: string; hasFile: boolean }
-  | { kind: "invoice"; number: string; amountCents: number; dueOn: string };
+  | { kind: "invoice"; number: string; amountCents: number; dueOn: string }
+  | { kind: "revision"; title: string; version: number }
+  | { kind: "project_stage"; project: string; stage: string; position: number; total: number }
+  | { kind: "project_hold"; project: string }
+  | { kind: "project_done"; project: string };
 
 /** What a notice says, whichever channel carries it. */
 export type Notice = {
@@ -74,6 +78,34 @@ export function describeEvent(business: string, event: CustomerEvent): Notice {
         title: `New message from ${business}`,
         body: messageTitle(event.body, 120) || (event.hasFile ? "Sent you a file" : ""),
         view: "messages",
+      };
+    case "revision":
+      return {
+        kind: "revision",
+        title: `${business} sent a new version`,
+        body: `${event.title} · version ${event.version}`,
+        view: "home",
+      };
+    case "project_stage":
+      return {
+        kind: "project",
+        title: `${event.project} is now at ${event.stage}`,
+        body: `Stage ${event.position} of ${event.total} with ${business}.`,
+        view: "home",
+      };
+    case "project_hold":
+      return {
+        kind: "project",
+        title: `${event.project} is on hold`,
+        body: `${business} has paused it for now.`,
+        view: "home",
+      };
+    case "project_done":
+      return {
+        kind: "project",
+        title: `${event.project} is finished`,
+        body: `${business} has marked it complete.`,
+        view: "home",
       };
     case "invoice":
       return {
@@ -285,4 +317,23 @@ export async function latestNotificationFor(
     }
   }
   return null;
+}
+
+/** What has happened to a customer's projects lately, in their own portal's words. */
+export async function projectHappenings(db: TavelleDb, scope: CustomerScope) {
+  const rows = await db
+    .select()
+    .from(customerNotifications)
+    .where(
+      and(
+        eq(customerNotifications.orgId, scope.orgId),
+        eq(customerNotifications.businessId, scope.businessId),
+        eq(customerNotifications.clientId, scope.clientId),
+        eq(customerNotifications.kind, "project"),
+      ),
+    )
+    .orderBy(desc(customerNotifications.createdAt))
+    .limit(20)
+    .all();
+  return rows.map((r) => ({ id: r.id, text: `${r.title}.`, createdAt: r.createdAt.toISOString() }));
 }

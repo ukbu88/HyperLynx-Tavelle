@@ -5,7 +5,15 @@ import { z } from "zod";
  * on several channels (their phone, email, WhatsApp); this is what it says.
  */
 
-export const NotificationKindSchema = z.enum(["approval", "signature", "quote", "message", "invoice"]);
+export const NotificationKindSchema = z.enum([
+  "approval",
+  "signature",
+  "quote",
+  "message",
+  "invoice",
+  "project",
+  "revision",
+]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 
 /** Where in the portal a notification leads. */

@@ -80,6 +80,8 @@ type Draft = {
   validUntil: string;
   opportunityId: string;
   startProject: boolean;
+  /** The one this replaces, when it is a new version. */
+  previousId: string;
 };
 
 const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
@@ -183,7 +185,22 @@ export function ApprovalsSection({
     validUntil: "",
     opportunityId: "",
     startProject: hasProjects,
+    previousId: "",
   });
+
+  // Each thing sent shows once, as its newest version; what it replaced sits underneath.
+  const current = (signoffs ?? []).filter((s) => !s.replaced);
+  const earlierOf = (s: Signoff) => {
+    const chain: Signoff[] = [];
+    let previousId = s.previousId;
+    while (previousId) {
+      const previous = (signoffs ?? []).find((x) => x.id === previousId);
+      if (!previous || chain.includes(previous)) break;
+      chain.push(previous);
+      previousId = previous.previousId;
+    }
+    return chain;
+  };
 
   return (
     <div className="stack">
@@ -237,11 +254,12 @@ export function ApprovalsSection({
         )}
         {signoffs !== null && signoffs.length > 0 && (
           <ul className="requests">
-            {signoffs.map((s) => (
+            {current.map((s) => (
               <li key={s.id} className="request">
                 <div className="request__head">
                   <span className="request__who">{s.title}</span>
                   <span className="tag">{KIND_LABEL[s.kind]}</span>
+                  {s.version > 1 && <span className="tag">Version {s.version}</span>}
                   <time className="request__time num" dateTime={s.createdAt}>
                     Sent {formatDateTime(s.createdAt)}
                   </time>
@@ -340,6 +358,7 @@ export function ApprovalsSection({
                       onClick={() =>
                         setDraft({
                           ...blank(s.kind),
+                          previousId: s.id,
                           title: s.title,
                           body: s.body ?? "",
                           linkUrl: s.linkUrl ?? "",
@@ -361,6 +380,28 @@ export function ApprovalsSection({
                     </button>
                   </div>
                 )}
+                {earlierOf(s).length > 0 && (
+                  <details className="versions">
+                    <summary>
+                      Earlier {earlierOf(s).length === 1 ? "version" : `versions (${earlierOf(s).length})`}
+                    </summary>
+                    <ol className="versions__list">
+                      {earlierOf(s).map((v) => (
+                        <li key={v.id}>
+                          <span className="versions__head">
+                            Version {v.version} · {statusLabel(v)} ·{" "}
+                            <time dateTime={v.createdAt}>{formatDateTime(v.createdAt)}</time>
+                          </span>
+                          {v.responseNote && (
+                            <span className="versions__note">
+                              {v.respondedByName}: {v.responseNote}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                )}
               </li>
             ))}
           </ul>
@@ -369,7 +410,15 @@ export function ApprovalsSection({
 
       <SlideOver
         open={draft !== null}
-        title={draft ? (draft.kind === "quote" ? "Send a quote" : SEND_LABEL[draft.kind]) : ""}
+        title={
+          draft
+            ? draft.previousId
+              ? "Send a new version"
+              : draft.kind === "quote"
+                ? "Send a quote"
+                : SEND_LABEL[draft.kind]
+            : ""
+        }
         onClose={() => setDraft(null)}
       >
         {draft && (
@@ -511,6 +560,7 @@ function SignoffForm({
       body: body.trim() || null,
       linkUrl: linkUrl.trim() || null,
       fileId: attach,
+      previousId: initial.previousId || null,
       ...(quoting
         ? {
             items: priced.map((p) => ({ description: p.description, amountCents: p.amountCents ?? 0 })),
@@ -531,6 +581,12 @@ function SignoffForm({
 
   return (
     <form className="form" onSubmit={(e) => void onSubmit(e)}>
+      {initial.previousId && (
+        <p className="form__note">
+          This goes to {customerName} as the next version. The earlier one stays on record underneath
+          it, with what they asked for.
+        </p>
+      )}
       <Field label={quoting ? "What the quote is for" : signing ? "What needs signing" : "What needs approving"}>
         <input
           type="text"

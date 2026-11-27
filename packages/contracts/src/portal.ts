@@ -249,6 +249,12 @@ export const SignoffSchema = z.object({
   signedName: z.string().nullable(),
   signedIp: z.string().nullable(),
   signedFileSha256: z.string().nullable(),
+  /** 1 for the first send; higher for each new version sent after it. */
+  version: z.number(),
+  /** The one this replaces, when it is a new version. */
+  previousId: z.string().nullable(),
+  /** A newer version has been sent since. */
+  replaced: z.boolean(),
   /** Quotes only: the price, and what accepting it sets off. */
   quote: QuoteViewSchema.extend({
     opportunityId: z.string().nullable(),
@@ -283,6 +289,8 @@ export const SignoffCreateInputSchema = z
     /** One of this customer's opportunities. Accepting the quote wins it. */
     opportunityId: z.string().min(1).nullable().optional(),
     startProject: z.boolean().optional(),
+    /** Sending a new version: the one it replaces. It must be answered or withdrawn already. */
+    previousId: z.string().min(1).nullable().optional(),
   })
   .refine((v) => v.kind !== "signature" || Boolean(v.body) || Boolean(v.fileId), {
     message: "A signature needs something to sign: attach a file or write the terms.",
@@ -445,6 +453,9 @@ export const PortalHomeSchema = z.object({
         respondedByName: z.string().nullable(),
         respondedAt: z.string().nullable(),
         signedName: z.string().nullable(),
+        version: z.number(),
+        /** A newer version has been sent since. */
+        replaced: z.boolean(),
         /** Quotes only. Nothing about the opportunity or project behind it. */
         quote: QuoteViewSchema.nullable(),
         createdAt: z.string(),
@@ -458,6 +469,8 @@ export const PortalHomeSchema = z.object({
   messages: z.array(PortalMessageSchema).nullable(),
   /** Plan, invoices and how to pay. Null when billing is switched off or Finances is off. */
   billing: PortalBillingSchema.nullable(),
+  /** Things that happened to their projects: moved on, paused, finished. Newest first. */
+  happenings: z.array(z.object({ id: z.string(), text: z.string(), createdAt: z.string() })),
   documents: z
     .array(
       z.object({

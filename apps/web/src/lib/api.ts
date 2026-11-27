@@ -543,6 +543,8 @@ export function createSignoff(
     validUntil?: string | null;
     opportunityId?: string | null;
     startProject?: boolean;
+    /** Sending a new version of something sent before. */
+    previousId?: string | null;
   },
 ) {
   return api<{ op: string; signoff: Signoff }>(`/api/customers/${customerId}/signoffs`, {

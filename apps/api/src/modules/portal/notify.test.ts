@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { PushSubscribeInputSchema, isPushServiceUrl } from "@tavelle/contracts";
 import { sendEmptyPush, vapidAuthorization } from "../../lib/webpush.js";
 import { describeEvent, portalPath, vapidKeys } from "./notify.js";
+import { projectEvent } from "../projects/routes.js";
 
 const b64url = (bytes: ArrayBuffer) => Buffer.from(bytes).toString("base64url");
 const fromB64url = (text: string) => new Uint8Array(Buffer.from(text, "base64url"));
@@ -47,6 +48,55 @@ describe("what a notice says", () => {
   it("opens the right account when a person has several", () => {
     expect(portalPath("acc1", "home")).toBe("/portal?account=acc1");
     expect(portalPath("acc1", "billing")).toBe("/portal?account=acc1&view=billing");
+  });
+});
+
+describe("telling a customer about progress", () => {
+  const stages = JSON.stringify([
+    { id: "s1", name: "Discovery" },
+    { id: "s2", name: "Design" },
+    { id: "s3", name: "Build" },
+  ]);
+  const project = (over: object = {}) => ({
+    name: "Website rebuild",
+    status: "active",
+    stages,
+    currentStageId: "s2",
+    ...over,
+  });
+
+  it("says which stage a project has reached, and how far along that is", () => {
+    const event = projectEvent({ project: project(), movedTo: "Design", statusChanged: false });
+    expect(event).toEqual({ kind: "project_stage", project: "Website rebuild", stage: "Design", position: 2, total: 3 });
+    expect(describeEvent("Dispatch Sites", event!)).toEqual({
+      kind: "project",
+      title: "Website rebuild is now at Design",
+      body: "Stage 2 of 3 with Dispatch Sites.",
+      view: "home",
+    });
+  });
+
+  it("says finished or on hold rather than naming a stage", () => {
+    const done = projectEvent({ project: project({ status: "done" }), movedTo: "Build", statusChanged: true });
+    expect(done).toEqual({ kind: "project_done", project: "Website rebuild" });
+    expect(describeEvent("X", done!).title).toBe("Website rebuild is finished");
+    const hold = projectEvent({ project: project({ status: "on_hold" }), movedTo: null, statusChanged: true });
+    expect(describeEvent("X", hold!).title).toBe("Website rebuild is on hold");
+  });
+
+  it("says nothing for an edit that isn't progress", () => {
+    expect(projectEvent({ project: project(), movedTo: null, statusChanged: false })).toBeNull();
+    // Picked up again after a pause: the next stage move will say where it is.
+    expect(projectEvent({ project: project({ status: "active" }), movedTo: null, statusChanged: true })).toBeNull();
+  });
+
+  it("names the version when something is sent again", () => {
+    expect(describeEvent("Dispatch Sites", { kind: "revision", title: "Homepage design", version: 2 })).toEqual({
+      kind: "revision",
+      title: "Dispatch Sites sent a new version",
+      body: "Homepage design · version 2",
+      view: "home",
+    });
   });
 });
 

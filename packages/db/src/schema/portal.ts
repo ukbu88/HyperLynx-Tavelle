@@ -249,6 +249,9 @@ export const customerSignoffs = sqliteTable(
     startProject: integer("start_project", { mode: "boolean" }).notNull().default(false),
     /** The project that acceptance started. */
     projectId: text("project_id"),
+    /** A new version of something sent before: which one it replaces, and its number. */
+    previousId: text("previous_id"),
+    version: integer("version").notNull().default(1),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

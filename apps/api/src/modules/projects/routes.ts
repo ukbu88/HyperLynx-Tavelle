@@ -9,12 +9,14 @@ import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
 import { recordActivity } from "../activity/service.js";
+import { tellCustomer, type CustomerEvent } from "../portal/notify.js";
 import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
 import {
   createProject,
   getProject,
   listProjects,
+  parseStages,
   removeProject,
   serializeProject,
   updateProject,
@@ -88,6 +90,36 @@ projectRoutes.post("/projects", async (c) => {
   );
 });
 
+/**
+ * What a change to a project means for the customer, if anything. Finishing
+ * and pausing say more than a stage move, so they win when both happen at once.
+ */
+export function projectEvent(change: {
+  project: { name: string; status: string; stages: string; currentStageId: string | null };
+  movedTo: string | null;
+  statusChanged: boolean;
+}): CustomerEvent | null {
+  const { project } = change;
+  if (change.statusChanged && project.status === "done") {
+    return { kind: "project_done", project: project.name };
+  }
+  if (change.statusChanged && project.status === "on_hold") {
+    return { kind: "project_hold", project: project.name };
+  }
+  if (change.movedTo) {
+    const stages = parseStages(project.stages);
+    const at = stages.findIndex((s) => s.id === project.currentStageId);
+    return {
+      kind: "project_stage",
+      project: project.name,
+      stage: change.movedTo,
+      position: at + 1,
+      total: stages.length,
+    };
+  }
+  return null;
+}
+
 /** Domain ops: projects.update / projects.moveStage / projects.setStatus */
 projectRoutes.patch("/projects/:id", async (c) => {
   const g = guard(c, "client:write");
@@ -134,6 +166,26 @@ projectRoutes.patch("/projects/:id", async (c) => {
       entityId: result.project.id,
       metadata: base,
     });
+  }
+
+  // The customer hears about progress on a project they can see, without anyone writing to them.
+  if (result.project.customerVisible && hasModule(g.tenant, "portal")) {
+    const event = projectEvent(result);
+    if (event) {
+      const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+      const work = tellCustomer(
+        c.env,
+        db,
+        { orgId: g.tenant.orgId, businessId: g.tenant.businessId, clientId: result.project.clientId },
+        event,
+        origin,
+      );
+      try {
+        c.executionCtx.waitUntil(work);
+      } catch {
+        void work;
+      }
+    }
   }
   return c.json({
     op: ProjectOps.update,
