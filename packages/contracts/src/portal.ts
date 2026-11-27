@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { NO_PAYMENT_DETAILS, PaymentDetailsSchema, PortalBillingSchema } from "./billing.js";
 import { PortalMessageSchema } from "./messages.js";
+import { ProjectHandoverSchema } from "./projects.js";
 
 /**
  * Customer accounts (client portal). Staff ops control who has access and what
@@ -435,6 +436,8 @@ export const PortalHomeSchema = z.object({
         stages: z.array(
           z.object({ name: z.string(), state: z.enum(["done", "current", "upcoming"]) }),
         ),
+        /** How it ended and what was passed on. Only files the customer can see. */
+        handover: ProjectHandoverSchema.nullable(),
       }),
     )
     .nullable(),

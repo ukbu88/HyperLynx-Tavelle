@@ -26,7 +26,7 @@ import {
   serializeSignoffForCustomer,
   todayUtc,
 } from "./signoffs.js";
-import { listProjectsForCustomer, serializeProjectForCustomer } from "../projects/service.js";
+import { listProjectsForCustomer, handoverFiles, serializeProjectForCustomer } from "../projects/service.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -329,6 +329,7 @@ export async function buildPortalHome(
     projectsOn ? projectHappenings(db, scope) : [],
   ]);
   const replaced = replacedIds(signoffs?.rows ?? []);
+  const passedOn = projectRows ? await handoverFiles(db, projectRows) : [];
 
   const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
   // Customers see files they supplied, and staff files that were shared with them.
@@ -360,7 +361,9 @@ export async function buildPortalHome(
             })),
           }
         : null,
-    projects: projectRows ? projectRows.map(serializeProjectForCustomer) : null,
+    projects: projectRows
+      ? projectRows.map((p) => serializeProjectForCustomer(p, passedOn))
+      : null,
     approvals: signoffs
       ? signoffs.rows.map((r) => serializeSignoffForCustomer(r, signoffs.files, todayUtc(), replaced))
       : null,

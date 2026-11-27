@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FrequencySchema } from "./finance.js";
 
 /**
  * Projects: work being delivered to a customer, shown as an ordered run of
@@ -11,7 +12,37 @@ export const ProjectOps = {
   moveStage: "projects.moveStage",
   setStatus: "projects.setStatus",
   remove: "projects.remove",
+  finish: "projects.finish",
+  finalInvoiceDone: "projects.finalInvoiceDone",
 } as const;
+
+/**
+ * The two ways work with a customer ends: they take it from here, or the
+ * business keeps managing it for them.
+ */
+export const ProjectEndingSchema = z.enum(["handover", "managed"]);
+export type ProjectEnding = z.infer<typeof ProjectEndingSchema>;
+
+export const ENDING_LABEL: Record<ProjectEnding, string> = {
+  handover: "Handed over",
+  managed: "Managed",
+};
+
+/** What was passed to the customer when the work finished. */
+export const ProjectHandoverSchema = z.object({
+  ending: ProjectEndingSchema,
+  note: z.string(),
+  url: z.string().nullable(),
+  files: z.array(z.object({ id: z.string(), name: z.string(), size: z.number() })),
+  at: z.string(),
+});
+export type ProjectHandover = z.infer<typeof ProjectHandoverSchema>;
+
+/** What is still to invoice on a job: the agreed price less the deposit. Null when no price is known. */
+export function projectBalance(agreedCents: number | null, depositCents: number | null): number | null {
+  if (agreedCents === null) return null;
+  return Math.max(0, agreedCents - (depositCents ?? 0));
+}
 
 /** What a new project starts with. Each project can rename or replace them. */
 export const DEFAULT_PROJECT_STAGES = ["Discovery", "Design", "Build", "Review", "Launch"] as const;
@@ -37,6 +68,12 @@ export const ProjectSchema = z.object({
   dueDate: z.string().nullable(),
   stages: z.array(ProjectStageSchema),
   currentStageId: z.string().nullable(),
+  /** How it ended and what was passed on, once finished through the Finish step. */
+  handover: ProjectHandoverSchema.nullable(),
+  /** The balance to invoice (agreed price less deposit), when a price is known. */
+  balanceCents: z.number().nullable(),
+  /** Finished, with a balance that hasn't been invoiced yet. */
+  finalInvoiceDue: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -105,3 +142,32 @@ export function projectProgress(
     percent: states.length === 0 ? 0 : Math.round((done / states.length) * 100),
   };
 }
+
+const link = z
+  .string()
+  .trim()
+  .max(500)
+  .url()
+  .refine((v) => /^https?:\/\//i.test(v), { message: "Use a link that starts with https://" });
+
+/** Finishing a project, one of the two ways. */
+export const ProjectFinishInputSchema = z.object({
+  ending: ProjectEndingSchema,
+  /** What was delivered and anything they need to know. */
+  note: z.string().trim().max(4000).default(""),
+  /** The live site or system. */
+  url: link.nullable().optional(),
+  /** Files from this customer's account to pass on. */
+  fileIds: z.array(z.string().min(1)).max(20).default([]),
+  /** Managed only: what they pay from here on. Becomes a recurring item, and their plan in the portal. */
+  plan: z
+    .object({
+      name: z.string().trim().min(1).max(120),
+      amountCents: z.number().int().min(1, "Enter an amount").max(100_000_000_00),
+      frequency: FrequencySchema,
+      nextDue: day,
+    })
+    .nullable()
+    .optional(),
+});
+export type ProjectFinishInput = z.infer<typeof ProjectFinishInputSchema>;

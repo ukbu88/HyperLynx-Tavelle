@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   PortalHomeSchema,
+  ProjectFinishInputSchema,
+  ProjectSchema,
   ProjectsCreateInputSchema,
   ProjectsUpdateInputSchema,
+  projectBalance,
   projectProgress,
   stageStates,
 } from "@tavelle/contracts";
-import { applyStageEdit, parseStages, serializeProjectForCustomer } from "./service.js";
+import {
+  applyStageEdit,
+  parseStages,
+  serializeProject,
+  serializeProjectForCustomer,
+} from "./service.js";
 
 const stages = [
   { id: "a", name: "Discovery" },
@@ -117,6 +125,14 @@ describe("what a customer sees of a project", () => {
       dueDate: "2026-12-18",
       stages: JSON.stringify(stages),
       currentStageId: "b",
+      agreedCents: null,
+      depositCents: null,
+      finalInvoiceHandledAt: null,
+      ending: null,
+      handoverNote: null,
+      handoverUrl: null,
+      handoverFileIds: "[]",
+      handedOverAt: null,
       createdAt: now,
       updatedAt: now,
     });
@@ -129,6 +145,118 @@ describe("what a customer sees of a project", () => {
     expect(Object.keys(view)).not.toContain("customerVisible");
     expect(Object.keys(view)).not.toContain("clientId");
     const shape = PortalHomeSchema.shape.projects.unwrap().element.shape;
-    expect(Object.keys(shape).sort()).toEqual(["dueDate", "id", "name", "stages", "status", "summary"]);
+    expect(Object.keys(shape).sort()).toEqual([
+      "dueDate",
+      "handover",
+      "id",
+      "name",
+      "stages",
+      "status",
+      "summary",
+    ]);
+  });
+});
+
+describe("how the work ends", () => {
+  const now = new Date("2026-12-18T02:00:00Z");
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: "p1",
+    orgId: "o1",
+    businessId: "b1",
+    clientId: "c1",
+    name: "New website",
+    summary: null,
+    status: "done",
+    customerVisible: true,
+    dueDate: null,
+    stages: JSON.stringify(stages),
+    currentStageId: "c",
+    agreedCents: 320000 as number | null,
+    depositCents: 160000 as number | null,
+    finalInvoiceHandledAt: null as Date | null,
+    ending: "handover" as string | null,
+    handoverNote: "Your site is live. Log in at /admin to edit pages." as string | null,
+    handoverUrl: "https://riverside.example" as string | null,
+    handoverFileIds: JSON.stringify(["f1", "f2"]),
+    handedOverAt: now as Date | null,
+    createdAt: now,
+    updatedAt: now,
+    ...over,
+  });
+  const file = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    orgId: "o1",
+    businessId: "b1",
+    clientId: "c1",
+    stepId: null,
+    name: `${id}.pdf`,
+    contentType: "application/pdf",
+    size: 1000,
+    r2Key: "k",
+    uploadedByKind: "staff",
+    uploadedByUserId: "u1",
+    sharedWithCustomer: true,
+    sha256: null,
+    createdAt: now,
+    ...over,
+  });
+
+  it("is one of two ways, and nothing else", () => {
+    expect(ProjectFinishInputSchema.safeParse({ ending: "handover" }).success).toBe(true);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "managed" }).success).toBe(true);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "abandoned" }).success).toBe(false);
+    expect(ProjectFinishInputSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("takes a plan with a real amount, a schedule and a first day", () => {
+    const plan = { name: "Care plan", amountCents: 44000, frequency: "monthly", nextDue: "2027-01-01" };
+    expect(ProjectFinishInputSchema.safeParse({ ending: "managed", plan }).success).toBe(true);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "managed", plan: { ...plan, amountCents: 0 } }).success).toBe(false);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "managed", plan: { ...plan, frequency: "daily" } }).success).toBe(false);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "managed", plan: { ...plan, nextDue: "soon" } }).success).toBe(false);
+  });
+
+  it("only takes a web link for the live site", () => {
+    expect(ProjectFinishInputSchema.safeParse({ ending: "handover", url: "https://riverside.example" }).success).toBe(true);
+    expect(ProjectFinishInputSchema.safeParse({ ending: "handover", url: "javascript:alert(1)" }).success).toBe(false);
+  });
+
+  it("works out the balance from the agreed price and the deposit", () => {
+    expect(projectBalance(320000, 160000)).toBe(160000);
+    expect(projectBalance(132000, 0)).toBe(132000);
+    expect(projectBalance(132000, null)).toBe(132000);
+    expect(projectBalance(null, 50000)).toBeNull();
+    // A deposit bigger than the price never makes a negative balance.
+    expect(projectBalance(1000, 5000)).toBe(0);
+  });
+
+  it("prompts for the final invoice only once finished, priced and not yet dealt with", () => {
+    const view = (over: Record<string, unknown> = {}) => serializeProject(row(over), "Riverside", []);
+    expect(view().finalInvoiceDue).toBe(true);
+    expect(view().balanceCents).toBe(160000);
+    expect(view({ status: "active" }).finalInvoiceDue).toBe(false);
+    expect(view({ agreedCents: null }).finalInvoiceDue).toBe(false);
+    expect(view({ finalInvoiceHandledAt: now }).finalInvoiceDue).toBe(false);
+    expect(ProjectSchema.safeParse(view()).success).toBe(true);
+  });
+
+  it("hands the customer the note, the link and only files they can see", () => {
+    const files = [file("f1"), file("f2", { sharedWithCustomer: false })];
+    const theirs = serializeProjectForCustomer(row(), files);
+    expect(theirs.handover).toMatchObject({
+      ending: "handover",
+      note: "Your site is live. Log in at /admin to edit pages.",
+      url: "https://riverside.example",
+    });
+    expect(theirs.handover?.files.map((f) => f.id)).toEqual(["f1"]);
+    // Staff see everything that was attached.
+    expect(serializeProject(row(), "Riverside", files).handover?.files).toHaveLength(2);
+    // Money never reaches the customer's copy.
+    expect(theirs).not.toHaveProperty("balanceCents");
+    expect(JSON.stringify(theirs)).not.toContain("160000");
+  });
+
+  it("has no handover until it is finished one of the two ways", () => {
+    expect(serializeProjectForCustomer(row({ ending: null, handedOverAt: null }), []).handover).toBeNull();
   });
 });

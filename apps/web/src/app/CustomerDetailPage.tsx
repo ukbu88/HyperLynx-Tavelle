@@ -97,6 +97,12 @@ export function CustomerDetailPage() {
     setJourney(null);
     void loadJourney();
   }, [loadJourney]);
+
+  // Ticking off setup steps or sending things can move them along, so look again on each tab.
+  const currentTab = params.get("tab");
+  useEffect(() => {
+    void loadJourney();
+  }, [currentTab, loadJourney]);
   const [ownerName, setOwnerName] = useState<string | null>(null);
   const ownerUserId = customer?.ownerUserId ?? null;
 
@@ -345,6 +351,7 @@ export function CustomerDetailPage() {
                   <CustomerProjectsSection
                     customerId={customer.id}
                     customerName={customer.name}
+                    onWorkChanged={() => void loadJourney()}
                   />
                 )}
               </div>

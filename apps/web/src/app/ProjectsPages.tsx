@@ -18,6 +18,7 @@ import {
   updateProject,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { ProjectEndingSummary, ProjectFinishForm } from "./ProjectFinish";
 import { formatDay, todayIso } from "./SalesPages";
 import {
   ConfirmDialog,
@@ -327,9 +328,12 @@ export function ProjectsPage() {
 export function CustomerProjectsSection({
   customerId,
   customerName,
+  onWorkChanged,
 }: {
   customerId: string;
   customerName: string;
+  /** A project was started, moved or finished, which can change where the customer is up to. */
+  onWorkChanged?: () => void;
 }) {
   const { notify } = useWorkspace();
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -426,6 +430,7 @@ export function CustomerProjectsSection({
           setPanel(null);
           notify(message);
           await load();
+          onWorkChanged?.();
         }}
       />
     </div>
@@ -492,6 +497,7 @@ function ProjectPanel({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [finishing, setFinishing] = useState(false);
   const nextKey = useRef(0);
 
   useEffect(() => {
@@ -567,6 +573,17 @@ function ProjectPanel({
     ? stageStates(existing.stages, existing.currentStageId, existing.status)
     : [];
 
+  // Finishing is its own step: how it ends, what is passed on, and what follows.
+  if (existing && finishing) {
+    return (
+      <ProjectFinishForm
+        project={existing}
+        onCancel={() => setFinishing(false)}
+        onDone={onChanged}
+      />
+    );
+  }
+
   return (
     <div className="stack stack--sections">
       {existing && (
@@ -616,11 +633,9 @@ function ProjectPanel({
                 type="button"
                 className="btn btn--primary"
                 disabled={busy !== null}
-                onClick={() =>
-                  void quick("done", { status: "done" }, `${existing.name} marked as finished`)
-                }
+                onClick={() => setFinishing(true)}
               >
-                Mark as finished
+                Finish this project
               </button>
             )}
             {existing.status === "active" && (
@@ -654,6 +669,14 @@ function ProjectPanel({
               </button>
             )}
           </div>
+          {existing.status === "done" &&
+            (existing.handover ? (
+              <ProjectEndingSummary project={existing} onChange={() => setFinishing(true)} />
+            ) : (
+              <button type="button" className="link-btn link-btn--sm" onClick={() => setFinishing(true)}>
+                Say how this ended
+              </button>
+            ))}
         </section>
       )}
 

@@ -15,7 +15,7 @@ import {
   type SignoffRespondInput,
 } from "@tavelle/contracts";
 import { newId } from "../../lib/ids.js";
-import { createProject } from "../projects/service.js";
+import { createProject, setProjectMoney } from "../projects/service.js";
 import type { CustomerScope } from "./onboarding.js";
 
 type SignoffRow = typeof customerSignoffs.$inferSelect;
@@ -388,6 +388,8 @@ export async function applyQuoteAcceptance(
     });
     if (!("error" in made)) {
       projectId = made.project.id;
+      // A quote asks for nothing up front, so the whole price is the balance at the end.
+      await setProjectMoney(db, projectId, { agreedCents: totalCents, depositCents: 0 });
       await db
         .update(customerSignoffs)
         .set({ projectId })

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  ProjectFinishInputSchema,
   ProjectOps,
   ProjectSchema,
   ProjectsCreateInputSchema,
@@ -9,13 +10,17 @@ import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
 import { recordActivity } from "../activity/service.js";
+import { createRecurring } from "../finance/service.js";
 import { tellCustomer, type CustomerEvent } from "../portal/notify.js";
 import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
 import {
   createProject,
   getProject,
+  finishProject,
+  handoverFiles,
   listProjects,
+  markFinalInvoiceHandled,
   parseStages,
   removeProject,
   serializeProject,
@@ -50,12 +55,19 @@ function guard(
 projectRoutes.get("/projects", async (c) => {
   const g = guard(c, "client:read");
   if ("status" in g) return c.json(g.body, g.status);
-  const rows = await listProjects(getDb(c.env), g.tenant, {
+  const db = getDb(c.env);
+  const rows = await listProjects(db, g.tenant, {
     customerId: c.req.query("customerId") || undefined,
   });
+  const files = await handoverFiles(
+    db,
+    rows.map((r) => r.project),
+  );
   return c.json({
     op: ProjectOps.list,
-    projects: rows.map((r) => ProjectSchema.parse(serializeProject(r.project, r.customerName))),
+    projects: rows.map((r) =>
+      ProjectSchema.parse(serializeProject(r.project, r.customerName, files)),
+    ),
   });
 });
 
@@ -189,8 +201,115 @@ projectRoutes.patch("/projects/:id", async (c) => {
   }
   return c.json({
     op: ProjectOps.update,
-    project: ProjectSchema.parse(serializeProject(result.project, found.customerName)),
+    project: ProjectSchema.parse(
+      serializeProject(result.project, found.customerName, await handoverFiles(db, [result.project])),
+    ),
   });
+});
+
+/**
+ * Domain op: projects.finish — the work ends one of two ways: handed over for
+ * the customer to run, or kept on to be managed, with a plan they pay for.
+ */
+projectRoutes.post("/projects/:id/finish", async (c) => {
+  const g = guard(c, "client:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ProjectFinishInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const found = await getProject(db, g.tenant, c.req.param("id"));
+  if (!found) return c.json({ error: "not_found" }, 404);
+
+  // A plan is money, so only those who run the finances can set one up.
+  const seesMoney = hasModule(g.tenant, "financials") && can(g.tenant.role, "finance:manage");
+  if (parsed.data.plan && !seesMoney) {
+    return c.json(
+      { error: "forbidden", message: "Only owners and admins can set up a plan." },
+      403,
+    );
+  }
+
+  const result = await finishProject(db, g.tenant, found.project, parsed.data);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "One of those files isn’t on this customer’s account." },
+      400,
+    );
+  }
+
+  let planStarted = false;
+  if (parsed.data.plan && parsed.data.ending === "managed") {
+    const made = await createRecurring(db, g.tenant, {
+      name: parsed.data.plan.name,
+      direction: "in",
+      amountCents: parsed.data.plan.amountCents,
+      gstIncluded: true,
+      category: "Hosting and care plans",
+      frequency: parsed.data.plan.frequency,
+      nextDue: parsed.data.plan.nextDue,
+      customerId: result.project.clientId,
+    });
+    planStarted = !("error" in made);
+  }
+
+  await recordActivity(db, g.tenant, {
+    action: ProjectOps.finish,
+    entityType: "project",
+    entityId: result.project.id,
+    metadata: {
+      clientId: result.project.clientId,
+      name: result.project.name,
+      ending: parsed.data.ending,
+      plan: planStarted,
+    },
+  });
+
+  if (result.project.customerVisible && hasModule(g.tenant, "portal")) {
+    const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+    const work = tellCustomer(
+      c.env,
+      db,
+      { orgId: g.tenant.orgId, businessId: g.tenant.businessId, clientId: result.project.clientId },
+      { kind: "project_ended", project: result.project.name, ending: parsed.data.ending },
+      origin,
+    );
+    try {
+      c.executionCtx.waitUntil(work);
+    } catch {
+      void work;
+    }
+  }
+
+  return c.json({
+    op: ProjectOps.finish,
+    planStarted,
+    project: ProjectSchema.parse(serializeProject(result.project, found.customerName, result.files)),
+  });
+});
+
+/** Domain op: projects.finalInvoiceDone — the balance has been invoiced, or doesn't need to be. */
+projectRoutes.post("/projects/:id/final-invoice/done", async (c) => {
+  const g = guard(c, "client:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  if (!hasModule(g.tenant, "financials") || !can(g.tenant.role, "finance:manage")) {
+    return c.json({ error: "forbidden", message: "Only owners and admins can manage invoices." }, 403);
+  }
+  const db = getDb(c.env);
+  const found = await getProject(db, g.tenant, c.req.param("id"));
+  if (!found) return c.json({ error: "not_found" }, 404);
+  await markFinalInvoiceHandled(db, found.project);
+  await recordActivity(db, g.tenant, {
+    action: ProjectOps.finalInvoiceDone,
+    entityType: "project",
+    entityId: found.project.id,
+    metadata: { clientId: found.project.clientId, name: found.project.name },
+  });
+  return c.json({ op: ProjectOps.finalInvoiceDone });
 });
 
 /** Domain op: projects.remove */

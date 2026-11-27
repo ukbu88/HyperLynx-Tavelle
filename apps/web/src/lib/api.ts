@@ -925,8 +925,18 @@ export function getWaiting() {
     steps: Array<{ clientId: string; customerName: string; count: number }>;
     invoices: WaitingInvoice[];
     deposits: WaitingDeposit[];
+    finals: WaitingFinal[];
   }>("/api/waiting");
 }
+
+/** A finished job with a balance still to invoice. Owners and admins only. */
+export type WaitingFinal = {
+  projectId: string;
+  projectName: string;
+  clientId: string;
+  customerName: string;
+  balanceCents: number;
+};
 
 /** A customer locked in whose deposit invoice hasn't been raised. Owners and admins only. */
 export type WaitingDeposit = {
@@ -1047,5 +1057,31 @@ export function savePushSubscription(input: {
   return api<{ ok: boolean }>("/api/portal/push/subscribe", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+/* ——— Finishing a project: handed over, or kept on to manage ——— */
+
+export function finishProject(
+  id: string,
+  input: {
+    ending: "handover" | "managed";
+    note: string;
+    url?: string | null;
+    fileIds: string[];
+    plan?: { name: string; amountCents: number; frequency: Frequency; nextDue: string } | null;
+  },
+) {
+  return api<{ op: string; planStarted: boolean; project: Project }>(`/api/projects/${id}/finish`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** The balance has been invoiced, or doesn't need to be. */
+export function markFinalInvoiceDone(projectId: string) {
+  return api<{ op: string }>(`/api/projects/${projectId}/final-invoice/done`, {
+    method: "POST",
+    body: "{}",
   });
 }

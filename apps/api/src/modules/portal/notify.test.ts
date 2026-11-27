@@ -90,6 +90,18 @@ describe("telling a customer about progress", () => {
     expect(projectEvent({ project: project({ status: "active" }), movedTo: null, statusChanged: true })).toBeNull();
   });
 
+  it("says how the work ended: handed over, or still looked after", () => {
+    expect(describeEvent("Dispatch Sites", { kind: "project_ended", project: "New website", ending: "handover" })).toEqual({
+      kind: "project",
+      title: "New website is finished and handed over",
+      body: "Dispatch Sites has shared what you need to run it.",
+      view: "home",
+    });
+    expect(
+      describeEvent("Dispatch Sites", { kind: "project_ended", project: "New website", ending: "managed" }).body,
+    ).toBe("Dispatch Sites will keep looking after it for you.");
+  });
+
   it("names the version when something is sent again", () => {
     expect(describeEvent("Dispatch Sites", { kind: "revision", title: "Homepage design", version: 2 })).toEqual({
       kind: "revision",

@@ -20,7 +20,12 @@ import {
   getCustomerInTenant,
   updateCustomer,
 } from "../crm/service.js";
-import { createProject } from "../projects/service.js";
+import {
+  createProject,
+  latestEnding,
+  listFinalInvoicesDue,
+  setProjectMoney,
+} from "../projects/service.js";
 import {
   createOpportunity,
   getOpportunity,
@@ -99,6 +104,10 @@ export async function customerJourney(
   const customer = await getCustomerInTenant(db, tenant, clientId);
   if (!customer) return null;
   const scopeWhere = { orgId: tenant.orgId, businessId: tenant.businessId, clientId };
+  const [ending, finals] = await Promise.all([
+    latestEnding(db, tenant, clientId),
+    opts.seesMoney ? listFinalInvoicesDue(db, tenant, clientId) : [],
+  ]);
   const [steps, work] = await Promise.all([
     db
       .select({ id: customerSteps.id })
@@ -138,6 +147,12 @@ export async function customerJourney(
       opts.seesMoney && customer.depositCents && customer.depositCents > 0
         ? { cents: customer.depositCents, handled: customer.depositHandledAt !== null }
         : null,
+    ending,
+    finalInvoices: finals.map((f) => ({
+      projectId: f.projectId,
+      projectName: f.projectName,
+      balanceCents: f.balanceCents,
+    })),
   };
 }
 
@@ -243,6 +258,10 @@ export async function lockIn(
       customerVisible: true,
     });
     projectStarted = !("error" in made);
+    // The job remembers its price, so the balance is known when it finishes.
+    if (!("error" in made)) {
+      await setProjectMoney(db, made.project.id, { agreedCents: input.valueCents, depositCents });
+    }
   }
 
   return {

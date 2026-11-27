@@ -36,7 +36,8 @@ export type CustomerEvent =
   | { kind: "revision"; title: string; version: number }
   | { kind: "project_stage"; project: string; stage: string; position: number; total: number }
   | { kind: "project_hold"; project: string }
-  | { kind: "project_done"; project: string };
+  | { kind: "project_done"; project: string }
+  | { kind: "project_ended"; project: string; ending: "handover" | "managed" };
 
 /** What a notice says, whichever channel carries it. */
 export type Notice = {
@@ -107,6 +108,20 @@ export function describeEvent(business: string, event: CustomerEvent): Notice {
         body: `${business} has marked it complete.`,
         view: "home",
       };
+    case "project_ended":
+      return event.ending === "handover"
+        ? {
+            kind: "project",
+            title: `${event.project} is finished and handed over`,
+            body: `${business} has shared what you need to run it.`,
+            view: "home",
+          }
+        : {
+            kind: "project",
+            title: `${event.project} is finished`,
+            body: `${business} will keep looking after it for you.`,
+            view: "home",
+          };
     case "invoice":
       return {
         kind: event.kind,

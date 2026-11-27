@@ -75,6 +75,7 @@ import {
   type CustomerScope,
 } from "./onboarding.js";
 import { recordActivity, recordCustomerActivity } from "../activity/service.js";
+import { listFinalInvoicesDue } from "../projects/service.js";
 import {
   addLead,
   customerJourney,
@@ -818,11 +819,12 @@ portalRoutes.get("/waiting", async (c) => {
   const db = getDb(c.env);
   // Money is for owners and admins; everyone else gets an empty list, not an error.
   const seesMoney = hasModule(guard.tenant, "financials") && can(guard.tenant.role, "finance:manage");
-  const [signoffs, steps, unpaid, deposits] = await Promise.all([
+  const [signoffs, steps, unpaid, deposits, finals] = await Promise.all([
     listOutstandingSignoffs(db, guard.tenant),
     customerStepsWaiting(db, guard.tenant),
     seesMoney ? listUnpaidInvoices(db, guard.tenant) : [],
     seesMoney ? listDepositsToInvoice(db, guard.tenant) : [],
+    seesMoney && hasModule(guard.tenant, "projects") ? listFinalInvoicesDue(db, guard.tenant) : [],
   ]);
   const view = (s: (typeof signoffs)[number]) => ({
     id: s.id,
@@ -854,6 +856,7 @@ portalRoutes.get("/waiting", async (c) => {
       depositCents: d.depositCents ?? 0,
       lockedInAt: d.lockedInAt?.toISOString() ?? null,
     })),
+    finals,
   });
 });
 
@@ -1099,8 +1102,6 @@ portalRoutes.post("/customers/:id/invoices", async (c) => {
     entityId: result.invoice.id,
     metadata: { clientId: scope.clientId, title: `Invoice ${result.invoice.number}` },
   });
-  // The first invoice after lock-in is the deposit; the prompt to raise it has done its job.
-  await markDepositHandled(db, scope);
   tellLater(c, scope, {
     kind: "invoice",
     number: result.invoice.number,

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   DEFAULT_DEPOSIT_PERCENT,
+  ENDING_LABEL,
   JOURNEY_STAGES,
   depositFor,
   formatAud,
@@ -38,7 +39,8 @@ export function JourneyStrip({ journey }: { journey: CustomerJourney }) {
         >
           <span className="journey__bar" aria-hidden="true" />
           <span className="journey__label">
-            {s.label}
+            {/* The last step says how things ended up: managed, or handed over. */}
+            {s.key === "live" && journey.ending ? ENDING_LABEL[journey.ending] : s.label}
             {i < at && <span className="visually-hidden"> (done)</span>}
           </span>
         </li>

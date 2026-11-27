@@ -5,6 +5,7 @@ import {
   formatAud,
   invoiceOverdue,
   parseAudInput,
+  type CustomerJourney,
   type Invoice,
 } from "@tavelle/contracts";
 import {
@@ -12,6 +13,7 @@ import {
   getJourney,
   listInvoices,
   markDepositDone,
+  markFinalInvoiceDone,
   removeInvoice,
   setInvoiceStatus,
   staffFileUrl,
@@ -37,8 +39,11 @@ export function BillingSection({
   const today = todayIso();
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState<false | { title: string; amount: string }>(false);
+  const [adding, setAdding] = useState<
+    false | { title: string; amount: string; finalFor?: string; deposit?: boolean }
+  >(false);
   const [depositCents, setDepositCents] = useState<number | null>(null);
+  const [finals, setFinals] = useState<CustomerJourney["finalInvoices"]>([]);
   const [paying, setPaying] = useState<Invoice | null>(null);
   const [removing, setRemoving] = useState<Invoice | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -52,7 +57,15 @@ export function BillingSection({
     const journey = await getJourney(customerId);
     const deposit = journey.ok ? journey.data.journey.deposit : null;
     setDepositCents(deposit && !deposit.handled ? deposit.cents : null);
+    setFinals(journey.ok ? journey.data.journey.finalInvoices : []);
   }, [customerId]);
+
+  async function skipFinal(projectId: string) {
+    const res = await markFinalInvoiceDone(projectId);
+    if (!res.ok) return notify(`That didn’t save. ${res.error}`, "error");
+    notify("Final invoice reminder cleared");
+    await load();
+  }
 
   async function skipDeposit() {
     const res = await markDepositDone(customerId);
@@ -126,7 +139,9 @@ export function BillingSection({
             <button
               type="button"
               className="btn btn--primary btn--sm"
-              onClick={() => setAdding({ title: "Deposit", amount: String(depositCents / 100) })}
+              onClick={() =>
+                setAdding({ title: "Deposit", amount: String(depositCents / 100), deposit: true })
+              }
             >
               Add the deposit invoice
             </button>
@@ -274,6 +289,36 @@ export function BillingSection({
         )}
       </section>
 
+      {finals.map((f) => (
+        <div key={f.projectId} className="callout callout--deposit">
+          <div className="callout__text">
+            <p className="callout__title">Final invoice to raise: {formatAud(f.balanceCents)}</p>
+            <p>
+              {f.projectName} is finished. Raise the invoice for the balance in your accounting
+              tool, then add it here.
+            </p>
+          </div>
+          <div className="callout__actions">
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() =>
+                setAdding({
+                  title: `Final balance: ${f.projectName}`.slice(0, 200),
+                  amount: String(f.balanceCents / 100),
+                  finalFor: f.projectId,
+                })
+              }
+            >
+              Add the final invoice
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => void skipFinal(f.projectId)}>
+              Not needed
+            </button>
+          </div>
+        </div>
+      ))}
+
       <SlideOver open={adding !== false} title="Add an invoice" onClose={() => setAdding(false)}>
         {adding && (
           <InvoiceForm
@@ -284,6 +329,9 @@ export function BillingSection({
             today={today}
             onCancel={() => setAdding(false)}
             onAdded={async (inv) => {
+              // An invoice added from a reminder settles that reminder, and only that one.
+              if (adding.finalFor) await markFinalInvoiceDone(adding.finalFor);
+              if (adding.deposit) await markDepositDone(customerId);
               setAdding(false);
               notify(`Invoice ${inv.number} is now in ${customerName}’s portal`);
               await load();

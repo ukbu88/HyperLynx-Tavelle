@@ -637,6 +637,44 @@ export function PortalHomeView({
             {p.dueDate && p.status !== "done" && (
               <p className="projectcard__due">Due {formatDay(p.dueDate)}</p>
             )}
+            {p.handover && (
+              <div className="handover">
+                <p className="handover__title">
+                  {p.handover.ending === "managed"
+                    ? `Looked after by ${business}`
+                    : "Handed over to you"}{" "}
+                  · {shortDate(p.handover.at)}
+                </p>
+                {p.handover.note && <p className="handover__note">{p.handover.note}</p>}
+                {p.handover.url && (
+                  <a
+                    className="contact__link"
+                    href={p.handover.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    <Icon name="chevronRight" />
+                    Open {linkHost(p.handover.url)}
+                  </a>
+                )}
+                {p.handover.files.length > 0 && (
+                  <ul className="filelist">
+                    {p.handover.files.map((f) => (
+                      <li key={f.id}>
+                        {accessId ? (
+                          <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
+                            {f.name}
+                          </a>
+                        ) : (
+                          <span className="filelist__link">{f.name}</span>
+                        )}
+                        <span className="filelist__meta num">{formatBytes(f.size)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {askAbout && (
               <button
                 type="button"

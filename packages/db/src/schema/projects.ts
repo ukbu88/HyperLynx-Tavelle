@@ -30,6 +30,21 @@ export const projects = sqliteTable(
     dueDate: text("due_date"),
     stages: text("stages").notNull().default("[]"),
     currentStageId: text("current_stage_id"),
+    /** The agreed price and the deposit asked up front, in whole cents, when known. */
+    agreedCents: integer("agreed_cents"),
+    depositCents: integer("deposit_cents"),
+    /** When the invoice for the balance was dealt with. */
+    finalInvoiceHandledAt: integer("final_invoice_handled_at", { mode: "timestamp_ms" }),
+    /**
+     * How the work ended: handover (the customer runs it themselves) or
+     * managed (the business keeps looking after it). Null until it is finished that way.
+     */
+    ending: text("ending"),
+    handoverNote: text("handover_note"),
+    handoverUrl: text("handover_url"),
+    /** JSON array of customer file ids handed over with the project. */
+    handoverFileIds: text("handover_file_ids").notNull().default("[]"),
+    handedOverAt: integer("handed_over_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

@@ -22,6 +22,7 @@ import {
   listProjects,
   type OpenRequest,
   type WaitingDeposit,
+  type WaitingFinal,
   type WaitingInvoice,
   type WaitingSignoff,
 } from "../lib/api";
@@ -77,6 +78,7 @@ type Waiting = {
   steps: Array<{ clientId: string; customerName: string; count: number }>;
   invoices: WaitingInvoice[];
   deposits: WaitingDeposit[];
+  finals: WaitingFinal[];
 };
 
 /** One line in the waiting list: what it is, who it concerns, and where to deal with it. */
@@ -276,6 +278,15 @@ export function OverviewPage() {
       sub: `${formatAud(d.depositCents)} deposit`,
       when: d.lockedInAt ? formatDate(d.lockedInAt) : "",
       to: `/app/customers/${d.clientId}?tab=portal&show=billing`,
+    })),
+    // A job finished and the balance hasn't been invoiced.
+    ...(waiting?.finals ?? []).map((f) => ({
+      key: `final-${f.projectId}`,
+      tag: "Final invoice to raise",
+      title: f.projectName,
+      sub: `${f.customerName} · ${formatAud(f.balanceCents)} balance`,
+      when: "",
+      to: `/app/customers/${f.clientId}?tab=portal&show=billing`,
     })),
     // A customer who says they've paid is waiting on you to look and tick it off.
     ...(waiting?.invoices ?? [])

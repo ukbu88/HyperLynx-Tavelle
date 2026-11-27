@@ -193,6 +193,14 @@ export {
 
 export {
   ProjectOps,
+  ProjectEndingSchema,
+  ProjectHandoverSchema,
+  ProjectFinishInputSchema,
+  ENDING_LABEL,
+  projectBalance,
+  type ProjectEnding,
+  type ProjectHandover,
+  type ProjectFinishInput,
   DEFAULT_PROJECT_STAGES,
   MAX_PROJECT_STAGES,
   ProjectStatusSchema,

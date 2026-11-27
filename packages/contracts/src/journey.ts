@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ProjectEndingSchema } from "./projects.js";
 
 /**
  * A customer's path from first contact to ongoing work, and the two moments
@@ -47,6 +48,12 @@ export const CustomerJourneySchema = z.object({
   lockedInAt: z.string().nullable(),
   /** The deposit due at lock-in. Null when there was none, or to someone who can't see money. */
   deposit: z.object({ cents: z.number(), handled: z.boolean() }).nullable(),
+  /** How their most recently finished work ended: handed over, or still managed. */
+  ending: ProjectEndingSchema.nullable(),
+  /** Finished jobs with a balance still to invoice. Empty to someone who can't see money. */
+  finalInvoices: z.array(
+    z.object({ projectId: z.string(), projectName: z.string(), balanceCents: z.number() }),
+  ),
 });
 export type CustomerJourney = z.infer<typeof CustomerJourneySchema>;
 
