@@ -414,9 +414,6 @@ export function AppLayout() {
               aria-expanded={switcherOpen}
               onClick={() => setSwitcherOpen(!switcherOpen)}
             >
-              <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
-                {monogram(here.name)}
-              </span>
               <span className="switcher__name">{here.name}</span>
               {area && <span className="tag switcher__area">{area}</span>}
               <Icon name="chevronDown" className="switcher__chev" />
@@ -627,9 +624,7 @@ export function AppLayout() {
         aria-label="Menu"
       >
         <div className="drawer__top">
-          <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
-            {monogram(here.name)}
-          </span>
+          <span className="tavelle-mark" aria-hidden="true" />
           <span className="drawer__name">{here.name}</span>
           <button
             type="button"
@@ -687,7 +682,11 @@ export function AppLayout() {
       </aside>
 
       <main id="main" className="page" key={`${env}:${activeBusiness?.id ?? "none"}`}>
-        <Outlet context={workspace} />
+        {/* Each page settles into place as it opens. It moves but never fades:
+            fading a page would switch its cards' frost off until the fade ended. */}
+        <div className="page__content" key={location.pathname}>
+          <Outlet context={workspace} />
+        </div>
       </main>
 
       <ToastRegion toast={toast} />

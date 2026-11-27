@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
+  addDays,
   formatAud,
   lastMonths,
   monthOf,
@@ -49,6 +50,11 @@ function compactAud(cents: number) {
   return `$${Math.round(dollars)}`;
 }
 
+/** Whole dollars, for a headline that has to stay short. */
+function roundAud(cents: number) {
+  return formatAud(Math.round(cents / 100) * 100);
+}
+
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -71,6 +77,12 @@ type Waiting = {
 
 /** One line in the waiting list: what it is, who it concerns, and where to deal with it. */
 type WaitRow = { key: string; tag: string; title: string; sub: string; when: string; to: string };
+
+/** Something with a date on it in the next two weeks. */
+type SoonRow = WaitRow & { date: string; late: boolean };
+
+/** One headline at the top of the page. Choosing it shows that subject in the graph. */
+type Glance = { tab: TrendKey; label: string; value: string; sub: string; alert?: boolean };
 
 /** Everything one tab of the graph shows. */
 type Trend = {
@@ -289,6 +301,63 @@ export function OverviewPage() {
       to: `/app/customers/${s.clientId}?tab=onboarding`,
     })),
   ];
+
+  /* ——— Coming up: what has a date on it in the next two weeks ——— */
+  const horizon = addDays(today, 14);
+  const soon = (date: string | null): date is string => Boolean(date && date > today && date <= horizon);
+  const comingUp: SoonRow[] = [
+    ...(projects ?? [])
+      .filter((p) => p.status !== "done" && (p.dueDate === today || soon(p.dueDate)))
+      .map((p) => ({
+        key: `due-${p.id}`,
+        tag: "Project due",
+        title: p.name,
+        sub: p.customerName,
+        date: p.dueDate!,
+        late: false,
+        when: "",
+        to: `/app/customers/${p.clientId}?tab=onboarding&show=projects`,
+      })),
+    ...openOpps
+      .filter((o) => soon(o.nextFollowUp))
+      .map((o) => ({
+        key: `next-${o.id}`,
+        tag: "Follow-up",
+        title: o.title,
+        sub: o.customerName,
+        date: o.nextFollowUp!,
+        late: false,
+        when: "",
+        to: `/app/customers/${o.clientId}?tab=sales`,
+      })),
+    ...openOpps
+      .filter((o) => o.expectedCloseDate === today || soon(o.expectedCloseDate))
+      .map((o) => ({
+        key: `close-${o.id}`,
+        tag: "Expected to close",
+        title: o.title,
+        sub: `${o.customerName} · ${formatAud(o.valueCents)}`,
+        date: o.expectedCloseDate!,
+        late: false,
+        when: "",
+        to: `/app/customers/${o.clientId}?tab=sales`,
+      })),
+    ...(hasMoney ? (money?.due ?? []) : []).map((d) => ({
+      key: `rec-${d.id}`,
+      tag: d.direction === "in" ? "Money in" : "Payment",
+      title: d.name,
+      sub: formatAud(d.amountCents),
+      date: d.nextDue,
+      late: d.nextDue < today,
+      when: "",
+      to: "/app/finance?show=recurring",
+    })),
+  ]
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    .map((r) => ({
+      ...r,
+      when: r.date === today ? "Today" : formatDay(r.date),
+    }));
 
   if (!hasCustomers) {
     return (
@@ -521,6 +590,75 @@ export function OverviewPage() {
     },
   };
 
+  /* ——— The headlines across the top: one per subject, whichever tab is open ——— */
+  const lastMonth = money && money.months.length > 1 ? money.months[money.months.length - 2] : undefined;
+  const lastNet = lastMonth ? lastMonth.inCents - lastMonth.outCents : null;
+  const followUpsThisWeek = openOpps.filter(
+    (o) => o.nextFollowUp && o.nextFollowUp <= addDays(today, 7),
+  ).length;
+  const nextDue = running
+    .map((p) => p.dueDate)
+    .filter((d): d is string => Boolean(d && d >= today))
+    .sort()[0];
+  const glances: Glance[] = [
+    ...(hasMoney
+      ? [
+          {
+            tab: "money" as const,
+            label: net < 0 ? "Short this month" : "Left over this month",
+            value: money ? roundAud(Math.abs(net)) : "–",
+            sub:
+              !money || lastNet === null || !lastMonth
+                ? " "
+                : net === lastNet
+                  ? `Same as ${monthName(lastMonth.month, LONG_MONTH).split(" ")[0]}`
+                  : `${roundAud(Math.abs(net - lastNet))} ${net > lastNet ? "better" : "worse"} than ${
+                      monthName(lastMonth.month, LONG_MONTH).split(" ")[0]
+                    }`,
+            alert: net < 0,
+          },
+        ]
+      : []),
+    ...(hasSales
+      ? [
+          {
+            tab: "sales" as const,
+            label: "Open pipeline",
+            value: opps ? roundAud(openOpps.reduce((t, o) => t + o.valueCents, 0)) : "–",
+            sub: !opps
+              ? " "
+              : followUpsThisWeek === 0
+                ? "No follow-ups due this week"
+                : `${plural(followUpsThisWeek, "follow-up")} due this week`,
+          },
+        ]
+      : []),
+    ...(hasProjects
+      ? [
+          {
+            tab: "delivery" as const,
+            label: "Projects in progress",
+            value: projects ? count(running.length) : "–",
+            sub: !projects
+              ? " "
+              : overdueProjects.length > 0
+                ? `${overdueProjects.length} overdue`
+                : nextDue
+                  ? `Next due ${nextDue === today ? "today" : formatDay(nextDue)}`
+                  : "Nothing due soon",
+            alert: overdueProjects.length > 0,
+          },
+        ]
+      : []),
+    {
+      tab: "customers" as const,
+      label: "Active customers",
+      value: stats ? count(stats.active) : "–",
+      sub: !stats ? " " : stats.recent === 0 ? "None added in the last 30 days" : `${stats.recent} added in the last 30 days`,
+    },
+  ];
+  const showTab = (t: TrendKey) => setParams(t === tabs[0] ? {} : { show: t }, { replace: true });
+
   const trend = trends[tab];
   const points: LinePoint[] = months.map((m) => ({
     label: monthName(m, SHORT_MONTH),
@@ -535,6 +673,23 @@ export function OverviewPage() {
       <h1 className="visually-hidden">{activeBusiness.name} overview</h1>
 
       <div className="dash">
+        <ul className="glances" aria-label="Headlines">
+          {glances.map((g) => (
+            <li key={g.tab}>
+              <button
+                type="button"
+                className={tab === g.tab || (g.tab === "money" && tab === "recurring") ? "glance glance--on" : "glance"}
+                aria-label={`${g.label}: ${g.value}. ${g.sub.trim()} Show ${TREND_LABEL[g.tab].toLowerCase()} in the graph.`}
+                onClick={() => showTab(g.tab)}
+              >
+                <span className="glance__label">{g.label}</span>
+                <span className="glance__value num">{g.value}</span>
+                <span className={g.alert ? "glance__sub glance__sub--alert" : "glance__sub"}>{g.sub}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
         <section className="frame dash__main" aria-label="Trends">
           <div className="frame__head dash__head">
             <div className="views views--inline" role="tablist" aria-label="What to show">
@@ -547,7 +702,7 @@ export function OverviewPage() {
                   aria-selected={tab === t}
                   aria-controls="trend-panel"
                   className={tab === t ? "view view--active" : "view"}
-                  onClick={() => setParams(t === tabs[0] ? {} : { show: t }, { replace: true })}
+                  onClick={() => showTab(t)}
                 >
                   {TREND_LABEL[t]}
                 </button>
@@ -571,7 +726,7 @@ export function OverviewPage() {
 
           <div className="dash__split" role="tabpanel" id="trend-panel" aria-labelledby={`trend-${tab}`}>
             <div className="dash__chart">
-              <dl className="figures">
+              <dl className="figures" key={tab}>
                 {trend.figures.map((f) => (
                   <div key={f.label} className="figure">
                     <dt>{f.label}</dt>
@@ -603,7 +758,7 @@ export function OverviewPage() {
                 <span className="skeleton" style={{ width: "40%" }} />
               )}
             </div>
-            <aside className="dash__side">
+            <aside className="dash__side" key={tab}>
               {trend.side}
               <Link className="link-btn dash__side-link" to={trend.link.to}>
                 {trend.link.label}
@@ -612,6 +767,7 @@ export function OverviewPage() {
           </div>
         </section>
 
+        <div className="dash__rail">
         <section
           className={onYou.length > 0 ? "frame frame--attention dash__waiting" : "frame dash__waiting"}
           aria-labelledby="waiting-heading"
@@ -648,8 +804,8 @@ export function OverviewPage() {
               {waitView === "you" ? "Nothing is waiting on you." : "Nothing is sitting with a customer."}
             </p>
           ) : (
-            <ul className="rows">
-              {waitRows.slice(0, 7).map((r) => (
+            <ul className="rows rows--arrive" key={waitView}>
+              {waitRows.slice(0, 5).map((r) => (
                 <li key={r.key}>
                   <Link className="rows__link rows__link--request" to={r.to}>
                     <span className="rows__stack">
@@ -665,8 +821,42 @@ export function OverviewPage() {
               ))}
             </ul>
           )}
-          {waitRows.length > 7 && <p className="frame__foot">And {waitRows.length - 7} more.</p>}
+          {waitRows.length > 5 && <p className="frame__foot">And {waitRows.length - 5} more.</p>}
         </section>
+
+        <section className="frame dash__soon" aria-labelledby="soon-heading">
+          <div className="frame__head dash__head">
+            <h2 id="soon-heading" className="frame__title">
+              Coming up
+            </h2>
+            <span className="dash__head-note">Next two weeks</span>
+          </div>
+          {comingUp.length === 0 ? (
+            <p className="dash__none dash__none--pad">Nothing has a date on it in the next two weeks.</p>
+          ) : (
+            <ul className="rows">
+              {comingUp.slice(0, 5).map((r) => (
+                <li key={r.key}>
+                  <Link className="rows__link rows__link--soon" to={r.to}>
+                    <span className={r.late ? "rows__day rows__day--late num" : "rows__day num"}>
+                      {r.late && <span className="rows__day-flag">Overdue</span>}
+                      {r.when}
+                    </span>
+                    <span className="rows__stack">
+                      <span className="rows__name">{r.title}</span>
+                      <span className="rows__sub">
+                        {r.tag} · {r.sub}
+                      </span>
+                    </span>
+                    <Icon name="chevronRight" className="row-link__chev" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          {comingUp.length > 5 && <p className="frame__foot">And {comingUp.length - 5} more.</p>}
+        </section>
+        </div>
       </div>
     </>
   );

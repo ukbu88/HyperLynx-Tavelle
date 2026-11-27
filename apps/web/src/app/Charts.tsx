@@ -25,6 +25,61 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /**
+ * Eases a grid of numbers from where it is to where it should be, so lines
+ * glide to their new shape instead of jumping. Rows are lines, columns are
+ * points. A line that is new starts flat on `floor`. When the number of points
+ * changes, or motion is switched off, it goes straight to the new shape.
+ */
+function useGlide(target: number[][], floor: number, snapKey: string) {
+  const [shown, setShown] = useState(target);
+  const shownRef = useRef(target);
+  const snapRef = useRef(snapKey);
+  const signature = target.map((row) => row.map((v) => Math.round(v)).join(",")).join("|");
+
+  useEffect(() => {
+    const from = shownRef.current;
+    const sameShape = from.length > 0 && from[0]?.length === target[0]?.length;
+    const snap =
+      snapRef.current !== snapKey ||
+      !sameShape ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    snapRef.current = snapKey;
+    const finish = () => {
+      shownRef.current = target;
+      setShown(target);
+    };
+    if (snap) return finish();
+
+    const duration = 420;
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - (1 - t) ** 3;
+      const next = target.map((row, i) =>
+        row.map((v, j) => {
+          const a = from[i]?.[j] ?? floor;
+          return a + (v - a) * eased;
+        }),
+      );
+      shownRef.current = next;
+      setShown(next);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    // Frames stop while the window is in the background; make sure it still lands.
+    const settle = window.setTimeout(finish, duration + 80);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature stands in for target
+  }, [signature, floor, snapKey]);
+
+  return shown;
+}
+
+/**
  * A round number at or above `max`, and the tick step that divides it cleanly.
  * `whole` keeps the step to whole numbers, for things that are counted.
  */
@@ -80,6 +135,14 @@ export function LineChart({
   const band = points.length > 0 ? plotW / points.length : 0;
   const x = (i: number) => pad.left + band * (i + 0.5);
   const last = points.length - 1;
+  // Where each line should sit, and where it is drawn right now on its way there.
+  const ys = useGlide(
+    series.map((s) => points.map((p) => y(p.values[s.key] ?? 0))),
+    pad.top + plotH,
+    String(width),
+  );
+  const at = (si: number, i: number) =>
+    ys[si]?.[i] ?? y(points[i]?.values[series[si]!.key] ?? 0);
 
   const shown = active !== null ? points[active] : undefined;
   const tipLeft = active === null ? 0 : Math.min(Math.max(x(active), 96), Math.max(96, width - 96));
@@ -88,7 +151,7 @@ export function LineChart({
     <div className="chart" ref={ref}>
       {/* One line needs no legend: the tab already says what it is. */}
       {series.length > 1 && (
-        <ul className="chart__legend" aria-hidden="true">
+        <ul className="chart__legend" key={series.map((s) => s.name).join()} aria-hidden="true">
           {series.map((s) => (
             <li key={s.key}>
               <span className="chart__key" style={{ background: s.colour }} />
@@ -106,14 +169,17 @@ export function LineChart({
           aria-label={title}
           onPointerLeave={() => setActive(null)}
         >
-          {ticks.map((t) => (
-            <g key={t}>
-              <line className="chart__grid" x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} />
-              <text className="chart__tick" x={pad.left - 8} y={y(t)} dy="0.32em" textAnchor="end">
-                {formatTick(t)}
-              </text>
-            </g>
-          ))}
+          {/* A new scale fades in, so the numbers on the axis don't flick. */}
+          <g className="chart__ticks" key={`${top}:${step}:${formatTick(top)}`}>
+            {ticks.map((t) => (
+              <g key={t}>
+                <line className="chart__grid" x1={pad.left} x2={width - pad.right} y1={y(t)} y2={y(t)} />
+                <text className="chart__tick" x={pad.left - 8} y={y(t)} dy="0.32em" textAnchor="end">
+                  {formatTick(t)}
+                </text>
+              </g>
+            ))}
+          </g>
           <line
             className="chart__axis"
             x1={pad.left}
@@ -122,23 +188,31 @@ export function LineChart({
             y2={pad.top + plotH}
           />
           {active !== null && (
-            <line className="chart__cross" x1={x(active)} x2={x(active)} y1={pad.top} y2={pad.top + plotH} />
+            <line
+              className="chart__cross"
+              x1={0}
+              x2={0}
+              y1={pad.top}
+              y2={pad.top + plotH}
+              style={{ transform: `translateX(${x(active)}px)` }}
+            />
           )}
-          {series.map((s) => (
-            <g key={s.key}>
+          {/* Lines are keyed by their place, not their name, so switching tabs moves them. */}
+          {series.map((s, si) => (
+            <g key={si}>
               <polyline
                 className="chart__line"
                 stroke={s.colour}
-                points={points.map((p, i) => `${x(i)},${y(p.values[s.key] ?? 0)}`).join(" ")}
+                points={points.map((_, i) => `${x(i)},${at(si, i)}`).join(" ")}
               />
               {/* A dot marks the latest period, and the one being read. */}
-              {points.map((p, i) =>
+              {points.map((_, i) =>
                 i === last || i === active ? (
                   <circle
                     key={i}
                     className="chart__dot"
                     cx={x(i)}
-                    cy={y(p.values[s.key] ?? 0)}
+                    cy={at(si, i)}
                     r={4.5}
                     fill={s.colour}
                   />

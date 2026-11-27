@@ -255,7 +255,7 @@ export function CustomerDetailPage() {
             ))}
           </div>
 
-          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tabpanel">
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tabpanel" key={tab}>
             {tab === "notes" && (
               <TimelineTab
                 customerId={customer.id}

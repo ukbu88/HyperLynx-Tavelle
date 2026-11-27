@@ -119,7 +119,7 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 24px;
+  width: 28px;
   height: var(--hit);
 }
 
@@ -1081,16 +1081,6 @@
   color: var(--ink);
 }
 
-.tab--active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--ink);
-}
-
 .tab__count {
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
@@ -1185,9 +1175,131 @@
   }
 }
 
+/* The headlines across the top: one per subject, each a way into the graph. */
+.glances {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 760px) {
+  .glances {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1180px) {
+  .glances {
+    grid-column: 1 / -1;
+  }
+}
+
+.glance {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+  box-shadow: var(--panel-shadow);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--t-quick) var(--ease-std),
+    transform var(--t-quick) var(--ease-out);
+}
+
+.glance:hover {
+  border-color: var(--line-strong);
+}
+
+.glance:active {
+  transform: scale(0.985);
+}
+
+.glance--on,
+.glance--on:hover {
+  border-color: var(--ink-2);
+}
+
+.glance__label {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.glance__value {
+  font-size: var(--fs-kpi);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glance__sub {
+  min-height: 1lh;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.glance__sub--alert {
+  color: var(--danger);
+  font-weight: 500;
+}
+
 .dash__main {
   container-type: inline-size;
   min-width: 0;
+}
+
+/* Waiting, and under it what is coming up. */
+.dash__rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s-5);
+  min-width: 0;
+}
+
+.dash__head-note {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/* Two classes, so the phone rule for plain rows can't undo the date column. */
+.rows__link.rows__link--soon {
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: var(--s-3);
+  min-height: 56px;
+}
+
+.rows__day {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.rows__day--late {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.rows__day-flag {
+  display: block;
+  font-size: var(--fs-xs);
 }
 
 .dash__waiting {
@@ -1433,6 +1545,12 @@
   stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
+  transition: stroke var(--t-base) var(--ease-std);
+}
+
+.chart__ticks,
+.chart__legend {
+  animation: fade-in var(--t-base) var(--ease-std) both;
 }
 
 /* A ring in the page colour keeps a dot readable where it crosses a line. */
@@ -1444,6 +1562,7 @@
 .chart__cross {
   stroke: var(--line-strong);
   stroke-width: 1;
+  transition: transform var(--t-quick) var(--ease-out);
 }
 
 .chart__group {
@@ -1475,6 +1594,8 @@
   font-size: var(--fs-sm);
   transform: translateX(-50%);
   pointer-events: none;
+  transition: left var(--t-quick) var(--ease-out);
+  animation: fade-in var(--t-quick) var(--ease-std) both;
 }
 
 .chart__tip-title {
@@ -2491,6 +2612,28 @@
   }
 }
 
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Something that arrives because you asked for it: it rises a little as it fades in. */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* The same rise without the fade, for anything that holds frosted glass: fading a
+   whole page would switch the frost off until the fade finished. */
+@keyframes settle-in {
+  from {
+    transform: translateY(8px);
+  }
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.45;
@@ -2540,24 +2683,21 @@
     gap: var(--s-2);
   }
 
-  .appbar__mark {
-    display: none;
-  }
-
   .switcher__button {
     max-width: 190px;
   }
 
   .topnav__link {
-    padding-inline: 10px;
+    padding-inline: 8px;
+    font-size: var(--fs-sm);
   }
 
   .topnav__link--active {
-    padding-left: 21px;
+    padding-left: 19px;
   }
 
   .topnav__link--active::before {
-    left: 10px;
+    left: 8px;
   }
 
   .appbar__new {
@@ -2584,7 +2724,6 @@
   }
 
   .topnav,
-  .appbar__mark,
   .appbar__account {
     display: none;
   }
@@ -4489,4 +4628,82 @@
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* ——— Light motion ———
+   Hover and selected states ease instead of snapping, and content that changes
+   because you asked for it arrives rather than appearing. The duration tokens
+   drop to nothing when the system asks for reduced motion. */
+
+.view,
+.tab,
+.chip,
+.rows__link,
+.switcher__item,
+.icon-btn,
+.avatar,
+.table__row {
+  transition:
+    background-color var(--t-quick) var(--ease-std),
+    border-color var(--t-quick) var(--ease-std),
+    color var(--t-quick) var(--ease-std),
+    box-shadow var(--t-quick) var(--ease-std);
+}
+
+/* The line under a tab draws out from the middle when the tab is chosen. */
+.tab::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--ink);
+  transform: scaleX(0);
+  transition: transform var(--t-base) var(--ease-out);
+}
+
+.tab--active::after {
+  transform: none;
+}
+
+.row-link__chev {
+  transition: transform var(--t-quick) var(--ease-out);
+}
+
+.rows__link:hover .row-link__chev {
+  transform: translateX(2px);
+}
+
+.barlist__bar {
+  transform-origin: left center;
+  transition: width var(--t-base) var(--ease-out);
+  animation: grow-in var(--t-slow) var(--ease-settle) both;
+}
+
+.track__bar {
+  transition: background-color var(--t-base) var(--ease-std);
+}
+
+/* A new tab's figures and detail, or the other side of a switch. */
+.figures,
+.dash__side,
+.rows--arrive {
+  animation: rise-in var(--t-base) var(--ease-out) both;
+}
+
+/* A page, or a tab that holds cards, settles into place without fading. */
+.page__content,
+.tabpanel {
+  animation: settle-in var(--t-base) var(--ease-out);
+}
+
+.page__content {
+  min-width: 0;
+}
+
+@keyframes grow-in {
+  from {
+    transform: scaleX(0);
+  }
 }

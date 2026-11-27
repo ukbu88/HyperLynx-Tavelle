@@ -94,11 +94,11 @@ body {
 
 /* ——— The Tavelle mark ——— */
 
+/* The folded ribbon. One file, also used as the browser tab icon. */
 .tavelle-mark {
   display: block;
   flex: none;
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius);
-  background: var(--ink);
+  width: 26px;
+  height: 26px;
+  background: url("/tavelle-symbol.svg") center / contain no-repeat;
 }
