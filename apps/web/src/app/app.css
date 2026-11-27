@@ -1169,6 +1169,100 @@
   gap: var(--s-2);
 }
 
+/* ——— Finances ——— */
+
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin-bottom: var(--s-4);
+}
+
+.period__label {
+  min-width: 13ch;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  text-align: center;
+}
+
+.kpi dd.kpi__sub {
+  margin-top: var(--s-2);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.4;
+  color: var(--ink-3);
+}
+
+.kpi dd.kpi__neg {
+  color: var(--danger);
+}
+
+.money {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.money--in {
+  color: var(--ok-ink);
+}
+
+.money--out {
+  color: var(--ink);
+}
+
+.money__gst {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.money__date {
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.money__for {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.due {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  padding: var(--s-3) var(--s-5);
+}
+
+.due .rows__stack {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.frame__foot {
+  margin: 0;
+  padding: var(--s-3) var(--s-5);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.view__count--alert {
+  color: var(--signal-ink);
+  font-weight: 600;
+}
+
+@media (max-width: 767.98px) {
+  .due .btn {
+    width: 100%;
+  }
+}
+
 /* ——— Projects: where the work is up to ——— */
 
 /* One segment per stage. The names sit under the bar when there is room for them. */

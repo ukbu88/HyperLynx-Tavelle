@@ -67,9 +67,9 @@ export const MODULE_CATALOG = [
   },
   {
     key: "financials",
-    name: "Financials",
-    description: "Proposals, invoices and payments.",
-    status: "planned",
+    name: "Finances",
+    description: "Money in and out, recurring items and GST. Owners and admins only.",
+    status: "available",
   },
   {
     key: "subscriptions",
@@ -97,8 +97,8 @@ export function isAvailableModule(key: string): boolean {
 
 /** Modules each business type starts with (planned keys apply once they ship). */
 export const BUSINESS_KIND_PRESETS: Record<BusinessKind, readonly ModuleKey[]> = {
-  service: ["crm", "sales", "tasks", "projects", "documents", "portal"],
-  software: ["crm", "sales", "tasks", "subscriptions", "support"],
+  service: ["crm", "sales", "tasks", "projects", "documents", "portal", "financials"],
+  software: ["crm", "sales", "tasks", "subscriptions", "support", "financials"],
   custom: ["crm"],
 };
 

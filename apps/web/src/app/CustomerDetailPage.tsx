@@ -16,6 +16,7 @@ import { CustomerSalesTab } from "./SalesPages";
 import { CustomerPortalTab } from "./CustomerPortalTab";
 import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { CustomerProjectsSection } from "./ProjectsPages";
+import { CustomerMoneyCard } from "./FinancePages";
 import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
@@ -48,11 +49,12 @@ const TAB_LABEL: Record<Tab, string> = {
 
 export function CustomerDetailPage() {
   const { id = "" } = useParams();
-  const { activeBusiness, notify } = useWorkspace();
+  const { activeBusiness, canManage, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const hasPortal = activeBusiness.modules.includes("portal");
   const hasSales = activeBusiness.modules.includes("sales");
   const hasProjects = activeBusiness.modules.includes("projects");
+  const showMoney = canManage && activeBusiness.modules.includes("financials");
   const tabs: Tab[] = [
     "notes",
     "contacts",
@@ -227,6 +229,7 @@ export function CustomerDetailPage() {
             error={contactsError}
             onOpenContacts={() => setParams({ tab: "contacts" }, { replace: true })}
           />
+          {showMoney && <CustomerMoneyCard customerId={customer.id} />}
         </aside>
 
         <div className="record__main">

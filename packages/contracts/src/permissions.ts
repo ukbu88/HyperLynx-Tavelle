@@ -16,6 +16,7 @@ export const PermissionSchema = z.enum([
   "project:write",
   "task:write",
   "portal:invite",
+  "finance:manage",
 ]);
 export type Permission = z.infer<typeof PermissionSchema>;
 
@@ -33,6 +34,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "project:write",
     "task:write",
     "portal:invite",
+    "finance:manage",
   ],
   admin: [
     "org:manage",
@@ -46,6 +48,7 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "project:write",
     "task:write",
     "portal:invite",
+    "finance:manage",
   ],
   member: [
     "member:read",

@@ -24,10 +24,12 @@ describe("resolveInitialModules", () => {
       "sales",
       "projects",
       "portal",
+      "financials",
     ]);
     expect(resolveInitialModules(input({ name: "A", kind: "software" }))).toEqual([
       "crm",
       "sales",
+      "financials",
     ]);
   });
 

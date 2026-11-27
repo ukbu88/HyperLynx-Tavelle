@@ -85,6 +85,13 @@
       "when": 1795740645723,
       "tag": "0011_colossal_raider",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1795749073117,
+      "tag": "0012_salty_red_wolf",
+      "breakpoints": true
     }
   ]
 }

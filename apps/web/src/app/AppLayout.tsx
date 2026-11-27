@@ -103,7 +103,7 @@ function envFor(pathname: string): Env {
   return "business";
 }
 
-function navFor(env: Env, business: Business | null): NavItem[] {
+function navFor(env: Env, business: Business | null, canManage: boolean): NavItem[] {
   if (env === "org") {
     return [
       { to: "/app/org", label: "Overview", icon: "overview", end: true },
@@ -124,6 +124,10 @@ function navFor(env: Env, business: Business | null): NavItem[] {
       : []),
     ...(business?.modules.includes("crm") && business.modules.includes("projects")
       ? [{ to: "/app/projects", label: "Projects", icon: "projects" as const }]
+      : []),
+    // Money is for owners and admins only.
+    ...(canManage && business?.modules.includes("financials")
+      ? [{ to: "/app/finance", label: "Finances", icon: "finance" as const }]
       : []),
     { to: "/app/settings", label: "Settings", icon: "settings" },
   ];
@@ -343,7 +347,7 @@ export function AppLayout() {
     openBusiness,
     notify,
   };
-  const nav = navFor(env, activeBusiness);
+  const nav = navFor(env, activeBusiness, canManage);
   const here =
     env === "org"
       ? { name: orgName, sub: "Organisation" }
@@ -366,6 +370,9 @@ export function AppLayout() {
           : []),
       ]
     : [];
+  if (canManage && modules.includes("financials")) {
+    newItems.push({ label: "New money entry", to: "/app/finance?new=1" });
+  }
   const area = env === "org" ? "Organisation" : env === "platform" ? "Platform" : null;
   const initials = monogram(me.user.name || me.user.email);
 

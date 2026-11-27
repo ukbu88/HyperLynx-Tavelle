@@ -37,3 +37,4 @@ export {
 } from "./portal.js";
 export { pipelines, pipelineStages, opportunities } from "./sales.js";
 export { projects } from "./projects.js";
+export { financeEntries, financeRecurring } from "./finance.js";
