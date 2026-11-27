@@ -153,7 +153,9 @@
   padding: var(--s-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-3);
   animation: pop-in var(--t-quick) var(--ease-out) both;
 }
@@ -572,7 +574,9 @@
   padding: var(--s-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-3);
   animation: pop-in var(--t-quick) var(--ease-out) both;
 }
@@ -626,7 +630,9 @@
 .frame {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
@@ -839,7 +845,9 @@
   padding: var(--s-5);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-1);
 }
 
@@ -1410,7 +1418,9 @@
   padding: 0;
   border: 0;
   border-left: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-3);
   color: var(--ink);
   font-size: var(--fs-md);
@@ -1501,7 +1511,9 @@
 .settings__section {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-1);
   overflow: hidden;
   scroll-margin-top: var(--s-5);
@@ -1569,7 +1581,9 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 .biz {
@@ -1602,7 +1616,9 @@
   padding: var(--s-4);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   max-width: 720px;
 }
 
@@ -1653,7 +1669,9 @@
   padding: var(--s-6);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-2);
   color: var(--ink-2);
 }
@@ -1866,9 +1884,9 @@
     z-index: 80;
     width: min(320px, 88vw);
     padding-top: calc(var(--s-3) + var(--safe-top));
-    background: var(--surface);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    background: var(--panel-strong);
+    -webkit-backdrop-filter: var(--frost);
+    backdrop-filter: var(--frost);
     transform: translateX(-100%);
     visibility: hidden;
     transition:
@@ -2166,7 +2184,9 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 .feature {
@@ -2278,7 +2298,9 @@
   padding: var(--s-3) var(--s-4);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   color: var(--ink-2);
 }
 
@@ -2287,7 +2309,9 @@
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   color: var(--ink);
   font-size: var(--fs-md);
   line-height: 1.5;
@@ -2964,7 +2988,9 @@
   padding: var(--s-4) var(--s-5);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--panel);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
   box-shadow: var(--shadow-1);
   white-space: pre-wrap;
 }
@@ -3237,7 +3263,9 @@
   margin: 0 calc(-1 * var(--s-5)) calc(-1 * var(--s-5));
   padding: var(--s-3) var(--s-5);
   border-top: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--panel-strong);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
 }
 
 /* ——— Timeline: events sit quieter than notes ——— */

@@ -28,6 +28,10 @@
   /* The frost on every see-through surface: the same clear blur as the HyperLynx site's
      top menu. Blur and a lift in saturation; the surface adds its own faint tint. */
   --frost: blur(16px) saturate(1.45);
+  /* Frosted panels keep a white wash so they still stand off the page. Overlays that
+     sit on top of other content carry more of it, so what they hold stays easy to read. */
+  --panel: rgb(255 255 255 / 0.7);
+  --panel-strong: rgb(255 255 255 / 0.88);
   --lane: rgb(20 22 26 / 0.04); /* a column that holds white cards: darker than the page, never lighter */
   --glass-strong: rgb(255 255 255 / 0.82);
   --glass-org: rgb(240 243 242 / 0.7);
@@ -142,6 +146,8 @@
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --frost: none;
+    --panel: var(--surface);
+    --panel-strong: var(--surface);
     --glass: #f2f2ee;
     --glass-strong: #fbfbfa;
     --glass-org: #eef0ee;
