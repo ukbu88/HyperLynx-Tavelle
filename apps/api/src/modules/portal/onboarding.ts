@@ -260,6 +260,34 @@ export async function removeStep(db: TavelleDb, step: StepRow) {
   await db.delete(customerSteps).where(eq(customerSteps.id, step.id));
 }
 
+/** Per customer, how many visible checklist steps are still theirs to do. */
+export async function customerStepsWaiting(
+  db: TavelleDb,
+  where: { orgId: string; businessId: string },
+) {
+  const rows = await db
+    .select({
+      clientId: customerSteps.clientId,
+      customerName: clients.name,
+      count: sql<number>`count(*)`,
+    })
+    .from(customerSteps)
+    .innerJoin(clients, eq(clients.id, customerSteps.clientId))
+    .where(
+      and(
+        eq(customerSteps.orgId, where.orgId),
+        eq(customerSteps.businessId, where.businessId),
+        eq(customerSteps.assignee, "customer"),
+        eq(customerSteps.status, "open"),
+        eq(customerSteps.customerVisible, true),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .groupBy(customerSteps.clientId, clients.name)
+    .all();
+  return rows.map((r) => ({ ...r, count: Number(r.count) }));
+}
+
 /* ——— Templates ——— */
 
 function parseTemplateSteps(raw: string): TemplateStep[] {

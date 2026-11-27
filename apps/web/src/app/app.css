@@ -1169,6 +1169,358 @@
   gap: var(--s-2);
 }
 
+/* ——— Overview: the dashboard ——— */
+
+.dash {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-5);
+  align-items: start;
+}
+
+.dash__block {
+  min-width: 0;
+}
+
+@media (min-width: 1180px) {
+  .dash {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .dash__block {
+    grid-column: span 2;
+  }
+
+  .dash__block--wide {
+    grid-column: span 4;
+  }
+
+  .dash__block--half {
+    grid-column: span 3;
+  }
+
+  .dash__block--full {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1179.98px) {
+  .dash {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash__block--wide,
+  .dash__block--full {
+    grid-column: 1 / -1;
+  }
+}
+
+.dash__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+
+.dash__tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2) var(--s-4);
+}
+
+/* On a phone the period switch and link drop under the block's title. */
+@media (max-width: 767.98px) {
+  .dash__block > .frame__head {
+    flex-wrap: wrap;
+    padding-block: var(--s-3);
+  }
+
+  .dash__tools {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+
+  .dash__tools:has(> :only-child) {
+    flex: 0 1 auto;
+  }
+}
+
+.dash__sub {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.dash__none {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.dash__none--pad {
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+
+.dash__list {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+
+.dash__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s-3);
+  align-items: baseline;
+}
+
+.dash__list-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash__list .followup {
+  grid-column: 1 / -1;
+}
+
+/* Headline figures inside a block: a label over a number, side by side. */
+.figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-6);
+  margin: 0;
+}
+
+.figures--stack {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.figure {
+  min-width: 0;
+}
+
+.figure dt {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.figure dd {
+  margin: 2px 0 0;
+  font-size: var(--fs-kpi);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.figures--stack .figure dd {
+  font-size: var(--fs-title);
+}
+
+.rows__name .tag {
+  font-weight: 500;
+}
+
+/* ——— Charts ——— */
+
+.chart {
+  position: relative;
+  min-width: 0;
+}
+
+.chart__svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  margin: 0 0 var(--s-2);
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.chart__legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.chart__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.chart__grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart__axis {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.chart__tick,
+.chart__x {
+  fill: var(--ink-3);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__x--now {
+  fill: var(--ink);
+  font-weight: 600;
+}
+
+.chart__band {
+  fill: transparent;
+}
+
+.chart__band--on {
+  fill: var(--wash);
+}
+
+.chart__group {
+  outline: none;
+}
+
+.chart__group:focus-visible .chart__band {
+  fill: var(--wash);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.chart__tip {
+  position: absolute;
+  top: 0;
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  min-width: 168px;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-sm);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.chart__tip-title {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.chart__tip-row {
+  display: grid;
+  grid-template-columns: 12px auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--ink-2);
+}
+
+.chart__tip-row strong {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__tip-row--sum {
+  margin-top: 2px;
+  padding-top: var(--s-1);
+  border-top: 1px solid var(--line);
+}
+
+.chart__key {
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.chart__key--none {
+  background: none;
+}
+
+.chartbox {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-1);
+}
+
+.chartbox__toggle {
+  justify-self: start;
+}
+
+.table--plain {
+  font-size: var(--fs-sm);
+}
+
+/* A short list of bars on one baseline, each with its figure at the end. */
+.barlist {
+  display: grid;
+  gap: var(--s-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.barlist__row {
+  display: grid;
+  grid-template-columns: minmax(84px, 30%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--fs-sm);
+}
+
+.barlist__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+}
+
+.barlist__track {
+  display: block;
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+  background: var(--viz-track);
+}
+
+.barlist__bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+
+.barlist__value {
+  min-width: 7ch;
+  font-weight: 600;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.barlist__note {
+  display: inline-block;
+  min-width: 6ch;
+  margin-left: var(--s-2);
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
 /* ——— Finances ——— */
 
 .period {

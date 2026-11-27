@@ -829,6 +829,29 @@ export function recordRecurring(id: string, input: { date: string; amountCents?:
 }
 
 /** `today` is the viewer's own date, so "this month" matches their calendar. */
-export function getFinanceSummary(today: string) {
-  return api<{ op: string; summary: FinanceSummary }>(`/api/finance/summary?today=${today}`);
+export function getFinanceSummary(today: string, months = 6) {
+  return api<{ op: string; summary: FinanceSummary }>(
+    `/api/finance/summary?today=${today}&months=${months}`,
+  );
+}
+
+/* ——— What is waiting, across the business ——— */
+
+export type WaitingSignoff = {
+  id: string;
+  clientId: string;
+  customerName: string;
+  kind: string;
+  title: string;
+  note: string | null;
+  createdAt: string;
+  respondedAt: string | null;
+};
+
+export function getWaiting() {
+  return api<{
+    withCustomer: WaitingSignoff[];
+    changesRequested: WaitingSignoff[];
+    steps: Array<{ clientId: string; customerName: string; count: number }>;
+  }>("/api/waiting");
 }

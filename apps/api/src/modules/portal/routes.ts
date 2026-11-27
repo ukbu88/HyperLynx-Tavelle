@@ -38,6 +38,7 @@ import {
   createStep,
   customerCanSeeFile,
   customerExists,
+  customerStepsWaiting,
   downloadResponse,
   getFile,
   getFileInBusiness,
@@ -85,6 +86,7 @@ import {
   createSignoff,
   fileHasSignoff,
   getSignoffInBusiness,
+  listOutstandingSignoffs,
   listSignoffs,
   respondToSignoff,
   serializeSignoff,
@@ -654,6 +656,36 @@ portalRoutes.get("/customer-requests/open", async (c) => {
   return c.json({
     op: RequestOps.list,
     requests: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+  });
+});
+
+/**
+ * What is waiting, across the business: approvals and signatures still with a
+ * customer, ones that came back asking for changes, and checklist steps that
+ * are the customer's to do.
+ */
+portalRoutes.get("/waiting", async (c) => {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const [signoffs, steps] = await Promise.all([
+    listOutstandingSignoffs(db, guard.tenant),
+    customerStepsWaiting(db, guard.tenant),
+  ]);
+  const view = (s: (typeof signoffs)[number]) => ({
+    id: s.id,
+    clientId: s.clientId,
+    customerName: s.customerName,
+    kind: s.kind,
+    title: s.title,
+    note: s.responseNote,
+    createdAt: s.createdAt.toISOString(),
+    respondedAt: s.respondedAt?.toISOString() ?? null,
+  });
+  return c.json({
+    withCustomer: signoffs.filter((s) => s.status === "pending").map(view),
+    changesRequested: signoffs.filter((s) => s.status === "changes_requested").map(view),
+    steps,
   });
 });
 

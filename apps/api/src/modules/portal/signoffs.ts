@@ -1,5 +1,5 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { customerFiles, customerSignoffs, type TavelleDb } from "@tavelle/db";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { clients, customerFiles, customerSignoffs, type TavelleDb } from "@tavelle/db";
 import {
   signoffResponseError,
   type SignoffCreateInput,
@@ -208,6 +208,41 @@ export async function respondToSignoff(
   };
   await db.update(customerSignoffs).set(patch).where(eq(customerSignoffs.id, signoff.id));
   return { signoff: { ...signoff, ...patch } as SignoffRow, signing };
+}
+
+/**
+ * Across the whole business: what is still with a customer (pending) and what
+ * has come back needing work (changes requested). Newest first.
+ */
+export async function listOutstandingSignoffs(
+  db: TavelleDb,
+  where: { orgId: string; businessId: string },
+) {
+  return db
+    .select({
+      id: customerSignoffs.id,
+      clientId: customerSignoffs.clientId,
+      customerName: clients.name,
+      kind: customerSignoffs.kind,
+      title: customerSignoffs.title,
+      status: customerSignoffs.status,
+      responseNote: customerSignoffs.responseNote,
+      createdAt: customerSignoffs.createdAt,
+      respondedAt: customerSignoffs.respondedAt,
+    })
+    .from(customerSignoffs)
+    .innerJoin(clients, eq(clients.id, customerSignoffs.clientId))
+    .where(
+      and(
+        eq(customerSignoffs.orgId, where.orgId),
+        eq(customerSignoffs.businessId, where.businessId),
+        inArray(customerSignoffs.status, ["pending", "changes_requested"]),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .orderBy(desc(customerSignoffs.createdAt))
+    .limit(100)
+    .all();
 }
 
 /** Whether a file is the subject of any approval or signature, so it can't be quietly removed. */

@@ -251,10 +251,16 @@ financeRoutes.post("/finance/recurring/:id/record", async (c) => {
   );
 });
 
-/** Domain op: finance.summary — ?today=YYYY-MM-DD (the caller's own date). */
+/** Domain op: finance.summary — ?today=YYYY-MM-DD (the caller's own date) &months=3..24 */
 financeRoutes.get("/finance/summary", async (c) => {
   const g = guard(c);
   if ("status" in g) return c.json(g.body, g.status);
-  const summary = await buildSummary(getDb(c.env), g.tenant, todayFrom(c.req.query("today")));
+  const months = Math.min(24, Math.max(3, Number(c.req.query("months")) || 6));
+  const summary = await buildSummary(
+    getDb(c.env),
+    g.tenant,
+    todayFrom(c.req.query("today")),
+    Math.round(months),
+  );
   return c.json({ op: FinanceOps.summary, summary: FinanceSummarySchema.parse(summary) });
 });
