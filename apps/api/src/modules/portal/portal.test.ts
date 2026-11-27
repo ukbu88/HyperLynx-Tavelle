@@ -28,6 +28,7 @@ describe("statusChangeBlocker", () => {
 describe("portal home contract", () => {
   it("only carries customer-facing fields", () => {
     expect(Object.keys(PortalHomeSchema.shape).sort()).toEqual([
+      "approvals",
       "business",
       "contacts",
       "customer",

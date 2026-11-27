@@ -75,6 +75,8 @@ export const CustomerFileSchema = z.object({
   name: z.string(),
   size: z.number(),
   uploadedByKind: z.enum(["staff", "customer"]),
+  /** Staff files only: whether the customer can see it. Their own uploads always are. */
+  sharedWithCustomer: z.boolean(),
   createdAt: z.string(),
 });
 export type CustomerFile = z.infer<typeof CustomerFileSchema>;
@@ -188,13 +190,118 @@ export const RequestUpdateInputSchema = z
   });
 export type RequestUpdateInput = z.infer<typeof RequestUpdateInputSchema>;
 
+/* ——— Files shared in either direction ——— */
+
+export const FileOps = {
+  list: "files.list",
+  staffUpload: "files.staffUpload",
+  setShared: "files.setShared",
+  remove: "files.remove",
+  customerUpload: "files.customerUpload",
+} as const;
+
+export const FileShareInputSchema = z.object({ sharedWithCustomer: z.boolean() });
+
+/* ——— Approvals and signatures ——— */
+
+export const SignoffOps = {
+  list: "signoffs.list",
+  request: "signoffs.request",
+  withdraw: "signoffs.withdraw",
+  customerApprove: "signoffs.customerApprove",
+  customerSign: "signoffs.customerSign",
+  customerRequestChanges: "signoffs.customerRequestChanges",
+} as const;
+
+export const SignoffKindSchema = z.enum(["approval", "signature"]);
+export type SignoffKind = z.infer<typeof SignoffKindSchema>;
+export const SignoffStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "changes_requested",
+  "withdrawn",
+]);
+export type SignoffStatus = z.infer<typeof SignoffStatusSchema>;
+
+const SignoffFileSchema = z.object({ id: z.string(), name: z.string(), size: z.number() });
+
+/** The staff view: includes the evidence kept for a signature. */
+export const SignoffSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  kind: SignoffKindSchema,
+  title: z.string(),
+  body: z.string().nullable(),
+  linkUrl: z.string().nullable(),
+  file: SignoffFileSchema.nullable(),
+  status: SignoffStatusSchema,
+  responseNote: z.string().nullable(),
+  respondedByName: z.string().nullable(),
+  respondedAt: z.string().nullable(),
+  signedName: z.string().nullable(),
+  signedIp: z.string().nullable(),
+  signedFileSha256: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type Signoff = z.infer<typeof SignoffSchema>;
+
+const httpUrl = z
+  .string()
+  .trim()
+  .max(500)
+  .url()
+  .refine((v) => /^https?:\/\//i.test(v), { message: "Use a link that starts with https://" });
+
+export const SignoffCreateInputSchema = z
+  .object({
+    kind: SignoffKindSchema,
+    title: z.string().trim().min(1).max(200),
+    /** What they are being asked to agree to, in plain words. */
+    body: z.string().trim().max(4000).nullable().optional(),
+    /** Somewhere to look: a preview site, a design, a hosted document. */
+    linkUrl: httpUrl.nullable().optional(),
+    /** One of this customer's files. Sending it shares it with them. */
+    fileId: z.string().min(1).nullable().optional(),
+  })
+  .refine((v) => v.kind !== "signature" || Boolean(v.body) || Boolean(v.fileId), {
+    message: "A signature needs something to sign: attach a file or write the terms.",
+    path: ["body"],
+  });
+export type SignoffCreateInput = z.infer<typeof SignoffCreateInputSchema>;
+
+export const SignoffRespondInputSchema = z.object({
+  decision: z.enum(["approve", "changes"]),
+  note: z.string().trim().max(2000).optional(),
+  /** Signatures only: the signer's full name as typed, and their explicit agreement. */
+  signedName: z.string().trim().max(200).optional(),
+  agree: z.boolean().optional(),
+});
+export type SignoffRespondInput = z.infer<typeof SignoffRespondInputSchema>;
+
+/** Why a customer's response can't be accepted, or null when it can. */
+export function signoffResponseError(
+  signoff: { kind: string; status: string },
+  input: SignoffRespondInput,
+): string | null {
+  if (signoff.status !== "pending") return "This has already been answered.";
+  if (input.decision === "changes") {
+    return input.note ? null : "Say what you’d like changed.";
+  }
+  if (signoff.kind === "signature") {
+    if (!input.signedName || input.signedName.length < 2) return "Type your full name to sign.";
+    if (input.agree !== true) return "Tick the box to confirm you agree.";
+  }
+  return null;
+}
+
 /* ——— What each business shows its customers ——— */
 
 export const PORTAL_SECTIONS = [
   { key: "onboarding", name: "Checklist", description: "Steps and progress, including anything you’ve asked them for." },
+  { key: "approvals", name: "Approvals", description: "Things you’ve sent them to approve or sign." },
   { key: "updates", name: "Updates", description: "Notes you’ve chosen to share." },
   { key: "requests", name: "Requests", description: "Lets them ask you for an update and see your reply." },
-  { key: "documents", name: "Documents", description: "Files they’ve uploaded." },
+  { key: "documents", name: "Files", description: "Files you’ve shared with them, and files they send you." },
   { key: "people", name: "People", description: "The contacts on their account." },
 ] as const;
 export type PortalSectionKey = (typeof PORTAL_SECTIONS)[number]["key"];
@@ -205,17 +312,26 @@ export const PortalSettingsSchema = z.object({
   sections: z
     .object({
       onboarding: z.boolean().default(true),
+      approvals: z.boolean().default(true),
       updates: z.boolean().default(true),
       requests: z.boolean().default(true),
       documents: z.boolean().default(true),
       people: z.boolean().default(true),
     })
-    .default({ onboarding: true, updates: true, requests: true, documents: true, people: true }),
+    .default({
+      onboarding: true,
+      approvals: true,
+      updates: true,
+      requests: true,
+      documents: true,
+      people: true,
+    }),
 });
 export type PortalSettings = z.infer<typeof PortalSettingsSchema>;
 
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 export const MAX_FILES_PER_STEP = 10;
+export const MAX_FILES_PER_CUSTOMER = 200;
 
 /**
  * Exactly what a customer sees. The staff preview returns this same shape.
@@ -244,6 +360,25 @@ export const PortalHomeSchema = z.object({
       ),
     })
     .nullable(),
+  /** Withdrawn requests are left out. No signer IP or file hash: that evidence is staff-only. */
+  approvals: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: SignoffKindSchema,
+        title: z.string(),
+        body: z.string().nullable(),
+        linkUrl: z.string().nullable(),
+        file: SignoffFileSchema.nullable(),
+        status: z.enum(["pending", "approved", "changes_requested"]),
+        responseNote: z.string().nullable(),
+        respondedByName: z.string().nullable(),
+        respondedAt: z.string().nullable(),
+        signedName: z.string().nullable(),
+        createdAt: z.string(),
+      }),
+    )
+    .nullable(),
   updates: z
     .array(z.object({ id: z.string(), body: z.string(), createdAt: z.string() }))
     .nullable(),
@@ -261,7 +396,16 @@ export const PortalHomeSchema = z.object({
     )
     .nullable(),
   documents: z
-    .array(z.object({ id: z.string(), name: z.string(), size: z.number(), createdAt: z.string() }))
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        size: z.number(),
+        createdAt: z.string(),
+        /** Who it came from: the business, or someone on the customer's side. */
+        from: z.enum(["business", "customer"]),
+      }),
+    )
     .nullable(),
   contacts: z
     .array(

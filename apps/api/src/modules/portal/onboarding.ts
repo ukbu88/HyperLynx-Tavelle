@@ -9,6 +9,7 @@ import {
   type TavelleDb,
 } from "@tavelle/db";
 import {
+  MAX_FILES_PER_CUSTOMER,
   MAX_FILES_PER_STEP,
   MAX_UPLOAD_BYTES,
   PortalSettingsSchema,
@@ -37,6 +38,7 @@ export function serializeFile(f: FileRow) {
     name: f.name,
     size: f.size,
     uploadedByKind: f.uploadedByKind as "staff" | "customer",
+    sharedWithCustomer: f.sharedWithCustomer,
     createdAt: f.createdAt.toISOString(),
   };
 }
@@ -405,29 +407,116 @@ export async function storeCustomerUpload(
   const blocker = uploadBlocker(opts.step, opts.file, Number(existing?.count ?? 0));
   if (blocker) return { error: blocker };
 
+  const row = await putFile(db, bucket, scope, {
+    file: opts.file,
+    stepId: opts.step.id,
+    by: "customer",
+    userId: opts.userId,
+    sharedWithCustomer: false,
+  });
+  // Supplying the file is what completes the step; staff can reopen it.
+  await updateStep(db, opts.step, { status: "done" }, "customer");
+  return { file: row };
+}
+
+async function sha256OfBytes(bytes: ArrayBuffer) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Bytes to R2, index row to D1. Every upload, from either side, goes through here. */
+async function putFile(
+  db: TavelleDb,
+  bucket: R2Bucket,
+  scope: CustomerScope,
+  opts: {
+    file: File;
+    stepId: string | null;
+    by: "staff" | "customer";
+    userId: string;
+    sharedWithCustomer: boolean;
+  },
+) {
   const id = newId();
   const name = safeFileName(opts.file.name);
   const r2Key = `org/${scope.orgId}/business/${scope.businessId}/customer/${scope.clientId}/${id}`;
-  await bucket.put(r2Key, await opts.file.arrayBuffer(), {
+  const bytes = await opts.file.arrayBuffer();
+  await bucket.put(r2Key, bytes, {
     httpMetadata: { contentType: "application/octet-stream" },
     customMetadata: { originalName: name },
   });
   const row: FileRow = {
     id,
     ...scope,
-    stepId: opts.step.id,
+    stepId: opts.stepId,
     name,
     contentType: opts.file.type || "application/octet-stream",
     size: opts.file.size,
     r2Key,
-    uploadedByKind: "customer",
+    uploadedByKind: opts.by,
     uploadedByUserId: opts.userId,
+    sharedWithCustomer: opts.sharedWithCustomer,
+    sha256: await sha256OfBytes(bytes),
     createdAt: new Date(),
   };
   await db.insert(customerFiles).values(row);
-  // Supplying the file is what completes the step; staff can reopen it.
-  await updateStep(db, opts.step, { status: "done" }, "customer");
-  return { file: row };
+  return row;
+}
+
+/** Size and count limits for a file that isn't tied to a checklist step. */
+export function looseUploadBlocker(file: { size: number }, existingCount: number): string | null {
+  if (file.size === 0) return "That file is empty.";
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return `Files can be up to ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`;
+  }
+  if (existingCount >= MAX_FILES_PER_CUSTOMER) {
+    return `This account already holds ${MAX_FILES_PER_CUSTOMER} files. Remove some first.`;
+  }
+  return null;
+}
+
+/** A file sent outside the checklist: by staff for the customer, or by the customer at any time. */
+export async function storeLooseFile(
+  db: TavelleDb,
+  bucket: R2Bucket,
+  scope: CustomerScope,
+  opts: { file: File; by: "staff" | "customer"; userId: string; sharedWithCustomer: boolean },
+) {
+  const existing = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(customerFiles)
+    .where(fileWhere(scope))
+    .get();
+  const blocker = looseUploadBlocker(opts.file, Number(existing?.count ?? 0));
+  if (blocker) return { error: blocker };
+  return { file: await putFile(db, bucket, scope, { ...opts, stepId: null }) };
+}
+
+export async function listFiles(db: TavelleDb, scope: CustomerScope) {
+  return db
+    .select()
+    .from(customerFiles)
+    .where(fileWhere(scope))
+    .orderBy(desc(customerFiles.createdAt))
+    .all();
+}
+
+export async function setFileShared(db: TavelleDb, file: FileRow, sharedWithCustomer: boolean) {
+  await db
+    .update(customerFiles)
+    .set({ sharedWithCustomer })
+    .where(eq(customerFiles.id, file.id));
+  return { ...file, sharedWithCustomer };
+}
+
+export async function removeFile(db: TavelleDb, bucket: R2Bucket, file: FileRow) {
+  await db.delete(customerFiles).where(eq(customerFiles.id, file.id));
+  await bucket.delete(file.r2Key);
+}
+
+/** What a customer may open: anything they sent, and staff files shared with them. */
+export function customerCanSeeFile(file: { uploadedByKind: string; sharedWithCustomer: boolean }) {
+  return file.uploadedByKind === "customer" || file.sharedWithCustomer;
 }
 
 export async function getFile(db: TavelleDb, scope: CustomerScope, fileId: string) {

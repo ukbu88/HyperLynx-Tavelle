@@ -81,6 +81,29 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return named("Opportunity reopened", "title");
     case "opportunities.update":
       return named("Opportunity updated", "title");
+    case "files.staffUpload":
+      return text("fileName")
+        ? `File added: ${text("fileName")}${m.shared === true ? " (shared with customer)" : ""}`
+        : "File added";
+    case "files.setShared":
+      return `${text("fileName") || "A file"} ${m.shared === true ? "shared with" : "hidden from"} the customer`;
+    case "files.remove":
+      return named("File removed", "fileName");
+    case "files.customerUpload":
+      return named("Customer sent a file", "fileName");
+    case "signoffs.request":
+      return named(
+        text("kind") === "signature" ? "Sent for signature" : "Sent for approval",
+        "title",
+      );
+    case "signoffs.withdraw":
+      return named("Request withdrawn", "title");
+    case "signoffs.customerApprove":
+      return named("Customer approved", "title");
+    case "signoffs.customerSign":
+      return named("Customer signed", "title");
+    case "signoffs.customerRequestChanges":
+      return named("Customer asked for changes", "title");
     case "requests.customerCreate":
       return "Customer sent a request";
     case "requests.reply":

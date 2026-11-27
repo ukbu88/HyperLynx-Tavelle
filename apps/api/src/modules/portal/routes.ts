@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import {
+  CustomerFileSchema,
   CustomerRequestSchema,
   CustomerStepSchema,
+  FileOps,
+  FileShareInputSchema,
   OnboardingOps,
   OnboardingTemplateSchema,
   PortalAcceptInputSchema,
@@ -15,6 +18,10 @@ import {
   RequestCreateInputSchema,
   RequestOps,
   RequestUpdateInputSchema,
+  SignoffCreateInputSchema,
+  SignoffOps,
+  SignoffRespondInputSchema,
+  SignoffSchema,
   StepCreateInputSchema,
   StepUpdateInputSchema,
   TemplateApplyInputSchema,
@@ -29,6 +36,7 @@ import {
   applyTemplate,
   createRequest,
   createStep,
+  customerCanSeeFile,
   customerExists,
   downloadResponse,
   getFile,
@@ -36,18 +44,23 @@ import {
   getPortalSettings,
   getRequestInBusiness,
   getStepInBusiness,
+  listFiles,
   listOpenRequests,
   listRequests,
   listSteps,
   listTemplates,
   openRequestCounts,
+  removeFile,
   removeStep,
   removeTemplate,
   saveTemplateFromCustomer,
+  serializeFile,
   serializeRequest,
   serializeStep,
+  setFileShared,
   setPortalSettings,
   storeCustomerUpload,
+  storeLooseFile,
   updateRequest,
   updateStep,
   type CustomerScope,
@@ -68,6 +81,15 @@ import {
   serializeAccess,
   setAccessStatus,
 } from "./service.js";
+import {
+  createSignoff,
+  fileHasSignoff,
+  getSignoffInBusiness,
+  listSignoffs,
+  respondToSignoff,
+  serializeSignoff,
+  withdrawSignoff,
+} from "./signoffs.js";
 
 type Ctx = { Bindings: Env; Variables: AppVariables };
 
@@ -427,6 +449,189 @@ portalRoutes.get("/files/:id/download", async (c) => {
   return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
 });
 
+/* ——— Staff side: files shared in either direction ——— */
+
+/** Domain op: files.list — everything held for this customer, from both sides. */
+portalRoutes.get("/customers/:id/files", async (c) => {
+  const guard = staffGuard(c, "client:read", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const files = await listFiles(db, scope);
+  return c.json({
+    op: FileOps.list,
+    files: files.map((f) => CustomerFileSchema.parse(serializeFile(f))),
+  });
+});
+
+/** Domain op: files.staffUpload — multipart: `file`, and `shared=1` to let the customer see it. */
+portalRoutes.post("/customers/:id/files", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) {
+    return c.json({ error: "invalid_body", message: "Choose a file to upload." }, 400);
+  }
+  const result = await storeLooseFile(db, c.env.FILES, scope, {
+    file,
+    by: "staff",
+    userId: guard.tenant.actorUserId,
+    sharedWithCustomer: form?.get("shared") === "1",
+  });
+  if ("error" in result) return c.json({ error: "upload_rejected", message: result.error }, 400);
+  await recordActivity(db, guard.tenant, {
+    action: FileOps.staffUpload,
+    entityType: "customer_file",
+    entityId: result.file.id,
+    metadata: {
+      clientId: scope.clientId,
+      fileName: result.file.name,
+      shared: result.file.sharedWithCustomer,
+    },
+  });
+  return c.json(
+    { op: FileOps.staffUpload, file: CustomerFileSchema.parse(serializeFile(result.file)) },
+    201,
+  );
+});
+
+/** Domain op: files.setShared — only files the business uploaded can be shared or hidden. */
+portalRoutes.patch("/files/:id", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = FileShareInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  const file = await getFileInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!file) return c.json({ error: "not_found" }, 404);
+  if (file.uploadedByKind !== "staff") {
+    return c.json(
+      { error: "customer_file", message: "The customer sent this file, so they can always see it." },
+      409,
+    );
+  }
+  if (!parsed.data.sharedWithCustomer && (await fileHasSignoff(db, file.id))) {
+    return c.json(
+      {
+        error: "file_in_use",
+        message: "This file was sent for approval or signature, so it stays shared.",
+      },
+      409,
+    );
+  }
+  const updated = await setFileShared(db, file, parsed.data.sharedWithCustomer);
+  await recordActivity(db, guard.tenant, {
+    action: FileOps.setShared,
+    entityType: "customer_file",
+    entityId: file.id,
+    metadata: { clientId: file.clientId, fileName: file.name, shared: updated.sharedWithCustomer },
+  });
+  return c.json({ op: FileOps.setShared, file: CustomerFileSchema.parse(serializeFile(updated)) });
+});
+
+/** Domain op: files.remove — a file that was sent for approval or signature is kept as the record. */
+portalRoutes.delete("/files/:id", async (c) => {
+  const guard = staffGuard(c, "client:write", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const file = await getFileInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!file) return c.json({ error: "not_found" }, 404);
+  if (await fileHasSignoff(db, file.id)) {
+    return c.json(
+      {
+        error: "file_in_use",
+        message: "This file was sent for approval or signature, so it’s kept as the record.",
+      },
+      409,
+    );
+  }
+  await removeFile(db, c.env.FILES, file);
+  await recordActivity(db, guard.tenant, {
+    action: FileOps.remove,
+    entityType: "customer_file",
+    entityId: file.id,
+    metadata: { clientId: file.clientId, fileName: file.name },
+  });
+  return c.json({ op: FileOps.remove, id: file.id });
+});
+
+/* ——— Staff side: approvals and signatures ——— */
+
+/** Domain op: signoffs.list */
+portalRoutes.get("/customers/:id/signoffs", async (c) => {
+  const guard = staffGuard(c, "client:read");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const { rows, files } = await listSignoffs(db, scope);
+  return c.json({
+    op: SignoffOps.list,
+    signoffs: rows.map((r) => SignoffSchema.parse(serializeSignoff(r, files))),
+  });
+});
+
+/** Domain op: signoffs.request — send something to approve or to sign. */
+portalRoutes.post("/customers/:id/signoffs", async (c) => {
+  const guard = staffGuard(c, "client:write");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = SignoffCreateInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the details." },
+      400,
+    );
+  }
+  const db = getDb(c.env);
+  const scope = scopeOf(guard.tenant, c.req.param("id"));
+  if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
+  const result = await createSignoff(db, scope, parsed.data, guard.tenant.actorUserId);
+  if ("error" in result) {
+    return c.json({ error: result.error, message: "That file isn’t on this customer." }, 400);
+  }
+  await recordActivity(db, guard.tenant, {
+    action: SignoffOps.request,
+    entityType: "customer_signoff",
+    entityId: result.signoff.id,
+    metadata: { clientId: scope.clientId, title: result.signoff.title, kind: result.signoff.kind },
+  });
+  return c.json(
+    {
+      op: SignoffOps.request,
+      signoff: SignoffSchema.parse(serializeSignoff(result.signoff, result.files)),
+    },
+    201,
+  );
+});
+
+/** Domain op: signoffs.withdraw — only while the customer hasn't answered. */
+portalRoutes.post("/signoffs/:id/withdraw", async (c) => {
+  const guard = staffGuard(c, "client:write");
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const signoff = await getSignoffInBusiness(db, guard.tenant, c.req.param("id"));
+  if (!signoff) return c.json({ error: "not_found" }, 404);
+  const result = await withdrawSignoff(db, signoff);
+  if ("error" in result) {
+    return c.json(
+      { error: result.error, message: "The customer has already answered this." },
+      409,
+    );
+  }
+  await recordActivity(db, guard.tenant, {
+    action: SignoffOps.withdraw,
+    entityType: "customer_signoff",
+    entityId: signoff.id,
+    metadata: { clientId: signoff.clientId, title: signoff.title, kind: signoff.kind },
+  });
+  return c.json({ op: SignoffOps.withdraw, id: signoff.id });
+});
+
 /** Domain op: requests.list */
 portalRoutes.get("/customers/:id/requests", async (c) => {
   const guard = staffGuard(c, "client:read");
@@ -654,13 +859,81 @@ portalRoutes.post("/portal/accounts/:accessId/steps/:stepId/files", async (c) =>
   return c.json({ op: OnboardingOps.customerUpload, id: result.file.id }, 201);
 });
 
-/** A customer can download only files they supplied on this account. */
+/** A customer can download files they supplied and files the business shared with them. */
 portalRoutes.get("/portal/accounts/:accessId/files/:fileId", async (c) => {
   const ctx = await customerGuard(c);
   if ("status" in ctx) return c.json(ctx.body, ctx.status);
   const file = await getFile(getDb(c.env), ctx.scope, c.req.param("fileId"));
-  if (!file || file.uploadedByKind !== "customer") return c.json({ error: "not_found" }, 404);
+  if (!file || !customerCanSeeFile(file)) return c.json({ error: "not_found" }, 404);
   return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
+});
+
+/** Domain op: files.customerUpload — send the business a file at any time. */
+portalRoutes.post("/portal/accounts/:accessId/files", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.documents) {
+    return c.json(sectionOff, 403);
+  }
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  if (!(file instanceof File)) {
+    return c.json({ error: "invalid_body", message: "Choose a file to upload." }, 400);
+  }
+  const result = await storeLooseFile(db, c.env.FILES, ctx.scope, {
+    file,
+    by: "customer",
+    userId: ctx.user.id,
+    sharedWithCustomer: false,
+  });
+  if ("error" in result) return c.json({ error: "upload_rejected", message: result.error }, 400);
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action: FileOps.customerUpload,
+    entityType: "customer_file",
+    entityId: result.file.id,
+    metadata: { fileName: result.file.name },
+  });
+  return c.json({ op: FileOps.customerUpload, id: result.file.id }, 201);
+});
+
+/** Domain ops: signoffs.customerApprove / customerSign / customerRequestChanges */
+portalRoutes.post("/portal/accounts/:accessId/signoffs/:signoffId/respond", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const parsed = SignoffRespondInputSchema.safeParse(await c.req.json());
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const db = getDb(c.env);
+  if (!(await getPortalSettings(db, ctx.scope.orgId, ctx.scope.businessId)).sections.approvals) {
+    return c.json(sectionOff, 403);
+  }
+  const signoff = await getSignoffInBusiness(db, ctx.scope, c.req.param("signoffId"));
+  // Another customer's request, a withdrawn one, or a made-up id all look the same.
+  if (!signoff || signoff.clientId !== ctx.scope.clientId || signoff.status === "withdrawn") {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const result = await respondToSignoff(db, signoff, parsed.data, {
+    userId: ctx.user.id,
+    name: ctx.personName,
+    ip: c.req.header("cf-connecting-ip") ?? null,
+    userAgent: c.req.header("user-agent") ?? null,
+  });
+  if ("error" in result) {
+    return c.json({ error: "response_rejected", message: result.error }, 400);
+  }
+  const action =
+    parsed.data.decision === "changes"
+      ? SignoffOps.customerRequestChanges
+      : result.signing
+        ? SignoffOps.customerSign
+        : SignoffOps.customerApprove;
+  await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+    action,
+    entityType: "customer_signoff",
+    entityId: signoff.id,
+    metadata: { title: signoff.title, kind: signoff.kind },
+  });
+  return c.json({ op: action, id: signoff.id });
 });
 
 /** Domain op: requests.customerCreate */

@@ -4,11 +4,15 @@ import {
   completePortalStep,
   createPortalRequest,
   portalFileUrl,
+  respondToSignoff,
+  uploadPortalDocument,
   uploadPortalFile,
 } from "../lib/api";
+import { linkHost } from "./CustomerSignoffs";
 import { Icon, Progress, formatBytes, formatDateTime } from "./ui";
 
 type Step = NonNullable<PortalHome["onboarding"]>["steps"][number];
+type Approval = NonNullable<PortalHome["approvals"]>[number];
 
 /**
  * What a customer sees. Rendered by the customer portal and by the staff
@@ -27,9 +31,13 @@ export function PortalHomeView({
   const live = Boolean(accessId);
   const business = home.business.name;
   const hasSteps = Boolean(home.onboarding && home.onboarding.total > 0);
-  const hasFiles = Boolean(home.documents && home.documents.length > 0);
+  // The files card is there whenever files are switched on, so there is always somewhere to send one.
+  const hasFiles = home.documents !== null;
   const hasPeople = Boolean(home.contacts && home.contacts.length > 0);
-  const hasMain = hasSteps || Boolean(home.updates) || Boolean(home.requests);
+  const approvals = home.approvals ?? [];
+  const waiting = approvals.filter((a) => a.status === "pending").length;
+  const hasMain =
+    hasSteps || approvals.length > 0 || Boolean(home.updates) || Boolean(home.requests);
   const hasRail = hasFiles || hasPeople;
 
   const people = hasPeople && home.contacts && (
@@ -68,29 +76,37 @@ export function PortalHomeView({
     </section>
   );
 
-  const files = hasFiles && home.documents && (
+  const files = home.documents && (
     <section className="frame" aria-labelledby="portal-docs">
       <div className="frame__head">
         <h2 id="portal-docs" className="frame__title">
-          Files you’ve sent
+          Files
         </h2>
       </div>
-      <ul className="filelist filelist--rows">
-        {home.documents.map((f) => (
-          <li key={f.id}>
-            {accessId ? (
-              <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
-                {f.name}
-              </a>
-            ) : (
-              <span className="filelist__link">{f.name}</span>
-            )}
-            <span className="filelist__meta num">
-              {formatBytes(f.size)} · {formatDateTime(f.createdAt)}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {home.documents.length === 0 ? (
+        <p className="portal-home__none">
+          Nothing here yet. Files {business} shares with you, and files you send, appear here.
+        </p>
+      ) : (
+        <ul className="filelist filelist--rows">
+          {home.documents.map((f) => (
+            <li key={f.id}>
+              {accessId ? (
+                <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
+                  {f.name}
+                </a>
+              ) : (
+                <span className="filelist__link">{f.name}</span>
+              )}
+              <span className="filelist__meta num">
+                {f.from === "business" ? `From ${business}` : "Sent by you"} ·{" "}
+                {formatBytes(f.size)} · {formatDateTime(f.createdAt)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <SendFile accessId={accessId} onChanged={onChanged} business={business} />
     </section>
   );
 
@@ -112,6 +128,32 @@ export function PortalHomeView({
         {hasMain && (
           <div className="portal-home__main">
             {home.welcome && <p className="portal-home__welcome">{home.welcome}</p>}
+            {approvals.length > 0 && (
+              <section className="frame" aria-labelledby="portal-approvals">
+                <div className="frame__head">
+                  <h2 id="portal-approvals" className="frame__title">
+                    For you to approve or sign
+                  </h2>
+                  {waiting > 0 && (
+                    <span className="tag signoff-status--pending">
+                      {waiting} waiting on you
+                    </span>
+                  )}
+                </div>
+                <ul className="requests">
+                  {approvals.map((a) => (
+                    <PortalApproval
+                      key={a.id}
+                      item={a}
+                      accessId={accessId}
+                      onChanged={onChanged}
+                      business={business}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {hasSteps && home.onboarding && (
               <section className="frame" aria-labelledby="portal-steps">
                 <div className="frame__head">
@@ -399,5 +441,261 @@ function RequestForm({
         </button>
       </div>
     </form>
+  );
+}
+
+/** One thing to approve or sign, with the customer's answer once given. */
+function PortalApproval({
+  item,
+  accessId,
+  onChanged,
+  business,
+}: {
+  item: Approval;
+  accessId?: string;
+  onChanged?: () => void | Promise<void>;
+  business: string;
+}) {
+  const signing = item.kind === "signature";
+  const [mode, setMode] = useState<"answer" | "changes">("answer");
+  const [name, setName] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function send(input: Parameters<typeof respondToSignoff>[2]) {
+    if (!accessId) return;
+    setBusy(true);
+    setError(null);
+    const res = await respondToSignoff(accessId, item.id, input);
+    setBusy(false);
+    if (!res.ok) return setError(`That didn’t go through. ${res.error}`);
+    await onChanged?.();
+  }
+
+  function onSign(e: FormEvent) {
+    e.preventDefault();
+    void send({ decision: "approve", signedName: name.trim(), agree });
+  }
+
+  function onChanges(e: FormEvent) {
+    e.preventDefault();
+    void send({ decision: "changes", note: note.trim() });
+  }
+
+  return (
+    <li className="request">
+      <div className="request__head">
+        <span className="request__who">{item.title}</span>
+        <time className="request__time num" dateTime={item.createdAt}>
+          {formatDateTime(item.createdAt)}
+        </time>
+        <span className={`tag request__status signoff-status--${item.status}`}>
+          {item.status === "pending"
+            ? signing
+              ? "To sign"
+              : "To approve"
+            : item.status === "approved"
+              ? signing
+                ? "Signed"
+                : "Approved"
+              : "Changes requested"}
+        </span>
+      </div>
+      {item.body && <p className="request__body">{item.body}</p>}
+      {(item.linkUrl || item.file) && (
+        <div className="signoff__attached">
+          {item.linkUrl && (
+            <a
+              className="contact__link"
+              href={item.linkUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              <Icon name="chevronRight" />
+              Open {linkHost(item.linkUrl)}
+            </a>
+          )}
+          {item.file &&
+            (accessId ? (
+              <a className="filelist__link" href={portalFileUrl(accessId, item.file.id)}>
+                {item.file.name}
+              </a>
+            ) : (
+              <span className="filelist__link">{item.file.name}</span>
+            ))}
+        </div>
+      )}
+
+      {item.status === "approved" && (
+        <div className="request__reply">
+          <span className="request__reply-label">
+            {signing ? "Signed" : "Approved"} by {item.respondedByName}
+            {item.respondedAt ? ` · ${formatDateTime(item.respondedAt)}` : ""}
+          </span>
+          {signing && <p>Signed as “{item.signedName}”</p>}
+        </div>
+      )}
+      {item.status === "changes_requested" && (
+        <div className="request__reply">
+          <span className="request__reply-label">
+            {item.respondedByName} asked for changes
+            {item.respondedAt ? ` · ${formatDateTime(item.respondedAt)}` : ""}
+          </span>
+          <p>{item.responseNote}</p>
+          <p className="signoff__evidence">{business} will send a new version.</p>
+        </div>
+      )}
+
+      {item.status === "pending" && mode === "answer" && signing && (
+        <form className="signoff__sign" onSubmit={onSign}>
+          <label className="field">
+            <span className="field__label">Type your full name to sign</span>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={200}
+              autoComplete="name"
+              disabled={!accessId}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              required
+              disabled={!accessId}
+              checked={agree}
+              onChange={(e) => setAgree(e.target.checked)}
+            />
+            <span>I have read “{item.title}” and I agree to it.</span>
+          </label>
+          <div className="request__actions">
+            <button
+              type="submit"
+              className="btn btn--primary"
+              disabled={!accessId || busy || name.trim().length < 2 || !agree}
+            >
+              {busy ? "Signing…" : "Sign and accept"}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={!accessId || busy}
+              onClick={() => setMode("changes")}
+            >
+              Ask for changes
+            </button>
+          </div>
+        </form>
+      )}
+      {item.status === "pending" && mode === "answer" && !signing && (
+        <div className="request__actions">
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={!accessId || busy}
+            onClick={() => void send({ decision: "approve" })}
+          >
+            {busy ? "Approving…" : "Approve"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            disabled={!accessId || busy}
+            onClick={() => setMode("changes")}
+          >
+            Ask for changes
+          </button>
+        </div>
+      )}
+      {item.status === "pending" && mode === "changes" && (
+        <form className="request__form" onSubmit={onChanges}>
+          <label className="field">
+            <span className="field__label">What would you like changed?</span>
+            <textarea
+              rows={3}
+              required
+              maxLength={2000}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </label>
+          <div className="request__actions">
+            <button type="submit" className="btn btn--primary" disabled={busy || !note.trim()}>
+              {busy ? "Sending…" : "Send to " + business}
+            </button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              disabled={busy}
+              onClick={() => setMode("answer")}
+            >
+              Back
+            </button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** Send the business a file at any time, outside the checklist. */
+function SendFile({
+  accessId,
+  onChanged,
+  business,
+}: {
+  accessId?: string;
+  onChanged?: () => void | Promise<void>;
+  business: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function upload(file: File | undefined) {
+    if (!accessId || !file) return;
+    setBusy(true);
+    setError(null);
+    const res = await uploadPortalDocument(accessId, file);
+    setBusy(false);
+    if (fileRef.current) fileRef.current.value = "";
+    if (!res.ok) return setError(`${file.name} wasn’t sent. ${res.error}`);
+    await onChanged?.();
+  }
+
+  return (
+    <div className="portal-home__send">
+      <input
+        ref={fileRef}
+        type="file"
+        className="visually-hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => void upload(e.target.files?.[0])}
+      />
+      <button
+        type="button"
+        className="btn btn--ghost btn--block"
+        disabled={!accessId || busy}
+        onClick={() => fileRef.current?.click()}
+      >
+        {busy ? "Sending…" : `Send ${business} a file`}
+      </button>
+      {error && (
+        <p className="form__error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

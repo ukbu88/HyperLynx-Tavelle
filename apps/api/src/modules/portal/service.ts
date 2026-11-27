@@ -12,7 +12,13 @@ import type { PortalAccessStatus, PortalHome } from "@tavelle/contracts";
 import type { BusinessTenantContext } from "../../env.js";
 import { sha256Hex } from "../../lib/hash.js";
 import { newId, newToken } from "../../lib/ids.js";
-import { getPortalSettings, listRequests, listSteps } from "./onboarding.js";
+import {
+  customerCanSeeFile,
+  getPortalSettings,
+  listRequests,
+  listSteps,
+} from "./onboarding.js";
+import { listSignoffs, serializeSignoffForCustomer } from "./signoffs.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
@@ -262,7 +268,7 @@ export async function buildPortalHome(
   const settings = await getPortalSettings(db, scope.orgId, scope.businessId);
   const show = settings.sections;
 
-  const [people, updates, checklist, requests] = await Promise.all([
+  const [people, updates, checklist, requests, signoffs] = await Promise.all([
     show.people
       ? db
           .select()
@@ -289,11 +295,12 @@ export async function buildPortalHome(
       : null,
     show.onboarding || show.documents ? listSteps(db, scope) : null,
     show.requests ? listRequests(db, scope) : null,
+    show.approvals ? listSignoffs(db, scope, { forCustomer: true }) : null,
   ]);
 
   const visibleSteps = (checklist?.steps ?? []).filter((s) => s.customerVisible);
-  // Customers only ever see files they supplied.
-  const customerFiles = (checklist?.files ?? []).filter((f) => f.uploadedByKind === "customer");
+  // Customers see files they supplied, and staff files that were shared with them.
+  const customerFiles = (checklist?.files ?? []).filter(customerCanSeeFile);
   const fileView = (f: (typeof customerFiles)[number]) => ({
     id: f.id,
     name: f.name,
@@ -321,6 +328,9 @@ export async function buildPortalHome(
             })),
           }
         : null,
+    approvals: signoffs
+      ? signoffs.rows.map((r) => serializeSignoffForCustomer(r, signoffs.files))
+      : null,
     updates: updates
       ? updates.map((u) => ({ id: u.id, body: u.body, createdAt: u.createdAt.toISOString() }))
       : null,
@@ -335,7 +345,14 @@ export async function buildPortalHome(
           createdAt: r.createdAt.toISOString(),
         }))
       : null,
-    documents: show.documents ? customerFiles.map(fileView) : null,
+    documents: show.documents
+      ? [...customerFiles]
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .map((f) => ({
+            ...fileView(f),
+            from: f.uploadedByKind === "customer" ? ("customer" as const) : ("business" as const),
+          }))
+      : null,
     contacts: people
       ? people.map((p) => ({
           name: p.name,

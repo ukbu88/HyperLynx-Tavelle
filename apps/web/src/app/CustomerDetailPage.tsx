@@ -14,6 +14,7 @@ import { CustomerEditForm, CustomerFacts } from "./CustomerEditForm";
 import { TimelineTab } from "./CustomerTimelineTab";
 import { CustomerSalesTab } from "./SalesPages";
 import { CustomerPortalTab } from "./CustomerPortalTab";
+import { ApprovalsSection, FilesSection } from "./CustomerSignoffs";
 import { OnboardingTab, RequestsTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
@@ -27,6 +28,15 @@ import {
 } from "./ui";
 
 type Tab = "notes" | "contacts" | "sales" | "onboarding" | "portal";
+/** What goes back and forth through the customer's portal. */
+const PORTAL_VIEWS = [
+  { key: "requests", label: "Requests" },
+  { key: "approvals", label: "Approvals" },
+  { key: "files", label: "Files" },
+  { key: "access", label: "Access" },
+] as const;
+type PortalView = (typeof PORTAL_VIEWS)[number]["key"];
+
 const TAB_LABEL: Record<Tab, string> = {
   notes: "Timeline",
   contacts: "Contacts",
@@ -52,6 +62,8 @@ export function CustomerDetailPage() {
   const requested = params.get("tab");
   const wanted = (requested === "requests" ? "portal" : requested) as Tab | null;
   const tab: Tab = wanted && tabs.includes(wanted) ? wanted : "notes";
+  const portalView: PortalView =
+    PORTAL_VIEWS.find((v) => v.key === params.get("show"))?.key ?? "requests";
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -268,23 +280,44 @@ export function CustomerDetailPage() {
               />
             )}
             {tab === "portal" && (
-              <div className="stack stack--sections">
-                <section aria-labelledby="portal-requests-heading">
-                  <h2 id="portal-requests-heading" className="section-heading">
-                    Requests
-                  </h2>
+              <div className="stack">
+                <div className="views views--inline" role="group" aria-label="Portal sections">
+                  {PORTAL_VIEWS.map((v) => (
+                    <button
+                      key={v.key}
+                      type="button"
+                      aria-pressed={portalView === v.key}
+                      className={portalView === v.key ? "view view--active" : "view"}
+                      onClick={() =>
+                        setParams(
+                          v.key === "requests" ? { tab: "portal" } : { tab: "portal", show: v.key },
+                          { replace: true },
+                        )
+                      }
+                    >
+                      {v.label}
+                      {v.key === "requests" && Boolean(counts.portal) && (
+                        <span className="view__count">{counts.portal}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+                {portalView === "requests" && (
                   <RequestsTab
                     customerId={customer.id}
                     customerName={customer.name}
                     onOpenCount={onRequestsCount}
                   />
-                </section>
-                <section aria-labelledby="portal-access-heading">
-                  <h2 id="portal-access-heading" className="section-heading">
-                    Portal access
-                  </h2>
+                )}
+                {portalView === "approvals" && (
+                  <ApprovalsSection customerId={customer.id} customerName={customer.name} />
+                )}
+                {portalView === "files" && (
+                  <FilesSection customerId={customer.id} customerName={customer.name} />
+                )}
+                {portalView === "access" && (
                   <CustomerPortalTab customerId={customer.id} customerName={customer.name} />
-                </section>
+                )}
               </div>
             )}
           </div>

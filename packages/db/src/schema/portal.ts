@@ -125,6 +125,12 @@ export const customerFiles = sqliteTable(
     uploadedByUserId: text("uploaded_by_user_id").references(() => user.id, {
       onDelete: "set null",
     }),
+    /** Staff files are private until shared. A customer always sees what they uploaded. */
+    sharedWithCustomer: integer("shared_with_customer", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    /** SHA-256 of the stored bytes, so a signature can be tied to an exact file. */
+    sha256: text("sha256"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -188,4 +194,54 @@ export const onboardingTemplates = sqliteTable(
       .notNull(),
   },
   (table) => [index("onboarding_templates_business_idx").on(table.businessId)],
+);
+
+/**
+ * Something sent to a customer to approve or to sign.
+ * kind: approval | signature. status: pending | approved | changes_requested | withdrawn.
+ * A signature records who signed, when, from where, and the hash of the file they signed.
+ */
+export const customerSignoffs = sqliteTable(
+  "customer_signoffs",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => clients.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull().default("approval"),
+    title: text("title").notNull(),
+    body: text("body"),
+    linkUrl: text("link_url"),
+    fileId: text("file_id").references(() => customerFiles.id, { onDelete: "set null" }),
+    status: text("status").notNull().default("pending"),
+    requestedByUserId: text("requested_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    responseNote: text("response_note"),
+    respondedByName: text("responded_by_name"),
+    respondedByUserId: text("responded_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    respondedAt: integer("responded_at", { mode: "timestamp_ms" }),
+    signedName: text("signed_name"),
+    signedIp: text("signed_ip"),
+    signedUserAgent: text("signed_user_agent"),
+    signedFileSha256: text("signed_file_sha256"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("customer_signoffs_client_idx").on(table.businessId, table.clientId, table.createdAt),
+    index("customer_signoffs_status_idx").on(table.businessId, table.status),
+  ],
 );

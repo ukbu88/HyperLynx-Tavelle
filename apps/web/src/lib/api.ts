@@ -7,6 +7,7 @@ import type {
   CustomerActivityItem,
   Member,
   MeResponse,
+  CustomerFile,
   CustomerRequest,
   CustomerStep,
   OnboardingTemplate,
@@ -18,6 +19,8 @@ import type {
   PortalHome,
   PortalMe,
   PortalSettings,
+  Signoff,
+  SignoffKind,
   WorkspaceNote,
 } from "@tavelle/contracts";
 
@@ -447,6 +450,67 @@ export function staffFileUrl(fileId: string) {
   return `/api/files/${fileId}/download`;
 }
 
+/* ——— Files and approvals (staff) ——— */
+
+type UploadResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+/** Multipart upload: the browser sets the content type and boundary itself. */
+async function upload<T>(path: string, form: FormData): Promise<UploadResult<T>> {
+  const res = await fetch(path, { method: "POST", credentials: "include", body: form });
+  const body = (await res.json().catch(() => ({}))) as T & { message?: string; error?: string };
+  if (res.ok) return { ok: true, data: body };
+  return { ok: false, error: body.message ?? body.error ?? `HTTP ${res.status}` };
+}
+
+export function listCustomerFiles(customerId: string) {
+  return api<{ op: string; files: CustomerFile[] }>(`/api/customers/${customerId}/files`);
+}
+
+export function uploadCustomerFile(customerId: string, file: File, shared: boolean) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("shared", shared ? "1" : "0");
+  return upload<{ op: string; file: CustomerFile }>(`/api/customers/${customerId}/files`, form);
+}
+
+export function setFileShared(fileId: string, sharedWithCustomer: boolean) {
+  return api<{ op: string; file: CustomerFile }>(`/api/files/${fileId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ sharedWithCustomer }),
+  });
+}
+
+export function removeCustomerFile(fileId: string) {
+  return api<{ op: string; id: string }>(`/api/files/${fileId}`, { method: "DELETE" });
+}
+
+export function listSignoffs(customerId: string) {
+  return api<{ op: string; signoffs: Signoff[] }>(`/api/customers/${customerId}/signoffs`);
+}
+
+export function createSignoff(
+  customerId: string,
+  input: {
+    kind: SignoffKind;
+    title: string;
+    body?: string | null;
+    linkUrl?: string | null;
+    fileId?: string | null;
+  },
+) {
+  return api<{ op: string; signoff: Signoff }>(`/api/customers/${customerId}/signoffs`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function withdrawSignoff(signoffId: string) {
+  return api<{ op: string; id: string }>(`/api/signoffs/${signoffId}/withdraw`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
 export function listRequests(customerId: string) {
   return api<{ op: string; requests: CustomerRequest[] }>(
     `/api/customers/${customerId}/requests`,
@@ -505,6 +569,24 @@ export async function uploadPortalFile(
   if (res.ok) return { ok: true };
   const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
   return { ok: false, error: body.message ?? body.error ?? `HTTP ${res.status}` };
+}
+
+/** A file sent at any time, not tied to a checklist step. */
+export function uploadPortalDocument(accessId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return upload<{ op: string; id: string }>(`/api/portal/accounts/${accessId}/files`, form);
+}
+
+export function respondToSignoff(
+  accessId: string,
+  signoffId: string,
+  input: { decision: "approve" | "changes"; note?: string; signedName?: string; agree?: boolean },
+) {
+  return api<{ op: string; id: string }>(
+    `/api/portal/accounts/${accessId}/signoffs/${signoffId}/respond`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
 }
 
 export function portalFileUrl(accessId: string, fileId: string) {
