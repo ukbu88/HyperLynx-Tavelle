@@ -109,7 +109,11 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return named("Customer sent a file", "fileName");
     case "signoffs.request":
       return named(
-        text("kind") === "signature" ? "Sent for signature" : "Sent for approval",
+        text("kind") === "signature"
+          ? "Sent for signature"
+          : text("kind") === "quote"
+            ? "Quote sent"
+            : "Sent for approval",
         "title",
       );
     case "signoffs.withdraw":
@@ -118,6 +122,8 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return named("Customer approved", "title");
     case "signoffs.customerSign":
       return named("Customer signed", "title");
+    case "signoffs.customerAcceptQuote":
+      return named("Customer accepted the quote", "title");
     case "signoffs.customerRequestChanges":
       return named("Customer asked for changes", "title");
     case "requests.customerCreate":

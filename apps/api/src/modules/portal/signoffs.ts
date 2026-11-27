@@ -1,11 +1,21 @@
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
-import { clients, customerFiles, customerSignoffs, type TavelleDb } from "@tavelle/db";
 import {
+  clients,
+  customerFiles,
+  customerSignoffs,
+  opportunities,
+  type TavelleDb,
+} from "@tavelle/db";
+import {
+  quoteExpired,
+  quoteTotals,
   signoffResponseError,
+  type QuoteItem,
   type SignoffCreateInput,
   type SignoffRespondInput,
 } from "@tavelle/contracts";
 import { newId } from "../../lib/ids.js";
+import { createProject } from "../projects/service.js";
 import type { CustomerScope } from "./onboarding.js";
 
 type SignoffRow = typeof customerSignoffs.$inferSelect;
@@ -24,12 +34,48 @@ function fileView(files: FileRow[], fileId: string | null) {
   return f ? { id: f.id, name: f.name, size: f.size } : null;
 }
 
+/** Today in UTC, as YYYY-MM-DD. A quote's last day is judged against it. */
+export function todayUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function parseQuoteItems(raw: string | null): QuoteItem[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (i): i is QuoteItem =>
+          typeof i?.description === "string" && Number.isInteger(i?.amountCents),
+      )
+      .map((i) => ({ description: i.description, amountCents: i.amountCents }));
+  } catch {
+    return [];
+  }
+}
+
+/** The price on a quote, as both sides see it. Null for anything that isn't a quote. */
+export function quoteView(s: SignoffRow, today: string) {
+  if (s.kind !== "quote") return null;
+  const items = parseQuoteItems(s.quoteItems);
+  return {
+    items,
+    gstIncluded: s.gstIncluded,
+    ...quoteTotals(items, s.gstIncluded),
+    validUntil: s.validUntil,
+    // Once answered, a quote stands as it was; only an open one can run out.
+    expired: s.status === "pending" && quoteExpired(s.validUntil, today),
+  };
+}
+
 /** The staff view, including the evidence kept for a signature. */
-export function serializeSignoff(s: SignoffRow, files: FileRow[]) {
+export function serializeSignoff(s: SignoffRow, files: FileRow[], today = todayUtc()) {
+  const quote = quoteView(s, today);
   return {
     id: s.id,
     clientId: s.clientId,
-    kind: s.kind as "approval" | "signature",
+    kind: s.kind as "approval" | "signature" | "quote",
     title: s.title,
     body: s.body,
     linkUrl: s.linkUrl,
@@ -41,15 +87,26 @@ export function serializeSignoff(s: SignoffRow, files: FileRow[]) {
     signedName: s.signedName,
     signedIp: s.signedIp,
     signedFileSha256: s.signedFileSha256,
+    quote: quote
+      ? {
+          ...quote,
+          opportunityId: s.opportunityId,
+          startProject: s.startProject,
+          projectId: s.projectId,
+        }
+      : null,
     createdAt: s.createdAt.toISOString(),
   };
 }
 
-/** The customer's view: no withdrawn requests, no IP address, no file hash. */
-export function serializeSignoffForCustomer(s: SignoffRow, files: FileRow[]) {
+/**
+ * The customer's view: no withdrawn requests, no IP address, no file hash, and
+ * nothing about the opportunity or project that sits behind a quote.
+ */
+export function serializeSignoffForCustomer(s: SignoffRow, files: FileRow[], today = todayUtc()) {
   return {
     id: s.id,
-    kind: s.kind as "approval" | "signature",
+    kind: s.kind as "approval" | "signature" | "quote",
     title: s.title,
     body: s.body,
     linkUrl: s.linkUrl,
@@ -59,6 +116,7 @@ export function serializeSignoffForCustomer(s: SignoffRow, files: FileRow[]) {
     respondedByName: s.respondedByName,
     respondedAt: s.respondedAt?.toISOString() ?? null,
     signedName: s.signedName,
+    quote: quoteView(s, today),
     createdAt: s.createdAt.toISOString(),
   };
 }
@@ -118,6 +176,23 @@ export async function createSignoff(
       file = { ...file, sharedWithCustomer: true };
     }
   }
+  const isQuote = input.kind === "quote";
+  if (isQuote && input.opportunityId) {
+    // The opportunity has to be this customer's own; never trust the id alone.
+    const opp = await db
+      .select({ id: opportunities.id })
+      .from(opportunities)
+      .where(
+        and(
+          eq(opportunities.id, input.opportunityId),
+          eq(opportunities.orgId, scope.orgId),
+          eq(opportunities.businessId, scope.businessId),
+          eq(opportunities.clientId, scope.clientId),
+        ),
+      )
+      .get();
+    if (!opp) return { error: "opportunity_not_found" as const };
+  }
   const now = new Date();
   const row: SignoffRow = {
     id: newId(),
@@ -137,6 +212,12 @@ export async function createSignoff(
     signedIp: null,
     signedUserAgent: null,
     signedFileSha256: null,
+    quoteItems: isQuote ? JSON.stringify(input.items ?? []) : null,
+    gstIncluded: input.gstIncluded ?? true,
+    validUntil: isQuote ? (input.validUntil ?? null) : null,
+    opportunityId: isQuote ? (input.opportunityId ?? null) : null,
+    startProject: isQuote ? Boolean(input.startProject) : false,
+    projectId: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -180,11 +261,12 @@ export async function respondToSignoff(
   input: SignoffRespondInput,
   by: { userId: string; name: string; ip: string | null; userAgent: string | null },
 ) {
-  const blocker = signoffResponseError(signoff, input);
+  const blocker = signoffResponseError(signoff, input, todayUtc());
   if (blocker) return { error: blocker };
 
   const now = new Date();
-  const signing = input.decision === "approve" && signoff.kind === "signature";
+  // A signature and an accepted quote are both commitments, so both keep the evidence.
+  const signing = input.decision === "approve" && signoff.kind !== "approval";
   let fileHash: string | null = null;
   if (signing && signoff.fileId) {
     const file = await db
@@ -208,6 +290,71 @@ export async function respondToSignoff(
   };
   await db.update(customerSignoffs).set(patch).where(eq(customerSignoffs.id, signoff.id));
   return { signoff: { ...signoff, ...patch } as SignoffRow, signing };
+}
+
+/**
+ * What accepting a quote sets off: the opportunity it was for is won at the
+ * quoted total, and a project is started if the business asked for one. Runs
+ * for the customer, so it works from their verified scope, not a staff session.
+ */
+export async function applyQuoteAcceptance(
+  db: TavelleDb,
+  scope: CustomerScope,
+  signoff: SignoffRow,
+  opts: { projectsOn: boolean },
+) {
+  const { totalCents } = quoteTotals(parseQuoteItems(signoff.quoteItems), signoff.gstIncluded);
+  const now = new Date();
+  let wonOpportunityId: string | null = null;
+  let projectId: string | null = null;
+
+  if (signoff.opportunityId) {
+    const opp = await db
+      .select({ id: opportunities.id, status: opportunities.status })
+      .from(opportunities)
+      .where(
+        and(
+          eq(opportunities.id, signoff.opportunityId),
+          eq(opportunities.orgId, scope.orgId),
+          eq(opportunities.businessId, scope.businessId),
+          eq(opportunities.clientId, scope.clientId),
+        ),
+      )
+      .get();
+    // Only an open opportunity is won; one already closed by staff is left as they set it.
+    if (opp && opp.status === "open") {
+      await db
+        .update(opportunities)
+        .set({
+          status: "won",
+          closedAt: now,
+          nextFollowUp: null,
+          lostReason: null,
+          valueCents: totalCents,
+          updatedAt: now,
+        })
+        .where(eq(opportunities.id, opp.id));
+      wonOpportunityId = opp.id;
+    }
+  }
+
+  if (signoff.startProject && opts.projectsOn) {
+    const made = await createProject(db, scope, {
+      customerId: scope.clientId,
+      name: signoff.title,
+      summary: signoff.body ? signoff.body.slice(0, 1000) : null,
+      customerVisible: true,
+    });
+    if (!("error" in made)) {
+      projectId = made.project.id;
+      await db
+        .update(customerSignoffs)
+        .set({ projectId })
+        .where(eq(customerSignoffs.id, signoff.id));
+    }
+  }
+
+  return { totalCents, wonOpportunityId, projectId };
 }
 
 /**

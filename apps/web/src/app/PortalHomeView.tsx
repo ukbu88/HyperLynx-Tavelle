@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { PortalHome } from "@tavelle/contracts";
+import { formatAud, type PortalHome } from "@tavelle/contracts";
 import {
   completePortalStep,
   portalFileUrl,
@@ -9,7 +9,7 @@ import {
   uploadPortalFile,
 } from "../lib/api";
 import { Composer, Thread, type About } from "./Conversation";
-import { linkHost } from "./CustomerSignoffs";
+import { QuoteLines, linkHost, quoteDay } from "./CustomerSignoffs";
 import { StageTrack } from "./ProjectsPages";
 import { formatDay } from "./SalesPages";
 import { Icon, Progress, formatBytes, formatDateTime, type IconName } from "./ui";
@@ -35,6 +35,13 @@ function shortDate(iso: string) {
   return (d.getFullYear() === new Date().getFullYear() ? SHORT_DAY : SHORT_DAY_YEAR).format(d);
 }
 
+/** The words for each kind of thing a customer is asked to agree to. */
+const ASK = {
+  approval: { todo: "To approve", done: "Approved", did: "approved", verb: "approve" },
+  signature: { todo: "To sign", done: "Signed", did: "signed", verb: "sign" },
+  quote: { todo: "To accept", done: "Accepted", did: "accepted", verb: "accept" },
+} as const;
+
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -44,11 +51,13 @@ function recentActivity(home: PortalHome) {
   const business = home.business.name;
   const events: Array<{ key: string; at: string; text: string }> = [];
   for (const a of home.approvals ?? []) {
-    const signing = a.kind === "signature";
     events.push({
       key: `sent-${a.id}`,
       at: a.createdAt,
-      text: `${business} sent “${a.title}” for you to ${signing ? "sign" : "approve"}.`,
+      text:
+        a.kind === "quote"
+          ? `${business} sent you a quote: “${a.title}”.`
+          : `${business} sent “${a.title}” for you to ${ASK[a.kind].verb}.`,
     });
     if (a.respondedAt) {
       const who = a.respondedByName ?? "You";
@@ -58,7 +67,7 @@ function recentActivity(home: PortalHome) {
         text:
           a.status === "changes_requested"
             ? `${who} asked for changes to “${a.title}”.`
-            : `${who} ${signing ? "signed" : "approved"} “${a.title}”.`,
+            : `${who} ${ASK[a.kind].did} ${a.kind === "quote" ? "the quote " : ""}“${a.title}”.`,
       });
     }
   }
@@ -257,7 +266,7 @@ export function PortalHomeView({
           <section className="frame" aria-labelledby="portal-answered">
             <div className="frame__head">
               <h2 id="portal-answered" className="frame__title">
-                Approved and signed
+                Quotes, approvals and signatures
               </h2>
             </div>
             <ul className="requests">
@@ -420,7 +429,7 @@ export function PortalHomeView({
             sub={
               [
                 home.documents && home.documents.length > 0 ? plural(home.documents.length, "file") : "",
-                answered.length > 0 ? `${answered.length} approved or signed` : "",
+                answered.length > 0 ? `${answered.length} answered` : "",
               ]
                 .filter(Boolean)
                 .join(", ") || "Files and signed agreements"
@@ -637,7 +646,15 @@ function NeedApproval({
         <span className="need__stack">
           <span className="need__title">{item.title}</span>
           <span className="need__sub">
-            {signing ? "To sign" : "To approve"} · sent {shortDate(item.createdAt)}
+            {item.quote
+              ? `Quote · ${formatAud(item.quote.totalCents)}${
+                  item.quote.validUntil
+                    ? item.quote.expired
+                      ? " · ran out"
+                      : ` · valid until ${quoteDay(item.quote.validUntil)}`
+                    : ""
+                }`
+              : `${ASK[item.kind].todo} · sent ${shortDate(item.createdAt)}`}
           </span>
         </span>
         <button
@@ -647,7 +664,7 @@ function NeedApproval({
           aria-controls={bodyId}
           onClick={onToggle}
         >
-          {open ? "Close" : signing ? "Review and sign" : "Review"}
+          {open ? "Close" : item.kind === "quote" ? "Review quote" : signing ? "Review and sign" : "Review"}
         </button>
       </div>
       {open && (
@@ -851,13 +868,9 @@ function PortalApproval({
         </time>
         <span className={`tag request__status signoff-status--${item.status}`}>
           {item.status === "pending"
-            ? signing
-              ? "To sign"
-              : "To approve"
+            ? ASK[item.kind].todo
             : item.status === "approved"
-              ? signing
-                ? "Signed"
-                : "Approved"
+              ? ASK[item.kind].done
               : "Changes requested"}
         </span>
       </div>
@@ -881,7 +894,10 @@ function ApprovalDetail({
   /** Lets them ask a question about this before answering it. */
   onAsk?: (subject: About) => void;
 }) {
-  const signing = item.kind === "signature";
+  // A signature and a quote are both commitments: each takes a typed name and a tick.
+  const signing = item.kind !== "approval";
+  const quoting = item.kind === "quote";
+  const expired = Boolean(item.quote?.expired);
   const [mode, setMode] = useState<"answer" | "changes">("answer");
   const [name, setName] = useState("");
   const [agree, setAgree] = useState(false);
@@ -912,6 +928,7 @@ function ApprovalDetail({
   return (
     <>
       {item.body && <p className="request__body">{item.body}</p>}
+      {item.quote && <QuoteLines quote={item.quote} />}
       {(item.linkUrl || item.file) && (
         <div className="signoff__attached">
           {item.linkUrl && (
@@ -939,10 +956,14 @@ function ApprovalDetail({
       {item.status === "approved" && (
         <div className="request__reply">
           <span className="request__reply-label">
-            {signing ? "Signed" : "Approved"} by {item.respondedByName}
+            {ASK[item.kind].done} by {item.respondedByName}
             {item.respondedAt ? ` · ${formatDateTime(item.respondedAt)}` : ""}
           </span>
-          {signing && <p>Signed as “{item.signedName}”</p>}
+          {signing && (
+            <p>
+              {quoting ? "Accepted" : "Signed"} as “{item.signedName}”
+            </p>
+          )}
         </div>
       )}
       {item.status === "changes_requested" && (
@@ -956,10 +977,19 @@ function ApprovalDetail({
         </div>
       )}
 
-      {item.status === "pending" && mode === "answer" && signing && (
+      {item.status === "pending" && mode === "answer" && expired && (
+        <div className="request__reply">
+          <p>
+            This quote has run out, so it can’t be accepted as it is. Ask {business} for a new one.
+          </p>
+        </div>
+      )}
+      {item.status === "pending" && mode === "answer" && signing && !expired && (
         <form className="signoff__sign" onSubmit={onSign}>
           <label className="field">
-            <span className="field__label">Type your full name to sign</span>
+            <span className="field__label">
+              Type your full name to {quoting ? "accept" : "sign"}
+            </span>
             <input
               type="text"
               required
@@ -979,7 +1009,13 @@ function ApprovalDetail({
               checked={agree}
               onChange={(e) => setAgree(e.target.checked)}
             />
-            <span>I have read “{item.title}” and I agree to it.</span>
+            <span>
+              {quoting
+                ? `I accept this quote from ${business}${
+                    item.quote ? ` for ${formatAud(item.quote.totalCents)}` : ""
+                  }.`
+                : `I have read “${item.title}” and I agree to it.`}
+            </span>
           </label>
           <div className="request__actions">
             <button
@@ -987,7 +1023,7 @@ function ApprovalDetail({
               className="btn btn--primary"
               disabled={!accessId || busy || name.trim().length < 2 || !agree}
             >
-              {busy ? "Signing…" : "Sign and accept"}
+              {busy ? (quoting ? "Accepting…" : "Signing…") : quoting ? "Accept quote" : "Sign and accept"}
             </button>
             <button
               type="button"

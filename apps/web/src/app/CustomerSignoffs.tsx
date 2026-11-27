@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import type { CustomerFile, Signoff, SignoffKind } from "@tavelle/contracts";
+import { Link } from "react-router-dom";
+import {
+  MAX_QUOTE_ITEMS,
+  formatAud,
+  parseAudInput,
+  quoteTotals,
+  type CustomerFile,
+  type Opportunity,
+  type QuoteView,
+  type Signoff,
+  type SignoffKind,
+} from "@tavelle/contracts";
 import {
   createSignoff,
   listCustomerFiles,
+  listOpportunities,
   listSignoffs,
   removeCustomerFile,
   setFileShared,
@@ -24,11 +36,25 @@ import {
 const KIND_LABEL: Record<SignoffKind, string> = {
   approval: "Approval",
   signature: "Signature",
+  quote: "Quote",
+};
+
+/** The word for a yes, by what was asked. */
+const AGREED: Record<SignoffKind, string> = {
+  approval: "Approved",
+  signature: "Signed",
+  quote: "Accepted",
+};
+
+const SEND_LABEL: Record<SignoffKind, string> = {
+  approval: "Send for approval",
+  signature: "Send for signature",
+  quote: "Send quote",
 };
 
 function statusLabel(s: Signoff) {
-  if (s.status === "pending") return "Waiting on customer";
-  if (s.status === "approved") return s.kind === "signature" ? "Signed" : "Approved";
+  if (s.status === "pending") return s.quote?.expired ? "Ran out unanswered" : "Waiting on customer";
+  if (s.status === "approved") return AGREED[s.kind];
   if (s.status === "changes_requested") return "Changes requested";
   return "Withdrawn";
 }
@@ -42,7 +68,68 @@ export function linkHost(url: string) {
   }
 }
 
-type Draft = { kind: SignoffKind; title: string; body: string; linkUrl: string };
+type DraftLine = { description: string; amount: string };
+type Draft = {
+  kind: SignoffKind;
+  title: string;
+  body: string;
+  linkUrl: string;
+  /** Quotes only. */
+  lines: DraftLine[];
+  gstIncluded: boolean;
+  validUntil: string;
+  opportunityId: string;
+  startProject: boolean;
+};
+
+const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
+export function quoteDay(day: string) {
+  return DAY.format(new Date(`${day}T00:00:00`));
+}
+
+/** A quote's lines and what they add up to. Used on both sides of the portal. */
+export function QuoteLines({ quote }: { quote: QuoteView }) {
+  return (
+    <div className="quote">
+      <table className="quote__table">
+        <caption className="visually-hidden">What this quote covers</caption>
+        <tbody>
+          {quote.items.map((item, i) => (
+            <tr key={i}>
+              <th scope="row">{item.description}</th>
+              <td className="num">{formatAud(item.amountCents)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          {!quote.gstIncluded && (
+            <>
+              <tr className="quote__sub">
+                <th scope="row">Subtotal</th>
+                <td className="num">{formatAud(quote.subtotalCents)}</td>
+              </tr>
+              <tr className="quote__sub">
+                <th scope="row">GST</th>
+                <td className="num">{formatAud(quote.gstCents)}</td>
+              </tr>
+            </>
+          )}
+          <tr className="quote__total">
+            <th scope="row">Total</th>
+            <td className="num">{formatAud(quote.totalCents)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <p className="quote__note">
+        {quote.gstIncluded ? `Includes ${formatAud(quote.gstCents)} GST.` : "GST is added to the prices above."}
+        {quote.validUntil &&
+          (quote.expired
+            ? ` This quote ran out on ${quoteDay(quote.validUntil)}.`
+            : ` Valid until ${quoteDay(quote.validUntil)}.`)}
+      </p>
+    </div>
+  );
+}
 
 /* ——— Approvals and signatures ——— */
 
@@ -83,13 +170,26 @@ export function ApprovalsSection({
     await load();
   }
 
-  const blank = (kind: SignoffKind): Draft => ({ kind, title: "", body: "", linkUrl: "" });
+  const { activeBusiness } = useWorkspace();
+  const hasSales = activeBusiness.modules.includes("sales");
+  const hasProjects = activeBusiness.modules.includes("projects");
+  const blank = (kind: SignoffKind): Draft => ({
+    kind,
+    title: "",
+    body: "",
+    linkUrl: "",
+    lines: [{ description: "", amount: "" }],
+    gstIncluded: true,
+    validUntil: "",
+    opportunityId: "",
+    startProject: hasProjects,
+  });
 
   return (
     <div className="stack">
       <div className="section-bar">
         <p className="section-bar__text">
-          What you’ve sent {customerName} to approve or sign. They answer in their portal.
+          What you’ve sent {customerName} to approve, sign or accept. They answer in their portal.
         </p>
         <div className="section-bar__actions">
           <button
@@ -105,6 +205,9 @@ export function ApprovalsSection({
             onClick={() => setDraft(blank("signature"))}
           >
             Send for signature
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => setDraft(blank("quote"))}>
+            Send a quote
           </button>
         </div>
       </div>
@@ -147,6 +250,7 @@ export function ApprovalsSection({
                   </span>
                 </div>
                 {s.body && <p className="request__body">{s.body}</p>}
+                {s.quote && <QuoteLines quote={s.quote} />}
                 {(s.linkUrl || s.file) && (
                   <div className="signoff__attached">
                     {s.linkUrl && (
@@ -171,12 +275,14 @@ export function ApprovalsSection({
                 {s.status === "approved" && (
                   <div className="request__reply">
                     <span className="request__reply-label">
-                      {s.kind === "signature" ? "Signed" : "Approved"} by {s.respondedByName}
+                      {AGREED[s.kind]} by {s.respondedByName}
                       {s.respondedAt ? ` · ${formatDateTime(s.respondedAt)}` : ""}
                     </span>
-                    {s.kind === "signature" && (
+                    {s.kind !== "approval" && (
                       <>
-                        <p>Signed as “{s.signedName}”</p>
+                        <p>
+                          {s.kind === "quote" ? "Accepted" : "Signed"} as “{s.signedName}”
+                        </p>
                         <p className="signoff__evidence num">
                           {s.signedIp ? `From ${s.signedIp}` : "Address not recorded"}
                           {s.signedFileSha256
@@ -186,6 +292,23 @@ export function ApprovalsSection({
                       </>
                     )}
                     {s.responseNote && <p>{s.responseNote}</p>}
+                    {s.quote && (s.quote.opportunityId || s.quote.projectId) && (
+                      <p className="signoff__next">
+                        {s.quote.opportunityId && (
+                          <Link className="link-btn link-btn--sm" to={`/app/customers/${customerId}?tab=sales`}>
+                            Opportunity won
+                          </Link>
+                        )}
+                        {s.quote.projectId && (
+                          <Link
+                            className="link-btn link-btn--sm"
+                            to={`/app/customers/${customerId}?tab=onboarding&show=projects`}
+                          >
+                            Project started
+                          </Link>
+                        )}
+                      </p>
+                    )}
                   </div>
                 )}
                 {s.status === "changes_requested" && (
@@ -216,10 +339,21 @@ export function ApprovalsSection({
                       className="btn btn--ghost btn--sm"
                       onClick={() =>
                         setDraft({
-                          kind: s.kind,
+                          ...blank(s.kind),
                           title: s.title,
                           body: s.body ?? "",
                           linkUrl: s.linkUrl ?? "",
+                          ...(s.quote
+                            ? {
+                                lines: s.quote.items.map((i) => ({
+                                  description: i.description,
+                                  amount: String(i.amountCents / 100),
+                                })),
+                                gstIncluded: s.quote.gstIncluded,
+                                opportunityId: s.quote.opportunityId ?? "",
+                                startProject: s.quote.startProject,
+                              }
+                            : {}),
                         })
                       }
                     >
@@ -235,7 +369,7 @@ export function ApprovalsSection({
 
       <SlideOver
         open={draft !== null}
-        title={draft?.kind === "signature" ? "Send for signature" : "Send for approval"}
+        title={draft ? (draft.kind === "quote" ? "Send a quote" : SEND_LABEL[draft.kind]) : ""}
         onClose={() => setDraft(null)}
       >
         {draft && (
@@ -244,6 +378,8 @@ export function ApprovalsSection({
             customerId={customerId}
             customerName={customerName}
             initial={draft}
+            hasSales={hasSales}
+            hasProjects={hasProjects}
             onCancel={() => setDraft(null)}
             onSent={async (s) => {
               setDraft(null);
@@ -276,16 +412,51 @@ function SignoffForm({
   customerId,
   customerName,
   initial,
+  hasSales,
+  hasProjects,
   onCancel,
   onSent,
 }: {
   customerId: string;
   customerName: string;
   initial: Draft;
+  hasSales: boolean;
+  hasProjects: boolean;
   onCancel: () => void;
   onSent: (signoff: Signoff) => void | Promise<void>;
 }) {
   const signing = initial.kind === "signature";
+  const quoting = initial.kind === "quote";
+  const [lines, setLines] = useState<DraftLine[]>(initial.lines);
+  const [gstIncluded, setGstIncluded] = useState(initial.gstIncluded);
+  const [validUntil, setValidUntil] = useState(initial.validUntil);
+  const [opportunityId, setOpportunityId] = useState(initial.opportunityId);
+  const [startProject, setStartProject] = useState(initial.startProject);
+  const [opps, setOpps] = useState<Opportunity[]>([]);
+
+  useEffect(() => {
+    if (!quoting || !hasSales) return;
+    let cancelled = false;
+    void listOpportunities({ customerId }).then((res) => {
+      if (!cancelled && res.ok) setOpps(res.data.opportunities.filter((o) => o.status === "open"));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [quoting, hasSales, customerId]);
+
+  // Lines someone has started on. A blank row at the bottom is not a mistake.
+  const filled = lines.filter((l) => l.description.trim() || l.amount.trim());
+  const priced = filled.map((l) => ({
+    description: l.description.trim(),
+    amountCents: parseAudInput(l.amount),
+  }));
+  const totals = quoteTotals(
+    priced.map((p) => ({ amountCents: p.amountCents ?? 0 })),
+    gstIncluded,
+  );
+  const setLine = (i: number, patch: Partial<DraftLine>) =>
+    setLines((list) => list.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const [title, setTitle] = useState(initial.title);
   const [body, setBody] = useState(initial.body);
   const [linkUrl, setLinkUrl] = useState(initial.linkUrl);
@@ -312,6 +483,17 @@ function SignoffForm({
       setError("Attach the document to sign, or write the terms.");
       return;
     }
+    if (quoting) {
+      if (priced.length === 0) return setError("Add at least one line with a price.");
+      const bad = priced.find((p) => !p.description || p.amountCents === null);
+      if (bad) {
+        return setError(
+          bad.description
+            ? `“${bad.description}” needs a price, such as 1200 or 1,200.50.`
+            : "Every priced line needs a description.",
+        );
+      }
+    }
     setSaving(true);
     let attach = fileId || null;
     if (newFile) {
@@ -329,6 +511,15 @@ function SignoffForm({
       body: body.trim() || null,
       linkUrl: linkUrl.trim() || null,
       fileId: attach,
+      ...(quoting
+        ? {
+            items: priced.map((p) => ({ description: p.description, amountCents: p.amountCents ?? 0 })),
+            gstIncluded,
+            validUntil: validUntil || null,
+            opportunityId: opportunityId || null,
+            startProject: hasProjects && startProject,
+          }
+        : {}),
     });
     setSaving(false);
     if (!res.ok) {
@@ -340,7 +531,7 @@ function SignoffForm({
 
   return (
     <form className="form" onSubmit={(e) => void onSubmit(e)}>
-      <Field label={signing ? "What needs signing" : "What needs approving"}>
+      <Field label={quoting ? "What the quote is for" : signing ? "What needs signing" : "What needs approving"}>
         <input
           type="text"
           required
@@ -348,15 +539,85 @@ function SignoffForm({
           autoComplete="off"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder={signing ? "Service agreement" : "Homepage design"}
+          placeholder={quoting ? "Online booking system" : signing ? "Service agreement" : "Homepage design"}
         />
       </Field>
+
+      {quoting && (
+        <fieldset className="form__group">
+          <legend>What it costs</legend>
+          <ul className="quote-lines">
+            {lines.map((line, i) => (
+              <li key={i} className="quote-lines__row">
+                <label className="field">
+                  <span className={i === 0 ? "field__label" : "visually-hidden"}>Description</span>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    autoComplete="off"
+                    value={line.description}
+                    onChange={(e) => setLine(i, { description: e.target.value })}
+                    placeholder={i === 0 ? "Booking page and calendar sync" : ""}
+                  />
+                </label>
+                <label className="field">
+                  <span className={i === 0 ? "field__label" : "visually-hidden"}>Price ($)</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    className="num"
+                    value={line.amount}
+                    onChange={(e) => setLine(i, { amount: e.target.value })}
+                    placeholder={i === 0 ? "1,200" : ""}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Remove line ${i + 1}`}
+                  disabled={lines.length === 1}
+                  onClick={() => setLines((list) => list.filter((_, j) => j !== i))}
+                >
+                  <Icon name="close" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          {lines.length < MAX_QUOTE_ITEMS && (
+            <button
+              type="button"
+              className="link-btn quote-lines__add"
+              onClick={() => setLines((list) => [...list, { description: "", amount: "" }])}
+            >
+              Add a line
+            </button>
+          )}
+          <label className="check">
+            <input type="checkbox" checked={gstIncluded} onChange={(e) => setGstIncluded(e.target.checked)} />
+            <span>These prices include GST</span>
+          </label>
+          <p className="quote-lines__total" aria-live="polite">
+            <span>Total {customerName} pays</span>
+            <strong className="num">{formatAud(totals.totalCents)}</strong>
+            <span className="quote-lines__gst">
+              {gstIncluded ? "includes" : "with"} {formatAud(totals.gstCents)} GST
+            </span>
+          </p>
+          <Field label="Valid until" hint="Optional. After this day it can no longer be accepted.">
+            <input type="date" value={validUntil} onChange={(e) => setValidUntil(e.target.value)} />
+          </Field>
+        </fieldset>
+      )}
+
       <Field
-        label={signing ? "Terms" : "Details"}
+        label={quoting ? "What’s included" : signing ? "Terms" : "Details"}
         hint={
-          signing
-            ? "What they’re agreeing to, if it isn’t all in the file."
-            : "What you’d like them to check before they approve."
+          quoting
+            ? "Optional. Scope, timing, payment terms, anything they should know before accepting."
+            : signing
+              ? "What they’re agreeing to, if it isn’t all in the file."
+              : "What you’d like them to check before they approve."
         }
       >
         <textarea
@@ -408,10 +669,55 @@ function SignoffForm({
         </Field>
       </fieldset>
 
+      {quoting && (hasSales || hasProjects) && (
+        <fieldset className="form__group">
+          <legend>When they accept</legend>
+          {hasSales && (
+            <Field
+              label="Mark this opportunity as won"
+              hint={
+                opps.length === 0
+                  ? `${customerName} has no open opportunities.`
+                  : "Its value is set to the quote’s total."
+              }
+            >
+              <select
+                value={opportunityId}
+                disabled={opps.length === 0}
+                onChange={(e) => setOpportunityId(e.target.value)}
+              >
+                <option value="">None</option>
+                {opps.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {hasProjects && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={startProject}
+                onChange={(e) => setStartProject(e.target.checked)}
+              />
+              <span>Start a project for this work</span>
+            </label>
+          )}
+        </fieldset>
+      )}
+
       {signing && (
         <p className="form__note">
           {customerName} signs by typing their full name and ticking that they agree. Tavelle
           keeps who signed, when, and a fingerprint of the file they were shown.
+        </p>
+      )}
+      {quoting && (
+        <p className="form__note">
+          {customerName} accepts by typing their full name and ticking that they accept. Tavelle
+          keeps who accepted, when, and from where.
         </p>
       )}
       {error && (
@@ -421,7 +727,7 @@ function SignoffForm({
       )}
       <div className="form__actions">
         <button type="submit" className="btn btn--primary" disabled={saving}>
-          {saving ? "Sending…" : signing ? "Send for signature" : "Send for approval"}
+          {saving ? "Sending…" : SEND_LABEL[initial.kind]}
         </button>
         <button type="button" className="btn btn--ghost" onClick={onCancel}>
           Cancel

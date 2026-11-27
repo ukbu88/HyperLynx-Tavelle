@@ -10,6 +10,7 @@ import { organisations } from "./orgs.js";
 import { businesses } from "./businesses.js";
 import { clients, contacts } from "./crm.js";
 import { user } from "./auth.js";
+import { opportunities } from "./sales.js";
 
 /**
  * Customer accounts: a person's access to one customer's portal in one business.
@@ -197,9 +198,10 @@ export const onboardingTemplates = sqliteTable(
 );
 
 /**
- * Something sent to a customer to approve or to sign.
- * kind: approval | signature. status: pending | approved | changes_requested | withdrawn.
- * A signature records who signed, when, from where, and the hash of the file they signed.
+ * Something sent to a customer to approve, to sign, or (a quote) to accept.
+ * kind: approval | signature | quote. status: pending | approved | changes_requested | withdrawn.
+ * A signature or an accepted quote records who agreed, when, from where, and
+ * the hash of the file they were shown.
  */
 export const customerSignoffs = sqliteTable(
   "customer_signoffs",
@@ -233,6 +235,20 @@ export const customerSignoffs = sqliteTable(
     signedIp: text("signed_ip"),
     signedUserAgent: text("signed_user_agent"),
     signedFileSha256: text("signed_file_sha256"),
+    /** Quotes only. JSON: [{ description, amountCents }]. The total is worked out from these. */
+    quoteItems: text("quote_items"),
+    /** Whether the line amounts already include GST. If not, it is added on top. */
+    gstIncluded: integer("gst_included", { mode: "boolean" }).notNull().default(true),
+    /** The last day the quote can be accepted (YYYY-MM-DD), if it runs out. */
+    validUntil: text("valid_until"),
+    /** The opportunity this quote is for; accepting the quote wins it. */
+    opportunityId: text("opportunity_id").references(() => opportunities.id, {
+      onDelete: "set null",
+    }),
+    /** Start a project for the work when the quote is accepted. */
+    startProject: integer("start_project", { mode: "boolean" }).notNull().default(false),
+    /** The project that acceptance started. */
+    projectId: text("project_id"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),

@@ -237,7 +237,7 @@ export async function removeAccess(
   return row;
 }
 
-async function moduleEnabled(db: TavelleDb, businessId: string, moduleKey: string) {
+export async function moduleEnabled(db: TavelleDb, businessId: string, moduleKey: string) {
   const row = await db
     .select({ enabled: businessModuleConfig.enabled })
     .from(businessModuleConfig)

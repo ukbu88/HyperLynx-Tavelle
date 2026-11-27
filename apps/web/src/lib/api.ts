@@ -534,6 +534,12 @@ export function createSignoff(
     body?: string | null;
     linkUrl?: string | null;
     fileId?: string | null;
+    /** Quotes only. */
+    items?: Array<{ description: string; amountCents: number }>;
+    gstIncluded?: boolean;
+    validUntil?: string | null;
+    opportunityId?: string | null;
+    startProject?: boolean;
   },
 ) {
   return api<{ op: string; signoff: Signoff }>(`/api/customers/${customerId}/signoffs`, {

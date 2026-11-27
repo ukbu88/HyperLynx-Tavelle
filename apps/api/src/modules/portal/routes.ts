@@ -86,11 +86,13 @@ import {
   resendInvite,
   serializeAccess,
   setAccessStatus,
+  moduleEnabled,
 } from "./service.js";
 import {
   createSignoff,
   fileHasSignoff,
   getSignoffInBusiness,
+  applyQuoteAcceptance,
   listOutstandingSignoffs,
   listSignoffs,
   respondToSignoff,
@@ -599,7 +601,16 @@ portalRoutes.post("/customers/:id/signoffs", async (c) => {
   if (!(await customerExists(db, scope))) return c.json({ error: "not_found" }, 404);
   const result = await createSignoff(db, scope, parsed.data, guard.tenant.actorUserId);
   if ("error" in result) {
-    return c.json({ error: result.error, message: "That file isn’t on this customer." }, 400);
+    return c.json(
+      {
+        error: result.error,
+        message:
+          result.error === "opportunity_not_found"
+            ? "That opportunity isn’t this customer’s."
+            : "That file isn’t on this customer.",
+      },
+      400,
+    );
   }
   await recordActivity(db, guard.tenant, {
     action: SignoffOps.request,
@@ -1047,18 +1058,49 @@ portalRoutes.post("/portal/accounts/:accessId/signoffs/:signoffId/respond", asyn
   if ("error" in result) {
     return c.json({ error: "response_rejected", message: result.error }, 400);
   }
-  const action =
-    parsed.data.decision === "changes"
-      ? SignoffOps.customerRequestChanges
+  const accepted = parsed.data.decision === "approve";
+  const action = !accepted
+    ? SignoffOps.customerRequestChanges
+    : signoff.kind === "quote"
+      ? SignoffOps.customerAcceptQuote
       : result.signing
         ? SignoffOps.customerSign
         : SignoffOps.customerApprove;
+
+  // An accepted quote wins its opportunity and can start the project.
+  const effects =
+    accepted && signoff.kind === "quote"
+      ? await applyQuoteAcceptance(db, ctx.scope, signoff, {
+          projectsOn: await moduleEnabled(db, ctx.scope.businessId, "projects"),
+        })
+      : null;
+
   await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
     action,
     entityType: "customer_signoff",
     entityId: signoff.id,
-    metadata: { title: signoff.title, kind: signoff.kind },
+    metadata: {
+      title: signoff.title,
+      kind: signoff.kind,
+      ...(effects ? { valueCents: effects.totalCents } : {}),
+    },
   });
+  if (effects?.wonOpportunityId) {
+    await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+      action: "opportunities.markWon",
+      entityType: "opportunity",
+      entityId: effects.wonOpportunityId,
+      metadata: { title: signoff.title, valueCents: effects.totalCents, viaQuote: true },
+    });
+  }
+  if (effects?.projectId) {
+    await recordCustomerActivity(db, ctx.scope, ctx.user.id, {
+      action: "projects.create",
+      entityType: "project",
+      entityId: effects.projectId,
+      metadata: { name: signoff.title, viaQuote: true },
+    });
+  }
   return c.json({ op: action, id: signoff.id });
 });
 

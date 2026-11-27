@@ -174,9 +174,10 @@ export const SignoffOps = {
   customerApprove: "signoffs.customerApprove",
   customerSign: "signoffs.customerSign",
   customerRequestChanges: "signoffs.customerRequestChanges",
+  customerAcceptQuote: "signoffs.customerAcceptQuote",
 } as const;
 
-export const SignoffKindSchema = z.enum(["approval", "signature"]);
+export const SignoffKindSchema = z.enum(["approval", "signature", "quote"]);
 export type SignoffKind = z.infer<typeof SignoffKindSchema>;
 export const SignoffStatusSchema = z.enum([
   "pending",
@@ -187,6 +188,49 @@ export const SignoffStatusSchema = z.enum([
 export type SignoffStatus = z.infer<typeof SignoffStatusSchema>;
 
 const SignoffFileSchema = z.object({ id: z.string(), name: z.string(), size: z.number() });
+
+/* A quote is something to accept with a price on it. */
+
+export const MAX_QUOTE_ITEMS = 30;
+
+export const QuoteItemSchema = z.object({
+  description: z.string().trim().min(1).max(200),
+  amountCents: z.number().int().min(0).max(1_000_000_000),
+});
+export type QuoteItem = z.infer<typeof QuoteItemSchema>;
+
+/**
+ * What a quote adds up to. With GST included the lines are what the customer
+ * pays and a tenth of the pre-GST price is inside them; otherwise 10% goes on top.
+ */
+export function quoteTotals(items: Array<{ amountCents: number }>, gstIncluded: boolean) {
+  const sum = items.reduce((total, item) => total + item.amountCents, 0);
+  if (gstIncluded) {
+    const gstCents = Math.round(sum / 11);
+    return { subtotalCents: sum - gstCents, gstCents, totalCents: sum };
+  }
+  const gstCents = Math.round(sum / 10);
+  return { subtotalCents: sum, gstCents, totalCents: sum + gstCents };
+}
+
+/** A quote past its last day can't be accepted. `today` is YYYY-MM-DD. */
+export function quoteExpired(validUntil: string | null | undefined, today: string) {
+  return Boolean(validUntil && validUntil < today);
+}
+
+/** What both sides see of a quote: its lines, what they add up to, and how long it stands. */
+const QuoteViewSchema = z.object({
+  items: z.array(z.object({ description: z.string(), amountCents: z.number() })),
+  gstIncluded: z.boolean(),
+  subtotalCents: z.number(),
+  gstCents: z.number(),
+  totalCents: z.number(),
+  validUntil: z.string().nullable(),
+  expired: z.boolean(),
+});
+export type QuoteView = z.infer<typeof QuoteViewSchema>;
+
+const quoteDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01");
 
 /** The staff view: includes the evidence kept for a signature. */
 export const SignoffSchema = z.object({
@@ -204,6 +248,12 @@ export const SignoffSchema = z.object({
   signedName: z.string().nullable(),
   signedIp: z.string().nullable(),
   signedFileSha256: z.string().nullable(),
+  /** Quotes only: the price, and what accepting it sets off. */
+  quote: QuoteViewSchema.extend({
+    opportunityId: z.string().nullable(),
+    startProject: z.boolean(),
+    projectId: z.string().nullable(),
+  }).nullable(),
   createdAt: z.string(),
 });
 export type Signoff = z.infer<typeof SignoffSchema>;
@@ -225,10 +275,25 @@ export const SignoffCreateInputSchema = z
     linkUrl: httpUrl.nullable().optional(),
     /** One of this customer's files. Sending it shares it with them. */
     fileId: z.string().min(1).nullable().optional(),
+    /** Quotes only: what is being priced. */
+    items: z.array(QuoteItemSchema).min(1).max(MAX_QUOTE_ITEMS).optional(),
+    gstIncluded: z.boolean().optional(),
+    validUntil: quoteDay.nullable().optional(),
+    /** One of this customer's opportunities. Accepting the quote wins it. */
+    opportunityId: z.string().min(1).nullable().optional(),
+    startProject: z.boolean().optional(),
   })
   .refine((v) => v.kind !== "signature" || Boolean(v.body) || Boolean(v.fileId), {
     message: "A signature needs something to sign: attach a file or write the terms.",
     path: ["body"],
+  })
+  .refine((v) => v.kind !== "quote" || Boolean(v.items && v.items.length > 0), {
+    message: "A quote needs at least one line with a price.",
+    path: ["items"],
+  })
+  .refine((v) => v.kind === "quote" || v.items === undefined, {
+    message: "Only a quote has priced lines.",
+    path: ["items"],
   });
 export type SignoffCreateInput = z.infer<typeof SignoffCreateInputSchema>;
 
@@ -241,10 +306,14 @@ export const SignoffRespondInputSchema = z.object({
 });
 export type SignoffRespondInput = z.infer<typeof SignoffRespondInputSchema>;
 
-/** Why a customer's response can't be accepted, or null when it can. */
+/**
+ * Why a customer's response can't be accepted, or null when it can.
+ * `today` (YYYY-MM-DD) is needed to tell whether a quote has run out.
+ */
 export function signoffResponseError(
-  signoff: { kind: string; status: string },
+  signoff: { kind: string; status: string; validUntil?: string | null },
   input: SignoffRespondInput,
+  today?: string,
 ): string | null {
   if (signoff.status !== "pending") return "This has already been answered.";
   if (input.decision === "changes") {
@@ -253,6 +322,13 @@ export function signoffResponseError(
   if (signoff.kind === "signature") {
     if (!input.signedName || input.signedName.length < 2) return "Type your full name to sign.";
     if (input.agree !== true) return "Tick the box to confirm you agree.";
+  }
+  if (signoff.kind === "quote") {
+    if (today && quoteExpired(signoff.validUntil, today)) {
+      return "This quote has run out. Ask for a new one.";
+    }
+    if (!input.signedName || input.signedName.length < 2) return "Type your full name to accept.";
+    if (input.agree !== true) return "Tick the box to confirm you accept.";
   }
   return null;
 }
@@ -356,6 +432,8 @@ export const PortalHomeSchema = z.object({
         respondedByName: z.string().nullable(),
         respondedAt: z.string().nullable(),
         signedName: z.string().nullable(),
+        /** Quotes only. Nothing about the opportunity or project behind it. */
+        quote: QuoteViewSchema.nullable(),
         createdAt: z.string(),
       }),
     )

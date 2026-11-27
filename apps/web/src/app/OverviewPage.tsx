@@ -286,7 +286,7 @@ export function OverviewPage() {
   const onCustomers: WaitRow[] = [
     ...(waiting?.withCustomer ?? []).map((s) => ({
       key: `so-${s.id}`,
-      tag: s.kind === "signature" ? "To sign" : "To approve",
+      tag: s.kind === "signature" ? "To sign" : s.kind === "quote" ? "Quote to accept" : "To approve",
       title: s.title,
       sub: s.customerName,
       when: `Sent ${formatDate(s.createdAt)}`,
