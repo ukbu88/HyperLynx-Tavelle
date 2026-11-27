@@ -9,7 +9,8 @@
 
 .app {
   display: grid;
-  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
   width: 100%;
   min-height: 100dvh;
   font-size: var(--fs-md);
@@ -40,32 +41,195 @@
   min-width: 0;
 }
 
-.topbar,
 .scrim,
-.sidebar .sidebar__close {
+.drawer,
+.appbar .appbar__menu {
   display: none;
 }
 
-/* ——— Sidebar ——— */
+/* ——— Top bar ——— */
 
-.sidebar {
+.appbar {
   position: sticky;
   top: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-  padding: var(--s-4) var(--s-3) var(--s-3);
-  border-right: 1px solid var(--line);
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--frost);
-  backdrop-filter: var(--frost);
+  z-index: 50;
+  height: calc(var(--topbar-h) + var(--safe-top));
+  padding-top: var(--safe-top);
 }
 
-.sidebar__top {
+/*
+ * The frost is the HyperLynx site's menu frost, value for value. The veil runs
+ * past the bar so the blur fades out over the page instead of stopping at an
+ * edge: four stacked layers, each blurrier and each masked to a shorter band
+ * from the top. Clear, with no wash over it.
+ */
+.appbar__veil {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--topbar-h) + var(--safe-top) + 28px);
+  pointer-events: none;
+}
+
+.appbar__veil span {
+  position: absolute;
+  inset: 0;
+}
+
+.appbar__veil span:nth-child(1) {
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
+}
+
+.appbar__veil span:nth-child(2) {
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 80%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 80%);
+}
+
+.appbar__veil span:nth-child(3) {
+  -webkit-backdrop-filter: blur(7px) saturate(1.3);
+  backdrop-filter: blur(7px) saturate(1.3);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 30%, transparent 62%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 30%, transparent 62%);
+}
+
+.appbar__veil span:nth-child(4) {
+  -webkit-backdrop-filter: blur(16px) saturate(1.45);
+  backdrop-filter: blur(16px) saturate(1.45);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 15%, transparent 42%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 15%, transparent 42%);
+}
+
+/* Lines up with the page below it: same cap, same side padding. */
+.appbar__inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  max-width: var(--content-max);
+  height: var(--topbar-h);
+  margin-inline: auto;
+  padding-inline: clamp(24px, 3.5vw, 56px);
+}
+
+.appbar__mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: var(--hit);
+}
+
+.appbar__end {
   display: flex;
   align-items: center;
   gap: var(--s-2);
+  margin-left: auto;
 }
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topnav__link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--t-quick) var(--ease-std),
+    color var(--t-quick) var(--ease-std);
+}
+
+.topnav__link:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.topnav__link--active {
+  padding-left: calc(var(--s-3) + 11px);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-1);
+}
+
+/* Active marker: the brand square, in signal. */
+.topnav__link--active::before {
+  content: "";
+  position: absolute;
+  left: var(--s-3);
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 1px;
+  background: var(--signal);
+}
+
+.appbar__new {
+  min-height: 36px;
+}
+
+.barmenu {
+  position: relative;
+}
+
+.switcher__menu.barmenu__menu {
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 208px;
+  max-width: min(320px, calc(100vw - 32px));
+}
+
+.barmenu__who {
+  margin: var(--s-1) var(--s-2) var(--s-2);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.avatar:hover,
+.avatar[aria-expanded="true"] {
+  border-color: var(--ink);
+}
+
+/* ——— Workspace switcher and plates ——— */
 
 .plate {
   display: inline-grid;
@@ -90,17 +254,17 @@
 
 .switcher {
   position: relative;
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 .switcher__button {
   display: flex;
   align-items: center;
-  gap: var(--s-3);
-  width: 100%;
-  min-height: 52px;
-  padding: var(--s-2);
+  gap: var(--s-2);
+  max-width: 260px;
+  min-height: 40px;
+  padding: 0 var(--s-2);
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: none;
@@ -116,27 +280,17 @@
   background: var(--wash);
 }
 
-.switcher__text {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-}
-
 .switcher__name {
+  min-width: 0;
   font-weight: 600;
-  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.switcher__org {
-  font-size: var(--fs-xs);
-  line-height: 1.3;
-  color: var(--ink-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.switcher__area {
+  flex: none;
+  margin-left: 0;
 }
 
 .switcher__chev {
@@ -148,8 +302,9 @@
   position: absolute;
   top: calc(100% + var(--s-2));
   left: 0;
-  right: 0;
   z-index: 60;
+  width: 288px;
+  max-width: calc(100vw - 32px);
   padding: var(--s-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -244,7 +399,29 @@
   background: var(--signal);
 }
 
-.sidebar__foot {
+.drawer__top {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding-left: var(--s-2);
+}
+
+.drawer__name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawer__platform {
+  margin-top: auto;
+  color: var(--ink-3);
+  font-size: var(--fs-sm);
+}
+
+.drawer__foot {
   display: flex;
   align-items: center;
   gap: var(--s-2);
@@ -253,7 +430,11 @@
   border-top: 1px solid var(--line);
 }
 
-.sidebar__user {
+.drawer__platform + .drawer__foot {
+  margin-top: var(--s-2);
+}
+
+.drawer__user {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -1473,7 +1654,7 @@
 
 .settings__nav {
   position: sticky;
-  top: var(--s-5);
+  top: calc(var(--topbar-h) + var(--s-5));
   display: grid;
   gap: 2px;
 }
@@ -1516,7 +1697,7 @@
   backdrop-filter: var(--frost);
   box-shadow: var(--shadow-1);
   overflow: hidden;
-  scroll-margin-top: var(--s-5);
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-5));
 }
 
 .settings__head {
@@ -1822,13 +2003,24 @@
     animation: none;
   }
 
-  .sidebar {
+  .drawer {
     transition: none !important;
   }
 }
 
 /* Touch devices: every control meets the 44px floor. */
 @media (pointer: coarse) {
+  .topnav__link,
+  .switcher__button,
+  .appbar__new {
+    min-height: var(--hit);
+  }
+
+  .avatar {
+    width: var(--hit);
+    height: var(--hit);
+  }
+
   .btn--sm,
   .chip,
   .th-btn,
@@ -1838,35 +2030,79 @@
   }
 }
 
-/* ——— Narrow (< 768px): sidebar becomes a menu ——— */
+/* ——— Tablet: the bar tightens so every page link still fits ——— */
+
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .appbar__inner {
+    gap: var(--s-2);
+  }
+
+  .appbar__mark {
+    display: none;
+  }
+
+  .switcher__button {
+    max-width: 190px;
+  }
+
+  .topnav__link {
+    padding-inline: 10px;
+  }
+
+  .topnav__link--active {
+    padding-left: 21px;
+  }
+
+  .topnav__link--active::before {
+    left: 10px;
+  }
+
+  .appbar__new {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .appbar__new-label {
+    display: none;
+  }
+}
+
+/* ——— Narrow (< 768px): the page links move into a slide-out menu ——— */
 
 @media (max-width: 767.98px) {
-  .app {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+  .appbar__inner {
+    gap: var(--s-1);
+    padding-inline: var(--s-1) var(--s-3);
   }
 
-  .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 40;
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    height: calc(var(--topbar-h) + var(--safe-top));
-    padding: var(--safe-top) var(--s-3) 0 var(--s-1);
-    border-bottom: 1px solid var(--line);
-    background: var(--glass-strong);
-    -webkit-backdrop-filter: var(--frost);
-    backdrop-filter: var(--frost);
+  .appbar .appbar__menu {
+    display: inline-grid;
   }
 
-  .topbar__name {
-    min-width: 0;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .topnav,
+  .appbar__mark,
+  .appbar__account {
+    display: none;
+  }
+
+  .switcher {
+    flex: 1 1 auto;
+  }
+
+  .switcher__button {
+    max-width: 100%;
+  }
+
+  .appbar__new {
+    width: var(--hit);
+    min-height: var(--hit);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .appbar__new-label {
+    display: none;
   }
 
   .scrim {
@@ -1878,12 +2114,15 @@
     background: var(--scrim);
   }
 
-  .sidebar {
+  .drawer {
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 80;
+    display: flex;
+    flex-direction: column;
     width: min(320px, 88vw);
-    padding-top: calc(var(--s-3) + var(--safe-top));
+    padding: calc(var(--s-3) + var(--safe-top)) var(--s-3) var(--s-3);
+    border-right: 1px solid var(--line);
     background: var(--panel-strong);
     -webkit-backdrop-filter: var(--frost);
     backdrop-filter: var(--frost);
@@ -1894,14 +2133,10 @@
       visibility 0s linear var(--t-base);
   }
 
-  .sidebar--open {
+  .drawer--open {
     transform: none;
     visibility: visible;
     transition: transform var(--t-base) var(--ease-out);
-  }
-
-  .sidebar .sidebar__close {
-    display: inline-grid;
   }
 
   .page {
@@ -2032,27 +2267,9 @@
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
-.app[data-env="org"] .sidebar {
-  background: var(--glass-org);
-}
-
-.app[data-env="platform"] .sidebar {
-  background: var(--glass-platform);
-}
-
 .switcher__item--add {
   margin-top: var(--s-1);
   color: var(--ink-2);
-}
-
-.sidebar__platform {
-  margin-top: auto;
-  color: var(--ink-3);
-  font-size: var(--fs-sm);
-}
-
-.sidebar__platform + .sidebar__foot {
-  margin-top: var(--s-2);
 }
 
 /* ——— Overview rows with a stacked label ——— */
@@ -3175,7 +3392,7 @@
 @media (min-width: 1180px) and (min-height: 760px) {
   .record__rail {
     position: sticky;
-    top: var(--s-5);
+    top: calc(var(--topbar-h) + var(--s-5));
   }
 }
 
@@ -3351,7 +3568,7 @@
   display: flex;
   align-items: stretch;
   gap: var(--s-3);
-  min-height: max(320px, calc(100dvh - 318px));
+  min-height: max(320px, calc(100dvh - 374px));
   overflow-x: auto;
   padding-bottom: var(--s-3);
   scroll-snap-type: x proximity;

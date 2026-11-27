@@ -43,7 +43,15 @@ const VIEWS: Array<{ key: View; label: string }> = [
   { key: "all", label: "All" },
 ];
 
-type PanelTarget = { mode: "create"; customerId?: string } | { mode: "edit"; project: Project };
+type PanelTarget =
+  | {
+      mode: "create";
+      /** The customer is settled (opened from their record), so the picker is left out. */
+      customerId?: string;
+      /** Start with this customer chosen, but leave the picker so it can be changed. */
+      suggestCustomerId?: string;
+    }
+  | { mode: "edit"; project: Project };
 
 /** "Design · stage 2 of 5", or "Finished". */
 function stageLine(p: Pick<Project, "stages" | "currentStageId" | "status">) {
@@ -126,6 +134,19 @@ export function ProjectsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The New button in the top bar lands here with ?new=1, and ?customer= when
+  // it was pressed on a customer's record.
+  const wantsNew = params.get("new") === "1";
+  const newForCustomer = params.get("customer");
+  useEffect(() => {
+    if (!wantsNew) return;
+    setPanel({ mode: "create", ...(newForCustomer ? { suggestCustomerId: newForCustomer } : {}) });
+    const next = new URLSearchParams(params);
+    next.delete("new");
+    next.delete("customer");
+    setParams(next, { replace: true });
+  }, [wantsNew, newForCustomer, params, setParams]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -454,7 +475,11 @@ function ProjectPanel({
   const existing = target.mode === "edit" ? target.project : null;
   const fixedCustomerId = target.mode === "create" ? target.customerId : undefined;
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [customerId, setCustomerId] = useState(existing?.clientId ?? fixedCustomerId ?? "");
+  const [customerId, setCustomerId] = useState(
+    existing?.clientId ??
+      fixedCustomerId ??
+      (target.mode === "create" ? (target.suggestCustomerId ?? "") : ""),
+  );
   const [name, setName] = useState(existing?.name ?? "");
   const [summary, setSummary] = useState(existing?.summary ?? "");
   const [dueDate, setDueDate] = useState(existing?.dueDate ?? "");

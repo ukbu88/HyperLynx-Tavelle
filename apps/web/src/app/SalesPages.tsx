@@ -108,7 +108,15 @@ function describeHistory(item: CustomerActivityItem): string {
 /* ——— Opportunity panel: add, edit, move, close ——— */
 
 type PanelTarget =
-  | { mode: "create"; pipelineId: string; stageId?: string; clientId?: string }
+  | {
+      mode: "create";
+      pipelineId: string;
+      stageId?: string;
+      /** The customer is settled (opened from their record), so the picker is left out. */
+      clientId?: string;
+      /** Start with this customer chosen, but leave the picker so it can be changed. */
+      suggestClientId?: string;
+    }
   | { mode: "edit"; opportunity: Opportunity };
 
 export function OpportunityPanel({
@@ -135,7 +143,11 @@ export function OpportunityPanel({
       (target.mode === "create" ? (target.stageId ?? pipeline?.stages[0]?.id ?? "") : ""),
   );
   const fixedClientId = target.mode === "create" ? target.clientId : undefined;
-  const [clientId, setClientId] = useState(existing?.clientId ?? fixedClientId ?? "");
+  const [clientId, setClientId] = useState(
+    existing?.clientId ??
+      fixedClientId ??
+      (target.mode === "create" ? (target.suggestClientId ?? "") : ""),
+  );
   const [title, setTitle] = useState(existing?.title ?? "");
   const [value, setValue] = useState(
     existing && existing.valueCents > 0 ? String(existing.valueCents / 100) : "",
@@ -496,6 +508,23 @@ export function PipelinePage() {
     setOpportunities(null);
     void loadOpportunities();
   }, [loadOpportunities]);
+
+  // The New button in the top bar lands here with ?new=1, and ?customer= when
+  // it was pressed on a customer's record.
+  const wantsNew = params.get("new") === "1";
+  const newForCustomer = params.get("customer");
+  useEffect(() => {
+    if (!wantsNew || !pipelineId) return;
+    setPanel({
+      mode: "create",
+      pipelineId,
+      ...(newForCustomer ? { suggestClientId: newForCustomer } : {}),
+    });
+    const next = new URLSearchParams(params);
+    next.delete("new");
+    next.delete("customer");
+    setParams(next, { replace: true });
+  }, [wantsNew, newForCustomer, pipelineId, params, setParams]);
 
   const matches = useCallback(
     (o: Opportunity) => {

@@ -136,7 +136,10 @@ export function AppLayout() {
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  // One menu in the bar is open at a time: the workspace switcher, New, or the account.
+  const [menu, setMenu] = useState<"switcher" | "new" | "account" | null>(null);
+  const switcherOpen = menu === "switcher";
+  const setSwitcherOpen = (open: boolean) => setMenu(open ? "switcher" : null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [isCustomer, setIsCustomer] = useState(false);
@@ -153,7 +156,7 @@ export function AppLayout() {
       cancelled = true;
     };
   }, [hasNoOrg]);
-  const switcherRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const userId = session?.user?.id;
@@ -185,11 +188,11 @@ export function AppLayout() {
     if (userId) void refreshMe();
   }, [userId, refreshMe]);
 
-  // Close the mobile nav and switcher whenever the route changes.
+  // Close the mobile nav and any open menu whenever the route changes.
   useEffect(() => {
     setNavOpen(false);
-    setSwitcherOpen(false);
-  }, [location.pathname]);
+    setMenu(null);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (!toast) return;
@@ -198,14 +201,16 @@ export function AppLayout() {
   }, [toast]);
 
   useEffect(() => {
-    if (!switcherOpen && !navOpen) return;
+    if (!menu && !navOpen) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      setSwitcherOpen(false);
+      setMenu(null);
       setNavOpen(false);
     }
     function onPointer(e: PointerEvent) {
-      if (!switcherRef.current?.contains(e.target as Node)) setSwitcherOpen(false);
+      const target = e.target as Element;
+      // A click in the bar but outside the open menu's own wrapper also closes it.
+      if (!barRef.current?.contains(target) || !target.closest("[data-menu]")) setMenu(null);
     }
     document.addEventListener("keydown", onKey);
     document.addEventListener("pointerdown", onPointer);
@@ -213,7 +218,7 @@ export function AppLayout() {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onPointer);
     };
-  }, [switcherOpen, navOpen]);
+  }, [menu, navOpen]);
 
   const activeOrg = useMemo(
     () => me?.memberships.find((m) => m.orgId === me.activeOrgId) ?? null,
@@ -346,60 +351,67 @@ export function AppLayout() {
         ? { name: "Tavelle", sub: "Platform administration" }
         : { name: activeBusiness?.name ?? orgName, sub: orgName };
 
+  // What can be started from anywhere, limited to what this business has switched on.
+  const openCustomer = /^\/app\/customers\/([^/?#]+)/.exec(location.pathname)?.[1];
+  const forCustomer = openCustomer ? `&customer=${encodeURIComponent(openCustomer)}` : "";
+  const modules = env === "business" ? (activeBusiness?.modules ?? []) : [];
+  const newItems = modules.includes("crm")
+    ? [
+        { label: "New customer", to: "/app/customers?new=1" },
+        ...(modules.includes("sales")
+          ? [{ label: "New opportunity", to: `/app/pipeline?new=1${forCustomer}` }]
+          : []),
+        ...(modules.includes("projects")
+          ? [{ label: "New project", to: `/app/projects?new=1${forCustomer}` }]
+          : []),
+      ]
+    : [];
+  const area = env === "org" ? "Organisation" : env === "platform" ? "Platform" : null;
+  const initials = monogram(me.user.name || me.user.email);
+
   return (
     <div className="app" data-env={env}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
 
-      <header className="topbar">
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Open menu"
-          aria-expanded={navOpen}
-          aria-controls="app-sidebar"
-          onClick={() => setNavOpen(true)}
-        >
-          <Icon name="menu" />
-        </button>
-        <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
-          {monogram(here.name)}
-        </span>
-        <span className="topbar__name">{here.name}</span>
-      </header>
+      <header className="appbar" ref={barRef}>
+        {/* The HyperLynx menu frost: four blurs, each stronger and shorter, fading out below the bar. */}
+        <div className="appbar__veil" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+        <div className="appbar__inner">
+          <button
+            type="button"
+            className="icon-btn appbar__menu"
+            aria-label="Open menu"
+            aria-expanded={navOpen}
+            aria-controls="app-drawer"
+            onClick={() => setNavOpen(true)}
+          >
+            <Icon name="menu" />
+          </button>
 
-      {navOpen && (
-        <button
-          type="button"
-          className="scrim"
-          aria-label="Close menu"
-          tabIndex={-1}
-          onClick={() => setNavOpen(false)}
-        />
-      )}
+          <Link className="appbar__mark" to="/app" aria-label="Tavelle, go to the overview">
+            <span className="tavelle-mark" aria-hidden="true" />
+          </Link>
 
-      <aside
-        id="app-sidebar"
-        className={navOpen ? "sidebar sidebar--open" : "sidebar"}
-        aria-label="Workspace"
-      >
-        <div className="sidebar__top">
-          <div className="switcher" ref={switcherRef}>
+          <div className="switcher" data-menu>
             <button
               type="button"
               className="switcher__button"
               aria-haspopup="menu"
               aria-expanded={switcherOpen}
-              onClick={() => setSwitcherOpen((v) => !v)}
+              onClick={() => setSwitcherOpen(!switcherOpen)}
             >
-              <span className={`plate plate--${env}`} aria-hidden="true">
+              <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
                 {monogram(here.name)}
               </span>
-              <span className="switcher__text">
-                <span className="switcher__name">{here.name}</span>
-                <span className="switcher__org">{here.sub}</span>
-              </span>
+              <span className="switcher__name">{here.name}</span>
+              {area && <span className="tag switcher__area">{area}</span>}
               <Icon name="chevronDown" className="switcher__chev" />
             </button>
             {switcherOpen && (
@@ -411,7 +423,7 @@ export function AppLayout() {
                   aria-checked={env === "org"}
                   className="switcher__item"
                   onClick={() => {
-                    setSwitcherOpen(false);
+                    setMenu(null);
                     navigate("/app/org");
                   }}
                 >
@@ -447,7 +459,7 @@ export function AppLayout() {
                     role="menuitem"
                     className="switcher__item switcher__item--add"
                     onClick={() => {
-                      setSwitcherOpen(false);
+                      setMenu(null);
                       navigate("/app/org/businesses?new=1");
                     }}
                   >
@@ -480,9 +492,141 @@ export function AppLayout() {
               </div>
             )}
           </div>
+
+          <nav className="topnav" aria-label="Main">
+            {nav.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  isActive ? "topnav__link topnav__link--active" : "topnav__link"
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="appbar__end">
+            {newItems.length > 0 && (
+              <div className="barmenu" data-menu>
+                <button
+                  type="button"
+                  className="btn btn--primary appbar__new"
+                  aria-haspopup="menu"
+                  aria-expanded={menu === "new"}
+                  aria-label="New"
+                  onClick={() => setMenu(menu === "new" ? null : "new")}
+                >
+                  <Icon name="plus" />
+                  <span className="appbar__new-label">New</span>
+                </button>
+                {menu === "new" && (
+                  <div className="switcher__menu barmenu__menu" role="menu" aria-label="New">
+                    {newItems.map((item) => (
+                      <button
+                        key={item.to}
+                        type="button"
+                        role="menuitem"
+                        className="switcher__item"
+                        onClick={() => {
+                          setMenu(null);
+                          navigate(item.to);
+                        }}
+                      >
+                        <span className="switcher__item-name">{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="barmenu appbar__account" data-menu>
+              <button
+                type="button"
+                className="avatar"
+                aria-haspopup="menu"
+                aria-expanded={menu === "account"}
+                aria-label={`Account: ${me.user.email}`}
+                onClick={() => setMenu(menu === "account" ? null : "account")}
+              >
+                {initials}
+              </button>
+              {menu === "account" && (
+                <div className="switcher__menu barmenu__menu" role="menu" aria-label="Account">
+                  <p className="barmenu__who" title={me.user.email}>
+                    {me.user.email}
+                  </p>
+                  {me.isPlatformAdmin && env !== "platform" && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="switcher__item"
+                      onClick={() => {
+                        setMenu(null);
+                        navigate("/app/platform");
+                      }}
+                    >
+                      <Icon name="shield" />
+                      <span className="switcher__item-name">Platform admin</span>
+                    </button>
+                  )}
+                  {env === "platform" && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="switcher__item"
+                      onClick={() => {
+                        setMenu(null);
+                        navigate("/app/org");
+                      }}
+                    >
+                      <Icon name="chevronRight" style={{ transform: "rotate(180deg)" }} />
+                      <span className="switcher__item-name">Back to {orgName}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="switcher__item"
+                    onClick={() => void authClient.signOut()}
+                  >
+                    <Icon name="signOut" />
+                    <span className="switcher__item-name">Sign out</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {navOpen && (
+        <button
+          type="button"
+          className="scrim"
+          aria-label="Close menu"
+          tabIndex={-1}
+          onClick={() => setNavOpen(false)}
+        />
+      )}
+
+      {/* On a phone the page links live in a slide-out menu. */}
+      <aside
+        id="app-drawer"
+        className={navOpen ? "drawer drawer--open" : "drawer"}
+        aria-label="Menu"
+      >
+        <div className="drawer__top">
+          <span className={`plate plate--sm plate--${env}`} aria-hidden="true">
+            {monogram(here.name)}
+          </span>
+          <span className="drawer__name">{here.name}</span>
           <button
             type="button"
-            className="icon-btn sidebar__close"
+            className="icon-btn"
             aria-label="Close menu"
             onClick={() => setNavOpen(false)}
           >
@@ -507,20 +651,20 @@ export function AppLayout() {
         </nav>
 
         {me.isPlatformAdmin && env !== "platform" && (
-          <Link className="sidenav__link sidebar__platform" to="/app/platform">
+          <Link className="sidenav__link drawer__platform" to="/app/platform">
             <Icon name="shield" />
             Platform admin
           </Link>
         )}
         {env === "platform" && (
-          <Link className="sidenav__link sidebar__platform" to="/app/org">
+          <Link className="sidenav__link drawer__platform" to="/app/org">
             <Icon name="chevronRight" style={{ transform: "rotate(180deg)" }} />
             Back to {orgName}
           </Link>
         )}
 
-        <div className="sidebar__foot">
-          <span className="sidebar__user" title={me.user.email}>
+        <div className="drawer__foot">
+          <span className="drawer__user" title={me.user.email}>
             {me.user.email}
           </span>
           <button
