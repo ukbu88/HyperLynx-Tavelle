@@ -22,7 +22,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* ——— Ambient background: layers (see shell/Ambient.tsx) ——— */
+/* ——— Ambient background: arcs (see shell/Ambient.tsx) ——— */
 
 .ambient {
   position: fixed;
@@ -38,85 +38,56 @@ body {
 }
 
 /*
- * Each sheet is far larger than the corner of it you see: it runs off the top
- * and right of the screen, so what shows is one long edge and a rounded corner.
- * Position, tilt and presence are all transforms and opacity, so moving between
- * layers never triggers layout.
+ * Three discs share one centre, just off the bottom-right corner, so what shows
+ * is three rings. They are sized by the longer side of the screen, which keeps
+ * the same sweep on a wide monitor and on a phone held upright. Presence is
+ * opacity and scale only, so changing level never triggers layout.
  */
-.sheet {
+.arc {
   position: absolute;
-  border: 1px solid var(--sheet-line);
-  border-radius: 44px;
-  transform-origin: 0 100%;
+  right: 12vw;
+  bottom: -11vmax;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(50%, 50%);
   transition:
     transform var(--t-arrive) var(--ease-settle),
     opacity var(--t-slow) var(--ease-std);
 }
 
-/* 1. Organisation: the widest and furthest back. Always present. */
-.sheet--org {
-  top: -30vh;
-  left: 34vw;
-  width: 120vw;
-  height: 104vh;
-  background: var(--sheet-1);
-  transform: rotate(-5deg);
+/* 1. Organisation: the outer ring. Always present. */
+.arc--org {
+  width: 150vmax;
+  border: 1px solid var(--arc-line);
+  background: var(--arc-1-flat);
+  background: var(--arc-1);
 }
 
-/* 2. Business: nearer, lit, and casting onto the organisation behind it. */
-.sheet--business {
-  top: -22vh;
-  left: 52vw;
-  width: 110vw;
-  height: 112vh;
-  background: var(--sheet-2);
-  box-shadow: var(--sheet-shadow-2);
-  transform: translate(var(--amb-bx, 0vw), var(--amb-by, 0vh)) rotate(calc(-3.5deg + var(--amb-br, 0deg)));
+/* 2. Business: the middle ring. */
+.arc--business {
+  width: 104vmax;
+  background: var(--arc-2-flat);
+  background: var(--arc-2);
+  box-shadow: var(--arc-shadow-2);
 }
 
-/* 3. Customer: nearest. Only present while a customer is open. */
-.sheet--customer {
-  top: 30vh;
-  left: 70vw;
-  width: 90vw;
-  height: 110vh;
-  background: var(--sheet-3);
-  box-shadow: var(--sheet-shadow-3);
-  transform: translate(var(--amb-cx, 0vw), var(--amb-cy, 0vh)) rotate(calc(-2deg + var(--amb-cr, 0deg)));
+/* 3. Customer: the centre. Only present while a customer is open. */
+.arc--customer {
+  width: 62vmax;
+  background: var(--arc-3-flat);
+  background: var(--arc-3);
+  box-shadow: var(--arc-shadow-3);
 }
 
-/* A layer you are not inside waits just off its resting place, unseen. */
-:root:not([data-ambient-depth="2"], [data-ambient-depth="3"]) .sheet--business {
+/* A ring for a level you are not inside waits, drawn in and unseen. */
+:root:not([data-ambient-depth="2"], [data-ambient-depth="3"]) .arc--business,
+:root:not([data-ambient-depth="3"]) .arc--customer {
   opacity: 0;
-  transform: translate(calc(var(--amb-bx, 0vw) + 8vw), calc(var(--amb-by, 0vh) - 6vh)) rotate(-3.5deg);
-}
-
-:root:not([data-ambient-depth="3"]) .sheet--customer {
-  opacity: 0;
-  transform: translate(calc(var(--amb-cx, 0vw) + 10vw), calc(var(--amb-cy, 0vh) + 8vh)) rotate(-2deg);
-}
-
-@media (max-width: 767.98px) {
-  .sheet {
-    border-radius: 28px;
-  }
-
-  .sheet--org {
-    left: 22vw;
-  }
-
-  .sheet--business {
-    left: 46vw;
-  }
-
-  .sheet--customer {
-    left: 62vw;
-    top: 46vh;
-  }
+  transform: translate(50%, 50%) scale(0.86);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet {
+  .arc {
     transition: none;
   }
 }

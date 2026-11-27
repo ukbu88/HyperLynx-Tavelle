@@ -158,15 +158,11 @@ export function AppLayout() {
   const navigate = useNavigate();
   const userId = session?.user?.id;
 
-  // The background shows only the layers you are inside: organisation, then
+  // The background shows only the levels you are inside: organisation, then
   // business, then the customer whose record is open.
-  const openCustomerId = /^\/app\/customers\/([^/?#]+)/.exec(location.pathname)?.[1] ?? null;
+  const customerOpen = /^\/app\/customers\/[^/?#]+/.test(location.pathname);
   const inBusiness = envFor(location.pathname) === "business" && Boolean(me?.activeBusinessId);
-  useAmbient(
-    inBusiness ? (openCustomerId ? 3 : 2) : 1,
-    me?.activeBusinessId ?? null,
-    openCustomerId,
-  );
+  useAmbient(inBusiness ? (customerOpen ? 3 : 2) : 1);
 
   const refreshMe = useCallback(async () => {
     const res = await fetchMe();

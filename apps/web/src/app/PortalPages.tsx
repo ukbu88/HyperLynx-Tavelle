@@ -27,7 +27,7 @@ export function PortalPage() {
   const accessId = account?.accessId ?? null;
 
   // A customer in their portal is inside all three layers.
-  useAmbient(account ? 3 : 1, account?.businessName ?? null, account?.customerName ?? null);
+  useAmbient(account ? 3 : 1);
 
   const loadMe = useCallback(async () => {
     setError(null);

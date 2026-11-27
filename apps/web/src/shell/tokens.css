@@ -53,13 +53,22 @@
   --danger-bg: rgb(180 35 24 / 0.08);
   --neutral-bg: rgb(20 22 26 / 0.08);
 
-  /* Ambient background: three layered sheets (organisation, business, customer). */
-  --sheet-1: rgb(20 22 26 / 0.035); /* furthest: a shade below the page */
-  --sheet-2: rgb(255 255 255 / 0.2); /* nearer: catching light, but well short of card white */
-  --sheet-3: rgb(255 255 255 / 0.36); /* nearest: still a clear step below a card */
-  --sheet-line: rgb(20 22 26 / 0.09);
-  --sheet-shadow-2: -18px 22px 60px -22px rgb(20 22 26 / 0.14);
-  --sheet-shadow-3: -22px 28px 70px -20px rgb(20 22 26 / 0.2);
+  /* Ambient background: arcs. One standard colour per level, the same in every
+     business, and how strongly they tint the page (0 to 100). */
+  --arc-org: #3d5166;
+  --arc-business: #5a5fcf;
+  --arc-customer: #d4587a;
+  --arc-strength: 22;
+  --arc-1: color-mix(in oklab, var(--arc-org) calc(var(--arc-strength) * 0.6%), var(--paper));
+  --arc-2: color-mix(in oklab, var(--arc-business) calc(var(--arc-strength) * 1%), var(--paper));
+  --arc-3: color-mix(in oklab, var(--arc-customer) calc(var(--arc-strength) * 1%), var(--white));
+  /* The same three tints worked out by hand, for browsers without color-mix. */
+  --arc-1-flat: #d2d5d3;
+  --arc-2-flat: #cacbdf;
+  --arc-3-flat: #f6dae2;
+  --arc-line: rgb(20 22 26 / 0.09);
+  --arc-shadow-2: 0 0 4vmax -1vmax rgb(20 22 26 / 0.24);
+  --arc-shadow-3: 0 0 4.6vmax -1vmax rgb(20 22 26 / 0.24);
 
   /* Registered Space (available; not default chrome) */
   --mist: #ebeeed;
@@ -178,6 +187,6 @@
  * :root[data-theme="dark"] {
  *   --paper: …; --surface: …; --sunken: …; --ink: …; --on-ink: …;
  *   --line: …; --wash: …; --glass: …; --shadow-1: …;
- *   --ambient-shade: …; --ambient-light: …;
+ *   --arc-org: …; --arc-business: …; --arc-customer: …;
  * }
  */
