@@ -17,6 +17,7 @@ import {
   getPortalSettings,
   listSteps,
 } from "./onboarding.js";
+import { meetingsForCustomer } from "../calendar/service.js";
 import { buildBilling } from "./billing.js";
 import { projectHappenings } from "./notify.js";
 import { listMessages, serializeMessageForCustomer } from "./messages.js";
@@ -296,7 +297,10 @@ export async function buildPortalHome(
   // Billing needs both the portal section and the Finances feature itself.
   const billingOn = show.billing && (await moduleEnabled(db, scope.businessId, "financials"));
 
-  const [people, updates, checklist, conversation, signoffs, projectRows, billing, happenings] = await Promise.all([
+  // Meetings need the Calendar feature; only ones the business chose to show come back.
+  const calendarOn = await moduleEnabled(db, scope.businessId, "calendar");
+
+  const [people, updates, checklist, conversation, signoffs, projectRows, billing, happenings, meetings] = await Promise.all([
     show.people
       ? db
           .select()
@@ -327,6 +331,7 @@ export async function buildPortalHome(
     projectsOn ? listProjectsForCustomer(db, scope) : null,
     billingOn ? buildBilling(db, scope, settings.payment) : null,
     projectsOn ? projectHappenings(db, scope) : [],
+    calendarOn ? meetingsForCustomer(db, scope, todayUtc()) : [],
   ]);
   const replaced = replacedIds(signoffs?.rows ?? []);
   const passedOn = projectRows ? await handoverFiles(db, projectRows) : [];
@@ -375,6 +380,7 @@ export async function buildPortalHome(
       ? conversation.rows.map((m) => serializeMessageForCustomer(m, conversation.files))
       : null,
     billing,
+    meetings,
     happenings,
     documents: show.documents
       ? [...customerFiles]

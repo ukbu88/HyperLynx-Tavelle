@@ -20,6 +20,7 @@ import {
 import { useWorkspace } from "./AppLayout";
 import { ProjectEndingSummary, ProjectFinishForm } from "./ProjectFinish";
 import { formatDay, todayIso } from "./SalesPages";
+import { LinkedPages } from "./PagesPages";
 import {
   ConfirmDialog,
   Field,
@@ -477,6 +478,7 @@ function ProjectPanel({
   onChanged: (message: string) => void | Promise<void>;
   onClose: () => void;
 }) {
+  const { activeBusiness } = useWorkspace();
   const existing = target.mode === "edit" ? target.project : null;
   const fixedCustomerId = target.mode === "create" ? target.customerId : undefined;
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -809,6 +811,17 @@ function ProjectPanel({
           )}
         </div>
       </form>
+
+      {existing && activeBusiness.modules.includes("pages") && (
+        <div className="project__pages">
+          <LinkedPages
+            projectId={existing.id}
+            projectCustomerId={existing.clientId}
+            title="Brief and notes"
+            kinds={["brief", "meeting", "note"]}
+          />
+        </div>
+      )}
 
       <ConfirmDialog
         open={removing}

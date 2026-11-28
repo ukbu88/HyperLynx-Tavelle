@@ -48,6 +48,18 @@ export const MODULE_CATALOG = [
     status: "available",
   },
   {
+    key: "calendar",
+    name: "Calendar",
+    description: "Meetings and reminders, alongside every date Tavelle already knows: tasks, follow-ups, due dates and payments.",
+    status: "available",
+  },
+  {
+    key: "pages",
+    name: "Pages",
+    description: "Meeting notes, project briefs, how you work and ideas, linked to customers, projects and tasks.",
+    status: "available",
+  },
+  {
     key: "projects",
     name: "Projects",
     description: "Work you’re delivering, its stages and due dates.",
@@ -97,8 +109,8 @@ export function isAvailableModule(key: string): boolean {
 
 /** Modules each business type starts with (planned keys apply once they ship). */
 export const BUSINESS_KIND_PRESETS: Record<BusinessKind, readonly ModuleKey[]> = {
-  service: ["crm", "sales", "tasks", "projects", "documents", "portal", "financials"],
-  software: ["crm", "sales", "tasks", "subscriptions", "support", "financials"],
+  service: ["crm", "sales", "tasks", "calendar", "pages", "projects", "documents", "portal", "financials"],
+  software: ["crm", "sales", "tasks", "calendar", "pages", "subscriptions", "support", "financials"],
   custom: ["crm"],
 };
 

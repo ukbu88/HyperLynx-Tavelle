@@ -15,6 +15,11 @@ import { PipelinePage } from "./app/SalesPages";
 import { ProjectsPage } from "./app/ProjectsPages";
 import { FinancePage } from "./app/FinancePages";
 import { TasksPage } from "./app/TasksPages";
+import { CalendarPage } from "./app/CalendarPages";
+import { PagesPage } from "./app/PagesPages";
+import { lazy, Suspense } from "react";
+
+const PageEditor = lazy(() => import("./app/PageEditor"));
 import {
   OrgBusinessesPage,
   OrgOverviewPage,
@@ -57,6 +62,20 @@ export function App() {
             </Route>
             <Route element={<ModuleGate module="tasks" name="Tasks" />}>
               <Route path="tasks" element={<TasksPage />} />
+            </Route>
+            <Route element={<ModuleGate module="calendar" name="Calendar" />}>
+              <Route path="calendar" element={<CalendarPage />} />
+            </Route>
+            <Route element={<ModuleGate module="pages" name="Pages" />}>
+              <Route path="pages" element={<PagesPage />} />
+              <Route
+                path="pages/:id"
+                element={
+                  <Suspense fallback={<span className="skeleton" style={{ width: "40%" }} />}>
+                    <PageEditor />
+                  </Suspense>
+                }
+              />
             </Route>
             <Route element={<ModuleGate module="financials" name="Finances" />}>
               <Route path="finance" element={<FinancePage />} />

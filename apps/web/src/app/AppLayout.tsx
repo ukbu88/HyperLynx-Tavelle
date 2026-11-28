@@ -120,6 +120,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
     ...(business?.modules.includes("tasks")
       ? [{ to: "/app/tasks", label: "Tasks", icon: "tasks" as const }]
       : []),
+    ...(business?.modules.includes("calendar")
+      ? [{ to: "/app/calendar", label: "Calendar", icon: "calendar" as const }]
+      : []),
     ...(business?.modules.includes("crm")
       ? [{ to: "/app/customers", label: "Customers", icon: "customers" as const }]
       : []),
@@ -128,6 +131,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
       : []),
     ...(business?.modules.includes("crm") && business.modules.includes("projects")
       ? [{ to: "/app/projects", label: "Projects", icon: "projects" as const }]
+      : []),
+    ...(business?.modules.includes("pages")
+      ? [{ to: "/app/pages", label: "Pages", icon: "page" as const }]
       : []),
     // Money is for owners and admins only.
     ...(canManage && business?.modules.includes("financials")
@@ -365,6 +371,8 @@ export function AppLayout() {
   const modules = env === "business" ? (activeBusiness?.modules ?? []) : [];
   const newItems = [
     ...(modules.includes("tasks") ? [{ label: "New task", to: `/app/tasks?new=1${forCustomer}` }] : []),
+    ...(modules.includes("calendar") ? [{ label: "New event", to: `/app/calendar?new=1${forCustomer}` }] : []),
+    ...(modules.includes("pages") ? [{ label: "New page", to: `/app/pages?new=1${forCustomer}` }] : []),
   ];
   newItems.push(...(modules.includes("crm")
     ? [

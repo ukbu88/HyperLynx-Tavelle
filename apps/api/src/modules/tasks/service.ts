@@ -1,12 +1,18 @@
 import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
-import { clients, projects, tasks, user, type TavelleDb } from "@tavelle/db";
+import { clients, pages, projects, tasks, user, type TavelleDb } from "@tavelle/db";
 import type { TaskCreateInput, TaskUpdateInput } from "@tavelle/contracts";
 import { newId } from "../../lib/ids.js";
 import { ownerIsMember } from "../crm/service.js";
 
 type Where = { orgId: string; businessId: string };
 type TaskRow = typeof tasks.$inferSelect;
-type Named = { task: TaskRow; assigneeName: string | null; customerName: string | null; projectName: string | null };
+type Named = {
+  task: TaskRow;
+  assigneeName: string | null;
+  customerName: string | null;
+  projectName: string | null;
+  pageTitle?: string | null;
+};
 
 export function serializeTask(r: Named) {
   return {
@@ -21,6 +27,8 @@ export function serializeTask(r: Named) {
     projectId: r.task.projectId,
     projectName: r.projectName,
     messageId: r.task.messageId,
+    pageId: r.task.pageId,
+    pageTitle: r.task.pageId ? (r.pageTitle ?? null) : null,
     done: r.task.doneAt !== null,
     doneAt: r.task.doneAt?.toISOString() ?? null,
     createdAt: r.task.createdAt.toISOString(),
@@ -38,6 +46,7 @@ function withNames() {
     assigneeName: sql<string | null>`coalesce(nullif(${user.name}, ''), ${user.email})`,
     customerName: clients.name,
     projectName: projects.name,
+    pageTitle: pages.title,
   };
 }
 
@@ -69,7 +78,8 @@ export async function listTasks(db: TavelleDb, where: Where, filter: TaskFilter 
       .from(tasks)
       .leftJoin(user, eq(user.id, tasks.assigneeUserId))
       .leftJoin(clients, eq(clients.id, tasks.clientId))
-      .leftJoin(projects, eq(projects.id, tasks.projectId));
+      .leftJoin(projects, eq(projects.id, tasks.projectId))
+      .leftJoin(pages, eq(pages.id, tasks.pageId));
   const open = await base()
     .where(and(scope, isNull(tasks.doneAt)))
     .orderBy(sql`${tasks.dueDate} is null`, asc(tasks.dueDate), asc(tasks.createdAt))
@@ -92,6 +102,7 @@ export async function getTask(db: TavelleDb, where: Where, taskId: string) {
     .leftJoin(user, eq(user.id, tasks.assigneeUserId))
     .leftJoin(clients, eq(clients.id, tasks.clientId))
     .leftJoin(projects, eq(projects.id, tasks.projectId))
+    .leftJoin(pages, eq(pages.id, tasks.pageId))
     .where(and(eq(tasks.id, taskId), inBusiness(where)))
     .get();
 }
@@ -144,7 +155,7 @@ export async function createTask(
   where: Where,
   input: TaskCreateInput,
   userId: string,
-  opts: { messageId?: string } = {},
+  opts: { messageId?: string; pageId?: string } = {},
 ) {
   const links = await resolveLinks(db, where, input);
   if ("error" in links) return { error: links.error };
@@ -161,6 +172,7 @@ export async function createTask(
     clientId: links.clientId,
     projectId: links.projectId,
     messageId: opts.messageId ?? null,
+    pageId: opts.pageId ?? null,
     doneAt: null,
     doneByUserId: null,
     createdByUserId: userId,

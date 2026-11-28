@@ -23,6 +23,8 @@ describe("resolveInitialModules", () => {
       "crm",
       "sales",
       "tasks",
+      "calendar",
+      "pages",
       "projects",
       "portal",
       "financials",
@@ -31,6 +33,8 @@ describe("resolveInitialModules", () => {
       "crm",
       "sales",
       "tasks",
+      "calendar",
+      "pages",
       "financials",
     ]);
   });

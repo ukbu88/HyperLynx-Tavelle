@@ -17,6 +17,9 @@ import {
 const PATHS = {
   menu: "M2 4.5h12M2 8h12M2 11.5h12",
   tasks: "M2.5 3.5h3v3h-3zM2.5 9.5h3v3h-3zM8 5h5.5M8 11h5.5",
+  calendar: "M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3",
+  page: "M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5M6 8h4.5M6 10.5h4.5",
+  chevronLeftSm: "M10 3.5L5.5 8 10 12.5",
   circle: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z",
   close: "M3.5 3.5l9 9M12.5 3.5l-9 9",
   search: "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10zM10.6 10.6L14 14",

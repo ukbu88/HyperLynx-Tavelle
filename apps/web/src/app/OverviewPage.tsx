@@ -12,6 +12,8 @@ import {
   type Pipeline,
   type Project,
   type Task,
+  type CalendarItem,
+  clockLabel,
 } from "@tavelle/contracts";
 import {
   getFinanceSummary,
@@ -22,6 +24,7 @@ import {
   listPipelines,
   listProjects,
   listTasks,
+  getCalendar,
   type OpenRequest,
   type WaitingDeposit,
   type WaitingFinal,
@@ -115,6 +118,7 @@ export function OverviewPage() {
   const hasSales = hasCustomers && modules.includes("sales");
   const hasProjects = hasCustomers && modules.includes("projects");
   const hasTasks = modules.includes("tasks");
+  const hasCalendar = modules.includes("calendar");
   const hasMoney = canManage && modules.includes("financials");
   const today = todayIso();
 
@@ -125,6 +129,7 @@ export function OverviewPage() {
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [meetings, setMeetings] = useState<CalendarItem[]>([]);
   const [money, setMoney] = useState<FinanceSummary | null>(null);
   const [period, setPeriod] = useState<Period>(6);
   const [waitView, setWaitView] = useState<"you" | "customers">("you");
@@ -171,6 +176,17 @@ export function OverviewPage() {
       cancelled = true;
     };
   }, [hasTasks]);
+
+  useEffect(() => {
+    if (!hasCalendar) return;
+    let cancelled = false;
+    void getCalendar(today, addDays(today, 14)).then((res) => {
+      if (!cancelled && res.ok) setMeetings(res.data.items.filter((i) => i.kind === "event"));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasCalendar, today]);
 
   useEffect(() => {
     if (!hasProjects) return;
@@ -377,6 +393,16 @@ export function OverviewPage() {
   const horizon = addDays(today, 14);
   const soon = (date: string | null): date is string => Boolean(date && date > today && date <= horizon);
   const comingUp: SoonRow[] = [
+    ...meetings.map((m) => ({
+      key: `event-${m.refId}`,
+      tag: m.startTime ? `Meeting, ${clockLabel(m.startTime)}` : "Meeting",
+      title: m.title,
+      sub: m.customerName ?? "Your calendar",
+      date: m.day,
+      late: false,
+      when: "",
+      to: `/app/calendar?month=${m.day.slice(0, 7)}&event=${m.refId}`,
+    })),
     ...tasks
       .filter((t) => !t.done && soon(t.dueDate))
       .map((t) => ({
@@ -911,7 +937,13 @@ export function OverviewPage() {
             <h2 id="soon-heading" className="frame__title">
               Coming up
             </h2>
-            <span className="dash__head-note">Next two weeks</span>
+            {hasCalendar ? (
+              <Link className="link-btn link-btn--sm" to="/app/calendar">
+                Open calendar
+              </Link>
+            ) : (
+              <span className="dash__head-note">Next two weeks</span>
+            )}
           </div>
           {comingUp.length === 0 ? (
             <p className="dash__none dash__none--pad">Nothing has a date on it in the next two weeks.</p>

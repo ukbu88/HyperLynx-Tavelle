@@ -7,6 +7,7 @@ import {
   type TavelleDb,
 } from "@tavelle/db";
 import {
+  clockLabel,
   formatAud,
   messageTitle,
   type NotificationKind,
@@ -37,7 +38,8 @@ export type CustomerEvent =
   | { kind: "project_stage"; project: string; stage: string; position: number; total: number }
   | { kind: "project_hold"; project: string }
   | { kind: "project_done"; project: string }
-  | { kind: "project_ended"; project: string; ending: "handover" | "managed" };
+  | { kind: "project_ended"; project: string; ending: "handover" | "managed" }
+  | { kind: "meeting"; title: string; day: string; startTime: string | null };
 
 /** What a notice says, whichever channel carries it. */
 export type Notice = {
@@ -48,6 +50,12 @@ export type Notice = {
 };
 
 const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" });
+const DAY_LONG = new Intl.DateTimeFormat("en-AU", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
 
 /** The words for an event. Plain, and it says who it is from. */
 export function describeEvent(business: string, event: CustomerEvent): Notice {
@@ -106,6 +114,15 @@ export function describeEvent(business: string, event: CustomerEvent): Notice {
         kind: "project",
         title: `${event.project} is finished`,
         body: `${business} has marked it complete.`,
+        view: "home",
+      };
+    case "meeting":
+      return {
+        kind: "meeting",
+        title: `${business} booked a meeting with you`,
+        body: `${event.title} · ${DAY_LONG.format(new Date(`${event.day}T00:00:00Z`)).replace(",", "")}${
+          event.startTime ? `, ${clockLabel(event.startTime)}` : ""
+        }`,
         view: "home",
       };
     case "project_ended":

@@ -41,4 +41,6 @@ export {
 export { pipelines, pipelineStages, opportunities } from "./sales.js";
 export { projects } from "./projects.js";
 export { tasks } from "./tasks.js";
+export { calendarEvents } from "./calendar.js";
+export { pages, pageLinks } from "./pages.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";

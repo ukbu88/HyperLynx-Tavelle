@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import {
   FREQUENCY_LABEL,
   canBePaidByTransfer,
+  clockLabel,
   formatAud,
   invoiceOverdue,
   type PaymentDetails,
@@ -21,6 +22,7 @@ import {
 import { Composer, Thread, type About } from "./Conversation";
 import { QuoteLines, linkHost, quoteDay } from "./CustomerSignoffs";
 import { StageTrack } from "./ProjectsPages";
+import { longDay, timeRange } from "./CalendarPages";
 import { formatDay, todayIso } from "./SalesPages";
 import { Icon, Progress, formatBytes, formatDateTime, type IconName } from "./ui";
 
@@ -570,6 +572,40 @@ export function PortalHomeView({
           </div>
         )}
       </section>
+
+      {/* Meetings the business chose to show them. */}
+      {(home.meetings ?? []).length > 0 && (
+        <section className="frame" aria-labelledby="portal-meetings">
+          <div className="frame__head">
+            <h2 id="portal-meetings" className="frame__title">
+              Booked with you
+            </h2>
+          </div>
+          <ul className="pmeet">
+            {home.meetings.map((m) => {
+              const link = m.place && /^https?:\/\//i.test(m.place) ? m.place : null;
+              return (
+                <li key={m.id} className="pmeet__row">
+                  <span className="pmeet__when">
+                    <span className="pmeet__day">{m.day === today ? "Today" : longDay(m.day)}</span>
+                    <span className="pmeet__time num">{timeRange(m.startTime, m.endTime)}</span>
+                  </span>
+                  <span className="need__stack">
+                    <span className="need__title">{m.title}</span>
+                    {m.place && !link && <span className="need__sub">{m.place}</span>}
+                    {link && <span className="need__sub">Video call, {linkHost(link)}</span>}
+                  </span>
+                  {link && (
+                    <a className="btn btn--ghost btn--sm" href={link} target="_blank" rel="noreferrer">
+                      Join{m.startTime ? ` at ${clockLabel(m.startTime)}` : ""}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* 2. What can I do here? */}
       <nav className="plinks" aria-label="What you can do here">

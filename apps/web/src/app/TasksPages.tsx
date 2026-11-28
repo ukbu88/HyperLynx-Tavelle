@@ -336,6 +336,12 @@ function TaskPanel({
           </select>
         </Field>
       )}
+      {task.pageId && (
+        <p className="task__from">
+          From the checklist in{" "}
+          <Link to={`/app/pages/${task.pageId}`}>{task.pageTitle || "a page"}</Link>. Ticking it here ticks it there.
+        </p>
+      )}
       {error && (
         <p className="form__error" role="alert">
           {error}

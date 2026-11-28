@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { NO_PAYMENT_DETAILS, PaymentDetailsSchema, PortalBillingSchema } from "./billing.js";
+import { PortalMeetingSchema } from "./calendar.js";
 import { PortalMessageSchema } from "./messages.js";
 import { ProjectHandoverSchema } from "./projects.js";
 
@@ -485,6 +486,8 @@ export const PortalHomeSchema = z.object({
   messages: z.array(PortalMessageSchema).nullable(),
   /** Plan, invoices and how to pay. Null when billing is switched off or Finances is off. */
   billing: PortalBillingSchema.nullable(),
+  /** Meetings ahead that the business chose to show them, soonest first. */
+  meetings: z.array(PortalMeetingSchema),
   /** Things that happened to their projects: moved on, paused, finished. Newest first. */
   happenings: z.array(z.object({ id: z.string(), text: z.string(), createdAt: z.string() })),
   documents: z

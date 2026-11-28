@@ -37,6 +37,9 @@ export const TaskSchema = z.object({
   projectName: z.string().nullable(),
   /** The customer message it was made from, if any. */
   messageId: z.string().nullable(),
+  /** The page whose checklist it came from, if any. */
+  pageId: z.string().nullable(),
+  pageTitle: z.string().nullable(),
   done: z.boolean(),
   doneAt: z.string().nullable(),
   createdAt: z.string(),

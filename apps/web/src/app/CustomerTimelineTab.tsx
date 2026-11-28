@@ -138,6 +138,10 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return named("Task done", "title");
     case "tasks.reopen":
       return named("Task reopened", "title");
+    case "calendar.events.create":
+      return named("Meeting booked", "title");
+    case "pages.create":
+      return named(text("kind") === "meeting" ? "Meeting notes started" : text("kind") === "brief" ? "Brief started" : "Page started", "title");
     case "projects.finish":
       return named(
         text("ending") === "managed"

@@ -105,6 +105,7 @@ describe("what a task looks like", () => {
       clientId: "c1",
       projectId: null,
       messageId: null,
+      pageId: null,
       doneAt: null as Date | null,
       doneByUserId: null,
       createdByUserId: "u1",

@@ -13,6 +13,7 @@ export const NotificationKindSchema = z.enum([
   "invoice",
   "project",
   "revision",
+  "meeting",
 ]);
 export type NotificationKind = z.infer<typeof NotificationKindSchema>;
 

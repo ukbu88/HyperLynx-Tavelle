@@ -30,6 +30,8 @@ export const tasks = sqliteTable(
     projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     /** The customer message it came from, when it was made from one. */
     messageId: text("message_id"),
+    /** The page whose checklist it came from, when it was made from one. */
+    pageId: text("page_id"),
     doneAt: integer("done_at", { mode: "timestamp_ms" }),
     doneByUserId: text("done_by_user_id").references(() => user.id, { onDelete: "set null" }),
     createdByUserId: text("created_by_user_id").references(() => user.id, { onDelete: "set null" }),
