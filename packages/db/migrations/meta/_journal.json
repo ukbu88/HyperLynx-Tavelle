@@ -169,6 +169,13 @@
       "when": 1795843693698,
       "tag": "0023_nasty_warbound",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1795998611895,
+      "tag": "0024_little_vampiro",
+      "breakpoints": true
     }
   ]
 }

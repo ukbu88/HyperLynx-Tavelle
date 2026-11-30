@@ -82,15 +82,15 @@ Must-haves before real data:
 - [ ] CSRF strategy: same-site cookies + custom header for mutations **or** double-submit; document choice at implement time  
 - [ ] Rate limit auth and invite endpoints (Cloudflare WAF / rate limiting rules)  
 - [ ] Input validation via Zod on all write endpoints  
-- [ ] File upload: type/size allowlist; do not serve user content from privileged origin without content disposition controls  
+- [x] File upload: type/size allowlist; do not serve user content from privileged origin without content disposition controls. Every upload path goes through one check (`fileBlocker`): 20 MB, and an extension allowlist of common work files (`packages/contracts/src/documents.ts`); programs, scripts and web pages are refused. Downloads are always `attachment`, `application/octet-stream`, `nosniff`. Previews are PNG, JPEG, GIF, WebP and PDF only, served inline only when the file's first bytes match its type, under `default-src 'none'` CSP and `frame-ancestors 'self'`. SVG is never previewed.  
 - [ ] Dependency scanning in CI (npm audit / OSV)  
 - [ ] Error responses: generic 500s to clients; detail only in server logs  
 - [ ] Cross-tenant / portal isolation test suite green  
 
 ### Required before **documents** module in production
 
-- [ ] Malware scanning path or gated upload + manual review for internal-only  
-- [ ] Signed download URLs with short TTL  
+- [x] Malware scanning path or gated upload + manual review for internal-only. **Decided 2026-11-30:** no scanning (it would need a paid service). Instead: the type allowlist above, downloads that never render in the app's origin, and signature-checked previews. Revisit if customers start exchanging archives or office files at volume.  
+- [x] Signed download URLs with short TTL. **Not needed as built:** R2 is never exposed; every download and preview streams through an authenticated Worker route that checks the session, tenant and (for customers) that the file is theirs on each request. Revisit if presigned R2 URLs are ever introduced.  
 
 ### Required before **financials** with real money movement
 

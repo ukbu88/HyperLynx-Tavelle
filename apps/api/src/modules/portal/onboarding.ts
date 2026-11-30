@@ -3,11 +3,15 @@ import {
   businessModuleConfig,
   clients,
   customerFiles,
+  projects,
   customerSteps,
   onboardingTemplates,
   type TavelleDb,
 } from "@tavelle/db";
 import {
+  bytesMatchType,
+  fileTypeBlocker,
+  previewTypeOf,
   MAX_FILES_PER_CUSTOMER,
   MAX_FILES_PER_STEP,
   MAX_UPLOAD_BYTES,
@@ -36,6 +40,8 @@ export function serializeFile(f: FileRow) {
     size: f.size,
     uploadedByKind: f.uploadedByKind as "staff" | "customer",
     sharedWithCustomer: f.sharedWithCustomer,
+    projectId: f.projectId,
+    preview: previewTypeOf(f.name) !== null,
     createdAt: f.createdAt.toISOString(),
   };
 }
@@ -397,18 +403,25 @@ export function safeFileName(raw: string): string {
   return cleaned || "file";
 }
 
+/** Empty, too big, or a type that isn't allowed: the checks every upload gets. */
+export function fileBlocker(file: { size: number; name: string }): string | null {
+  if (file.size === 0) return "That file is empty.";
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return `Files can be up to ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`;
+  }
+  return fileTypeBlocker(file.name);
+}
+
 export function uploadBlocker(
   step: { assignee: string; kind: string; customerVisible: boolean },
-  file: { size: number },
+  file: { size: number; name: string },
   existingCount: number,
 ): string | null {
   if (step.kind !== "upload" || step.assignee !== "customer" || !step.customerVisible) {
     return "This step doesn’t take a file.";
   }
-  if (file.size === 0) return "That file is empty.";
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return `Files can be up to ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`;
-  }
+  const problem = fileBlocker(file);
+  if (problem) return problem;
   if (existingCount >= MAX_FILES_PER_STEP) {
     return `This step already has ${MAX_FILES_PER_STEP} files.`;
   }
@@ -441,7 +454,7 @@ export async function storeCustomerUpload(
   return { file: row };
 }
 
-async function sha256OfBytes(bytes: ArrayBuffer) {
+export async function sha256OfBytes(bytes: ArrayBuffer) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -454,6 +467,7 @@ async function putFile(
   opts: {
     file: File;
     stepId: string | null;
+    projectId?: string | null;
     by: "staff" | "customer";
     userId: string;
     sharedWithCustomer: boolean;
@@ -471,6 +485,7 @@ async function putFile(
     id,
     ...scope,
     stepId: opts.stepId,
+    projectId: opts.projectId ?? null,
     name,
     contentType: opts.file.type || "application/octet-stream",
     size: opts.file.size,
@@ -486,11 +501,9 @@ async function putFile(
 }
 
 /** Size and count limits for a file that isn't tied to a checklist step. */
-export function looseUploadBlocker(file: { size: number }, existingCount: number): string | null {
-  if (file.size === 0) return "That file is empty.";
-  if (file.size > MAX_UPLOAD_BYTES) {
-    return `Files can be up to ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`;
-  }
+export function looseUploadBlocker(file: { size: number; name: string }, existingCount: number): string | null {
+  const problem = fileBlocker(file);
+  if (problem) return problem;
   if (existingCount >= MAX_FILES_PER_CUSTOMER) {
     return `This account already holds ${MAX_FILES_PER_CUSTOMER} files. Remove some first.`;
   }
@@ -502,7 +515,13 @@ export async function storeLooseFile(
   db: TavelleDb,
   bucket: R2Bucket,
   scope: CustomerScope,
-  opts: { file: File; by: "staff" | "customer"; userId: string; sharedWithCustomer: boolean },
+  opts: {
+    file: File;
+    by: "staff" | "customer";
+    userId: string;
+    sharedWithCustomer: boolean;
+    projectId?: string | null;
+  },
 ) {
   const existing = await db
     .select({ count: sql<number>`count(*)` })
@@ -567,21 +586,92 @@ export async function getFileInBusiness(
     .get();
 }
 
+/** What serving a stored file needs: customer files and library files both have it. */
+type StoredFile = { r2Key: string; name: string; size: number };
+
+function dispositionName(name: string) {
+  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  return `filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
 /**
- * Uploaded bytes are never rendered by the app's origin: always a download,
- * always an opaque type, never sniffed.
+ * A download: always an opaque type, never sniffed, never rendered by the
+ * app's origin. Every file can be downloaded this way.
  */
-export async function downloadResponse(bucket: R2Bucket, file: FileRow) {
+export async function downloadResponse(bucket: R2Bucket, file: StoredFile) {
   const object = await bucket.get(file.r2Key);
   if (!object) return null;
-  const fallback = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   return new Response(object.body, {
     headers: {
       "content-type": "application/octet-stream",
       "content-length": String(file.size),
-      "content-disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+      "content-disposition": `attachment; ${dispositionName(file.name)}`,
       "x-content-type-options": "nosniff",
       "cache-control": "private, no-store",
     },
   });
+}
+
+/**
+ * What a preview may do: show the one image or PDF, and nothing else. No
+ * script, no requests out, and only inside Tavelle's own pages.
+ */
+export const PREVIEW_CSP =
+  "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'";
+
+/**
+ * A preview, for PNG, JPEG, GIF, WebP and PDF only, and only when the bytes
+ * really are that type. Anything else gets null, and the caller downloads it.
+ */
+export async function previewResponse(bucket: R2Bucket, file: StoredFile) {
+  const type = previewTypeOf(file.name);
+  if (!type) return null;
+  const object = await bucket.get(file.r2Key);
+  if (!object) return null;
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  if (!bytesMatchType(type, bytes.subarray(0, 16))) return null;
+  return new Response(bytes, {
+    headers: {
+      "content-type": type,
+      "content-length": String(bytes.byteLength),
+      "content-disposition": `inline; ${dispositionName(file.name)}`,
+      "content-security-policy": PREVIEW_CSP,
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "SAMEORIGIN",
+      "cross-origin-resource-policy": "same-origin",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
+/** Share or hide a file, or move it to a project (null takes it off). */
+export async function updateFile(
+  db: TavelleDb,
+  file: FileRow,
+  patch: { sharedWithCustomer?: boolean; projectId?: string | null },
+) {
+  const set: Partial<FileRow> = {};
+  if (patch.sharedWithCustomer !== undefined) set.sharedWithCustomer = patch.sharedWithCustomer;
+  if (patch.projectId !== undefined) set.projectId = patch.projectId;
+  if (Object.keys(set).length > 0) {
+    await db.update(customerFiles).set(set).where(eq(customerFiles.id, file.id));
+  }
+  return { ...file, ...set };
+}
+
+/** Whether a project is this customer's, in this business: a file can only go on one of those. */
+export async function projectIsCustomers(db: TavelleDb, scope: CustomerScope, projectId: string) {
+  const row = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.orgId, scope.orgId),
+        eq(projects.businessId, scope.businessId),
+        eq(projects.clientId, scope.clientId),
+      ),
+    )
+    .get();
+  return Boolean(row);
 }

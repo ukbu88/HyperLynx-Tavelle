@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import {
+  FILE_ACCEPT,
   MAX_QUOTE_ITEMS,
+  fileKindOf,
   formatAud,
   parseAudInput,
   quoteTotals,
@@ -19,10 +21,12 @@ import {
   removeCustomerFile,
   setFileShared,
   staffFileUrl,
+  staffFileViewUrl,
   uploadCustomerFile,
   withdrawSignoff,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { FileViewer, type Viewing } from "./DocumentsPages";
 import {
   ConfirmDialog,
   Field,
@@ -810,6 +814,7 @@ export function FilesSection({
   const [removing, setRemoving] = useState<CustomerFile | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const shareNext = useRef(true);
+  const [viewing, setViewing] = useState<Viewing | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -877,6 +882,7 @@ export function FilesSection({
             className="visually-hidden"
             tabIndex={-1}
             aria-hidden="true"
+            accept={FILE_ACCEPT}
             onChange={(e) => void upload(e.target.files?.[0])}
           />
           <button
@@ -928,9 +934,26 @@ export function FilesSection({
               return (
                 <li key={f.id} className="contact">
                   <div className="contact__main">
-                    <a className="filelist__link filerow__name" href={staffFileUrl(f.id)}>
-                      {f.name}
-                    </a>
+                    {f.preview ? (
+                      <button
+                        type="button"
+                        className="filelist__link filerow__name filerow__open"
+                        onClick={() =>
+                          setViewing({
+                            name: f.name,
+                            kind: fileKindOf(f.name),
+                            view: staffFileViewUrl(f.id),
+                            download: staffFileUrl(f.id),
+                          })
+                        }
+                      >
+                        {f.name}
+                      </button>
+                    ) : (
+                      <a className="filelist__link filerow__name" href={staffFileUrl(f.id)}>
+                        {f.name}
+                      </a>
+                    )}
                     <span className="contact__sub num">
                       {formatBytes(f.size)} · {formatDateTime(f.createdAt)} ·{" "}
                       {fromCustomer
@@ -983,6 +1006,7 @@ export function FilesSection({
         onConfirm={() => void confirmRemove()}
         onCancel={() => setRemoving(null)}
       />
+      <FileViewer file={viewing} onClose={() => setViewing(null)} />
     </div>
   );
 }

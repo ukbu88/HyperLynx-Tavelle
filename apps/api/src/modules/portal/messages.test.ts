@@ -33,6 +33,7 @@ const file = (over: Partial<{ uploadedByKind: string; sharedWithCustomer: boolea
   businessId: "b1",
   clientId: "c1",
   stepId: null,
+  projectId: null,
   name: "quote.pdf",
   contentType: "application/pdf",
   size: 1200,

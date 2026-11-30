@@ -26,6 +26,7 @@ describe("resolveInitialModules", () => {
       "calendar",
       "pages",
       "projects",
+      "documents",
       "portal",
       "financials",
     ]);

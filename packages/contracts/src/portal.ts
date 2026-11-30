@@ -83,6 +83,10 @@ export const CustomerFileSchema = z.object({
   uploadedByKind: z.enum(["staff", "customer"]),
   /** Staff files only: whether the customer can see it. Their own uploads always are. */
   sharedWithCustomer: z.boolean(),
+  /** The project it belongs to, if any. */
+  projectId: z.string().nullable(),
+  /** Opens in the browser (images and PDFs) rather than downloading. */
+  preview: z.boolean(),
   createdAt: z.string(),
 });
 export type CustomerFile = z.infer<typeof CustomerFileSchema>;
@@ -178,7 +182,15 @@ export const FileOps = {
   customerUpload: "files.customerUpload",
 } as const;
 
-export const FileShareInputSchema = z.object({ sharedWithCustomer: z.boolean() });
+/** Share or hide a file, or move it onto a project (null takes it off). */
+export const FileShareInputSchema = z
+  .object({
+    sharedWithCustomer: z.boolean().optional(),
+    projectId: z.string().min(1).nullable().optional(),
+  })
+  .refine((v) => v.sharedWithCustomer !== undefined || v.projectId !== undefined, {
+    message: "Nothing to change",
+  });
 
 /* ——— Approvals and signatures ——— */
 
@@ -499,6 +511,11 @@ export const PortalHomeSchema = z.object({
         createdAt: z.string(),
         /** Who it came from: the business, or someone on the customer's side. */
         from: z.enum(["business", "customer"]),
+        /** The project it belongs to, when that project is one they can see. */
+        projectId: z.string().nullable().default(null),
+        projectName: z.string().nullable().default(null),
+        /** Opens in the browser (images and PDFs) rather than downloading. */
+        preview: z.boolean().default(false),
       }),
     )
     .nullable(),

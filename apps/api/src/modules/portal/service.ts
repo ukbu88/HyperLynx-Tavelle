@@ -8,7 +8,7 @@ import {
   portalAccess,
   type TavelleDb,
 } from "@tavelle/db";
-import type { PortalAccessStatus, PortalHome } from "@tavelle/contracts";
+import { previewTypeOf, type PortalAccessStatus, type PortalHome } from "@tavelle/contracts";
 import type { BusinessTenantContext } from "../../env.js";
 import { sha256Hex } from "../../lib/hash.js";
 import { newId, newToken } from "../../lib/ids.js";
@@ -385,10 +385,17 @@ export async function buildPortalHome(
     documents: show.documents
       ? [...customerFiles]
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-          .map((f) => ({
-            ...fileView(f),
-            from: f.uploadedByKind === "customer" ? ("customer" as const) : ("business" as const),
-          }))
+          .map((f) => {
+            // Only name a project they can see; a hidden project's files just sit loose.
+            const project = f.projectId ? projectRows?.find((p) => p.id === f.projectId) : undefined;
+            return {
+              ...fileView(f),
+              from: f.uploadedByKind === "customer" ? ("customer" as const) : ("business" as const),
+              projectId: project?.id ?? null,
+              projectName: project?.name ?? null,
+              preview: previewTypeOf(f.name) !== null,
+            };
+          })
       : null,
     contacts: people
       ? people.map((p) => ({

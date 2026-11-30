@@ -11,6 +11,7 @@ import { businesses } from "./businesses.js";
 import { clients, contacts } from "./crm.js";
 import { user } from "./auth.js";
 import { opportunities } from "./sales.js";
+import { projects } from "./projects.js";
 
 /**
  * Customer accounts: a person's access to one customer's portal in one business.
@@ -121,6 +122,8 @@ export const customerFiles = sqliteTable(
       .notNull()
       .references(() => clients.id, { onDelete: "cascade" }),
     stepId: text("step_id").references(() => customerSteps.id, { onDelete: "set null" }),
+    /** The project it belongs to, if any. The file stays on the customer if the project goes. */
+    projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
     name: text("name").notNull(),
     contentType: text("content_type").notNull(),
     size: integer("size").notNull(),
@@ -142,6 +145,7 @@ export const customerFiles = sqliteTable(
   (table) => [
     index("customer_files_client_idx").on(table.businessId, table.clientId),
     index("customer_files_step_idx").on(table.stepId),
+    index("customer_files_project_idx").on(table.businessId, table.projectId),
   ],
 );
 

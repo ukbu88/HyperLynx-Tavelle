@@ -68,8 +68,8 @@ export const MODULE_CATALOG = [
   {
     key: "documents",
     name: "Documents",
-    description: "Files shared with and about customers.",
-    status: "planned",
+    description: "Every file in one place: customers’ files, project files and your own library.",
+    status: "available",
   },
   {
     key: "portal",

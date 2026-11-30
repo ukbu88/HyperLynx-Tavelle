@@ -2693,6 +2693,7 @@
 
   .topnav__link {
     padding-inline: 6px;
+    font-size: var(--fs-sm);
   }
 
   .appbar__new {
@@ -6948,4 +6949,471 @@
 
 .factcard .prow__when {
   display: none;
+}
+
+/* ——— Documents ——— */
+
+/* The type of a file, set in the mono face on a tint of its kind: easier to scan than one icon for all. */
+.fchip {
+  --fchip: var(--ink-3);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 32px;
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--fchip) 12%, var(--surface));
+  color: color-mix(in oklab, var(--fchip) 85%, var(--ink));
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.fchip--pdf {
+  --fchip: var(--signal);
+}
+
+.fchip--image {
+  --fchip: var(--viz-1);
+}
+
+.fchip--document {
+  --fchip: var(--arc-org);
+}
+
+.fchip--spreadsheet {
+  --fchip: var(--ok);
+}
+
+.fchip--slides,
+.fchip--design {
+  --fchip: var(--viz-3);
+}
+
+.fchip--video,
+.fchip--audio {
+  --fchip: var(--viz-2);
+}
+
+/* Rows carry a menu that may hang below the frame, so the frame can't clip. */
+.docs-frame {
+  overflow: visible;
+}
+
+.drows > li:first-child {
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+}
+
+.drows > li:last-child {
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+
+.drow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 60px;
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--s-5);
+}
+
+.drow:hover {
+  background: var(--wash);
+}
+
+.drow__stack {
+  display: grid;
+  min-width: 0;
+}
+
+.drow__name {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.drow__name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.drow__sub {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.drow__link {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+.drow__when {
+  min-width: 4.5rem;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.drow__when-inline {
+  display: none;
+}
+
+.drow__state {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.drow__state--shared {
+  border-color: color-mix(in oklab, var(--ok) 55%, transparent);
+  color: var(--ok-ink);
+}
+
+.drow__state--theirs {
+  border-color: color-mix(in oklab, var(--arc-customer) 60%, transparent);
+  color: color-mix(in oklab, var(--arc-customer) 70%, var(--ink));
+}
+
+.drow__state--private,
+.drow__state--library {
+  color: var(--ink-3);
+}
+
+.drow__more .icon-btn {
+  color: var(--ink-2);
+}
+
+.drow__menu {
+  min-width: 220px;
+}
+
+.switcher__item:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.switcher__item:disabled:hover {
+  background: none;
+}
+
+.drow__menu-danger {
+  color: var(--danger);
+}
+
+.docs-toolbar .select-inline {
+  min-height: var(--hit);
+  max-width: 240px;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+/* In a narrow panel, the date and state fold into the line under the name. */
+.drows--compact .drow {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  padding: var(--s-2) 0;
+}
+
+.drows--compact .drow:hover {
+  background: none;
+}
+
+.drows--compact .drow__when {
+  display: none;
+}
+
+.drows--compact .drow__when-inline {
+  display: inline;
+}
+
+@media (max-width: 767.98px) {
+  .drow {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4);
+  }
+
+  .drow__when,
+  .drow__state {
+    display: none;
+  }
+
+  .drow__when-inline {
+    display: inline;
+  }
+
+  .docs-toolbar .select-inline {
+    flex: 1 1 140px;
+    max-width: none;
+  }
+
+  .docs-filter {
+    display: flex;
+    flex: 1 1 140px;
+  }
+}
+
+/* Where uploads go: customer or library. */
+.dest {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dest .field__label {
+  margin-bottom: var(--s-1);
+}
+
+/* Choosing files: a drop area that is also the button. */
+.fpick {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.fpick__zone {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-1);
+  padding: var(--s-5) var(--s-4);
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink-2);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--t-quick) var(--ease-std),
+    background-color var(--t-quick) var(--ease-std);
+}
+
+.fpick__zone:hover,
+.fpick__zone--over {
+  border-color: var(--ink-3);
+  background: color-mix(in oklab, var(--ink) 3%, var(--surface));
+}
+
+.fpick__zone:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.fpick__lead {
+  color: var(--ink);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.fpick__hint {
+  font-size: var(--fs-xs);
+  color: var(--ink-3);
+}
+
+.fpick__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fpick__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-1) 0;
+}
+
+.fpick__name {
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fpick__meta {
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+}
+
+.fpick__item--bad .fpick__meta {
+  color: var(--danger);
+  white-space: normal;
+}
+
+.fpick__item--bad .fpick__name {
+  white-space: normal;
+}
+
+/* A project's files, inside the project panel. */
+.project__files {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-5);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+}
+
+.project__files-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+
+.project__files-none {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+
+.project__files-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+}
+
+/* ——— Looking at a file ——— */
+.viewer {
+  width: min(1120px, calc(100vw - 2 * var(--s-5)));
+  height: calc(100dvh - 2 * var(--s-5));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-3);
+  overflow: hidden;
+}
+
+.viewer::backdrop {
+  background: var(--scrim);
+}
+
+.viewer__panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+}
+
+.viewer__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-2) var(--s-2) var(--s-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.viewer__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.viewer__body {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: var(--s-4);
+  background: var(--paper);
+  overflow: auto;
+}
+
+.viewer__body--pdf {
+  padding: 0;
+}
+
+.viewer__img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+}
+
+.viewer__pdf {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.viewer__broken {
+  max-width: 36ch;
+  margin: 0;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+@media (max-width: 767.98px) {
+  .viewer {
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+}
+
+/* A file name that opens a preview: looks like the link beside it. */
+.filerow__open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.filerow__name.filerow__open {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+/* Portal: shared files grouped under the project they belong to. */
+.pdocs + .pdocs {
+  margin-top: var(--s-2);
+}
+
+.pdocs__title {
+  margin: 0;
+  padding: var(--s-3) var(--s-5) 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
 }

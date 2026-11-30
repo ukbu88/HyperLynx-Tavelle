@@ -399,3 +399,21 @@ export {
   type PageCreateInput,
   type PageUpdateInput,
 } from "./pages.js";
+
+export {
+  DocumentOps,
+  FileKindSchema,
+  fileExtension,
+  fileKindOf,
+  fileTypeBlocker,
+  FILE_ACCEPT,
+  FILE_KIND_LABEL,
+  previewTypeOf,
+  bytesMatchType,
+  MAX_LIBRARY_FILES,
+  DocumentViewSchema,
+  DocumentSchema,
+  type FileKind,
+  type DocumentView,
+  type DocumentItem,
+} from "./documents.js";

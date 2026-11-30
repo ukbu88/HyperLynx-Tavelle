@@ -135,10 +135,10 @@ describe("what a customer can see", () => {
 
 describe("files sent outside the checklist", () => {
   it("accepts a normal file and rejects empty, oversized and too many", () => {
-    expect(looseUploadBlocker({ size: 2048 }, 0)).toBeNull();
-    expect(looseUploadBlocker({ size: 0 }, 0)).toBeTruthy();
-    expect(looseUploadBlocker({ size: MAX_UPLOAD_BYTES + 1 }, 0)).toBeTruthy();
-    expect(looseUploadBlocker({ size: 1 }, MAX_FILES_PER_CUSTOMER)).toBeTruthy();
+    expect(looseUploadBlocker({ size: 2048, name: "brief.pdf" }, 0)).toBeNull();
+    expect(looseUploadBlocker({ size: 0, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(looseUploadBlocker({ size: MAX_UPLOAD_BYTES + 1, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(looseUploadBlocker({ size: 1, name: "brief.pdf" }, MAX_FILES_PER_CUSTOMER)).toBeTruthy();
   });
 });
 

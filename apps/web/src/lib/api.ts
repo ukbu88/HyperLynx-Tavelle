@@ -8,6 +8,8 @@ import type {
   Member,
   MeResponse,
   CustomerFile,
+  DocumentItem,
+  DocumentView,
   CustomerJourney,
   CalendarEvent,
   CalendarItem,
@@ -514,10 +516,11 @@ export function listCustomerFiles(customerId: string) {
   return api<{ op: string; files: CustomerFile[] }>(`/api/customers/${customerId}/files`);
 }
 
-export function uploadCustomerFile(customerId: string, file: File, shared: boolean) {
+export function uploadCustomerFile(customerId: string, file: File, shared: boolean, projectId?: string | null) {
   const form = new FormData();
   form.append("file", file);
   form.append("shared", shared ? "1" : "0");
+  if (projectId) form.append("projectId", projectId);
   return upload<{ op: string; file: CustomerFile }>(`/api/customers/${customerId}/files`, form);
 }
 
@@ -526,6 +529,50 @@ export function setFileShared(fileId: string, sharedWithCustomer: boolean) {
     method: "PATCH",
     body: JSON.stringify({ sharedWithCustomer }),
   });
+}
+
+/** Put a customer's file on one of their projects, or take it off (null). */
+export function setFileProject(fileId: string, projectId: string | null) {
+  return api<{ op: string; file: CustomerFile }>(`/api/files/${fileId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ projectId }),
+  });
+}
+
+/** Opens an image or PDF in the browser; anything else downloads. */
+export function staffFileViewUrl(fileId: string) {
+  return `/api/files/${fileId}/view`;
+}
+
+/* ——— Documents ——— */
+
+export function listDocuments(
+  filter: { view?: DocumentView; customerId?: string; projectId?: string; q?: string } = {},
+) {
+  const params = new URLSearchParams();
+  if (filter.view && filter.view !== "all") params.set("view", filter.view);
+  if (filter.customerId) params.set("customerId", filter.customerId);
+  if (filter.projectId) params.set("projectId", filter.projectId);
+  if (filter.q) params.set("q", filter.q);
+  const qs = params.toString();
+  return api<{ op: string; documents: DocumentItem[] }>(`/api/documents${qs ? `?${qs}` : ""}`);
+}
+
+export function uploadLibraryFile(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return upload<{ op: string; document: DocumentItem }>(`/api/documents/library`, form);
+}
+
+export function removeLibraryFile(id: string) {
+  return api<{ op: string; id: string }>(`/api/documents/library/${id}`, { method: "DELETE" });
+}
+
+/** Where a document downloads from, and where it previews. */
+export function documentUrls(doc: Pick<DocumentItem, "id" | "source">) {
+  return doc.source === "library"
+    ? { download: `/api/documents/library/${doc.id}/download`, view: `/api/documents/library/${doc.id}/view` }
+    : { download: staffFileUrl(doc.id), view: staffFileViewUrl(doc.id) };
 }
 
 export function removeCustomerFile(fileId: string) {
@@ -662,6 +709,10 @@ export function respondToSignoff(
 
 export function portalFileUrl(accessId: string, fileId: string) {
   return `/api/portal/accounts/${accessId}/files/${fileId}`;
+}
+
+export function portalFileViewUrl(accessId: string, fileId: string) {
+  return `/api/portal/accounts/${accessId}/files/${fileId}/view`;
 }
 
 export function sendPortalMessage(accessId: string, input: MessageDraft) {

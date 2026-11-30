@@ -21,6 +21,7 @@ import { useWorkspace } from "./AppLayout";
 import { ProjectEndingSummary, ProjectFinishForm } from "./ProjectFinish";
 import { formatDay, todayIso } from "./SalesPages";
 import { LinkedPages } from "./PagesPages";
+import { ProjectFiles } from "./DocumentsPages";
 import {
   ConfirmDialog,
   Field,
@@ -811,6 +812,15 @@ function ProjectPanel({
           )}
         </div>
       </form>
+
+      {existing && activeBusiness.modules.includes("documents") && (
+        <ProjectFiles
+          projectId={existing.id}
+          customerId={existing.clientId}
+          customerName={existing.customerName}
+          customerVisible={existing.customerVisible}
+        />
+      )}
 
       {existing && activeBusiness.modules.includes("pages") && (
         <div className="project__pages">

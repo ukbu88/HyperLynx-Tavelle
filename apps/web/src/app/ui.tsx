@@ -50,6 +50,9 @@ const PATHS = {
   arrowUp: "M8 13V3M4 7l4-4 4 4",
   arrowDown: "M8 3v10M4 9l4 4 4-4",
   shield: "M8 1.8l5 1.9v3.8c0 3.1-2.1 5.5-5 6.7-2.9-1.2-5-3.6-5-6.7V3.7z",
+  documents: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13zM1.5 7h13",
+  download: "M8 2.5v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11",
+  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;

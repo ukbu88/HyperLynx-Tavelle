@@ -43,4 +43,5 @@ export { projects } from "./projects.js";
 export { tasks } from "./tasks.js";
 export { calendarEvents } from "./calendar.js";
 export { pages, pageLinks } from "./pages.js";
+export { libraryFiles } from "./documents.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";

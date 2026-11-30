@@ -135,6 +135,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
     ...(business?.modules.includes("pages")
       ? [{ to: "/app/pages", label: "Pages", icon: "page" as const }]
       : []),
+    ...(business?.modules.includes("crm") && business.modules.includes("documents")
+      ? [{ to: "/app/documents", label: "Documents", icon: "documents" as const }]
+      : []),
     // Money is for owners and admins only.
     ...(canManage && business?.modules.includes("financials")
       ? [{ to: "/app/finance", label: "Finances", icon: "finance" as const }]
@@ -373,6 +376,9 @@ export function AppLayout() {
     ...(modules.includes("tasks") ? [{ label: "New task", to: `/app/tasks?new=1${forCustomer}` }] : []),
     ...(modules.includes("calendar") ? [{ label: "New event", to: `/app/calendar?new=1${forCustomer}` }] : []),
     ...(modules.includes("pages") ? [{ label: "New page", to: `/app/pages?new=1${forCustomer}` }] : []),
+    ...(modules.includes("crm") && modules.includes("documents")
+      ? [{ label: "Upload files", to: `/app/documents?upload=1${forCustomer}` }]
+      : []),
   ];
   newItems.push(...(modules.includes("crm")
     ? [

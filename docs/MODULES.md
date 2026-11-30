@@ -40,7 +40,7 @@ Modules do **not** own:
 | **activity** | Append-only activity / audit trail for domain actions | Yes (thin) |
 | **sales** | Leads, opportunities, proposals/quotes | Later |
 | **financials** | Invoices, payments, balances | Later |
-| **documents** | File metadata + R2 keys; sharing rules | Later (stub hooks early) |
+| **documents** | File metadata + R2 keys; sharing rules; the business library; project files | Built (2026-11-30) |
 | **communications** | Internal/portal threads, messages | Later |
 | **services** | Recurring services / retainers | Later |
 | **integrations** | Outbound webhooks, HyperLynx adapters | Later |

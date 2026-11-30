@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  FILE_ACCEPT,
   FREQUENCY_LABEL,
+  fileKindOf,
   canBePaidByTransfer,
   clockLabel,
   formatAud,
@@ -13,6 +15,7 @@ import {
   answerPortalStep,
   completePortalStep,
   portalFileUrl,
+  portalFileViewUrl,
   respondToSignoff,
   sayInvoicePaid,
   sendPortalMessage,
@@ -25,6 +28,24 @@ import { StageTrack } from "./ProjectsPages";
 import { longDay, timeRange } from "./CalendarPages";
 import { formatDay, todayIso } from "./SalesPages";
 import { Icon, Progress, formatBytes, formatDateTime, type IconName } from "./ui";
+import { FileViewer, type Viewing } from "./DocumentsPages";
+
+type PortalDoc = NonNullable<PortalHome["documents"]>[number];
+
+/** Files on a project they can see sit under its name; the rest follow as "Other files". */
+function docGroups(docs: PortalDoc[]) {
+  const loose = docs.filter((d) => !d.projectId);
+  const byProject = new Map<string, { key: string; name: string; files: PortalDoc[] }>();
+  for (const d of docs) {
+    if (!d.projectId) continue;
+    const group = byProject.get(d.projectId) ?? { key: d.projectId, name: d.projectName ?? "", files: [] };
+    group.files.push(d);
+    byProject.set(d.projectId, group);
+  }
+  // With no projects in play, there's nothing to group: no heading at all.
+  if (byProject.size === 0) return [{ key: "all", name: "", files: docs }];
+  return [...byProject.values(), ...(loose.length ? [{ key: "loose", name: "Other files", files: loose }] : [])];
+}
 
 type Step = NonNullable<PortalHome["onboarding"]>["steps"][number];
 type Approval = NonNullable<PortalHome["approvals"]>[number];
@@ -158,6 +179,7 @@ export function PortalHomeView({
   const business = home.business.name;
   const [own, setOwn] = useState<PortalScreen>("home");
   const wanted = screen ?? own;
+  const [viewing, setViewing] = useState<Viewing | null>(null);
 
   const steps = home.onboarding?.steps ?? [];
   const hasSteps = steps.length > 0;
@@ -287,24 +309,45 @@ export function PortalHomeView({
                 Nothing here yet. Files {business} shares with you, and files you send, appear here.
               </p>
             ) : (
-              <ul className="filelist filelist--rows">
-                {home.documents.map((f) => (
-                  <li key={f.id}>
-                    {accessId ? (
-                      <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
-                        {f.name}
-                      </a>
-                    ) : (
-                      <span className="filelist__link">{f.name}</span>
-                    )}
-                    <span className="filelist__meta num">
-                      {f.from === "business" ? `From ${business}` : "Sent by you"} · {formatBytes(f.size)} ·{" "}
-                      {formatDateTime(f.createdAt)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              docGroups(home.documents).map((group) => (
+                <div key={group.key} className="pdocs">
+                  {group.name && <h3 className="pdocs__title">{group.name}</h3>}
+                  <ul className="filelist filelist--rows">
+                    {group.files.map((f) => (
+                      <li key={f.id}>
+                        {accessId && f.preview ? (
+                          <button
+                            type="button"
+                            className="filelist__link filerow__open"
+                            onClick={() =>
+                              setViewing({
+                                name: f.name,
+                                kind: fileKindOf(f.name),
+                                view: portalFileViewUrl(accessId, f.id),
+                                download: portalFileUrl(accessId, f.id),
+                              })
+                            }
+                          >
+                            {f.name}
+                          </button>
+                        ) : accessId ? (
+                          <a className="filelist__link" href={portalFileUrl(accessId, f.id)}>
+                            {f.name}
+                          </a>
+                        ) : (
+                          <span className="filelist__link">{f.name}</span>
+                        )}
+                        <span className="filelist__meta num">
+                          {f.from === "business" ? `From ${business}` : "Sent by you"} · {formatBytes(f.size)} ·{" "}
+                          {formatDateTime(f.createdAt)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))
             )}
+            <FileViewer file={viewing} onClose={() => setViewing(null)} />
             <SendFile accessId={accessId} onChanged={onChanged} business={business} />
           </section>
         )}
@@ -1020,6 +1063,7 @@ function SendFileLink({
         className="visually-hidden"
         tabIndex={-1}
         aria-hidden="true"
+        accept={FILE_ACCEPT}
         onChange={(e) => void upload(e.target.files?.[0])}
       />
       <PortalLink
@@ -1264,6 +1308,7 @@ function StepAction({
         className="visually-hidden"
         tabIndex={-1}
         aria-hidden="true"
+        accept={FILE_ACCEPT}
         onChange={(e) => void act.upload(e.target.files?.[0])}
       />
       <button
@@ -1630,6 +1675,7 @@ function SendFile({
         className="visually-hidden"
         tabIndex={-1}
         aria-hidden="true"
+        accept={FILE_ACCEPT}
         onChange={(e) => void upload(e.target.files?.[0])}
       />
       <button

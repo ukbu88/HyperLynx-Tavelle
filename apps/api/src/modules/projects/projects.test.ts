@@ -189,6 +189,7 @@ describe("how the work ends", () => {
     businessId: "b1",
     clientId: "c1",
     stepId: null,
+    projectId: null,
     name: `${id}.pdf`,
     contentType: "application/pdf",
     size: 1000,

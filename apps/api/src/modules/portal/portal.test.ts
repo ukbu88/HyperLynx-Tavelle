@@ -84,15 +84,15 @@ describe("uploads", () => {
   const uploadStep = { assignee: "customer", kind: "upload", customerVisible: true };
 
   it("accepts a normal file on an upload step", () => {
-    expect(uploadBlocker(uploadStep, { size: 1024 }, 0)).toBeNull();
+    expect(uploadBlocker(uploadStep, { size: 1024, name: "brief.pdf" }, 0)).toBeNull();
   });
 
   it("rejects wrong step types, empty, oversized and too many files", () => {
-    expect(uploadBlocker({ ...uploadStep, kind: "check" }, { size: 1 }, 0)).toBeTruthy();
-    expect(uploadBlocker({ ...uploadStep, assignee: "business" }, { size: 1 }, 0)).toBeTruthy();
-    expect(uploadBlocker(uploadStep, { size: 0 }, 0)).toBeTruthy();
-    expect(uploadBlocker(uploadStep, { size: MAX_UPLOAD_BYTES + 1 }, 0)).toBeTruthy();
-    expect(uploadBlocker(uploadStep, { size: 1 }, MAX_FILES_PER_STEP)).toBeTruthy();
+    expect(uploadBlocker({ ...uploadStep, kind: "check" }, { size: 1, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(uploadBlocker({ ...uploadStep, assignee: "business" }, { size: 1, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(uploadBlocker(uploadStep, { size: 0, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(uploadBlocker(uploadStep, { size: MAX_UPLOAD_BYTES + 1, name: "brief.pdf" }, 0)).toBeTruthy();
+    expect(uploadBlocker(uploadStep, { size: 1, name: "brief.pdf" }, MAX_FILES_PER_STEP)).toBeTruthy();
   });
 
   it("strips paths and control characters from file names", () => {

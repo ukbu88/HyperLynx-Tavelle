@@ -69,7 +69,9 @@ import {
   saveTemplateFromCustomer,
   serializeFile,
   serializeStep,
-  setFileShared,
+  updateFile,
+  previewResponse,
+  projectIsCustomers,
   setPortalSettings,
   storeCustomerUpload,
   storeLooseFile,
@@ -524,6 +526,19 @@ portalRoutes.get("/files/:id/download", async (c) => {
   return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
 });
 
+/** Staff preview of an image or PDF; anything else downloads. */
+portalRoutes.get("/files/:id/view", async (c) => {
+  const guard = staffGuard(c, "client:read", CHECKLIST);
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const file = await getFileInBusiness(getDb(c.env), guard.tenant, c.req.param("id"));
+  if (!file) return c.json({ error: "not_found" }, 404);
+  return (
+    (await previewResponse(c.env.FILES, file)) ??
+    (await downloadResponse(c.env.FILES, file)) ??
+    c.json({ error: "not_found" }, 404)
+  );
+});
+
 /* ——— Staff side: files shared in either direction ——— */
 
 /** Domain op: files.list — everything held for this customer, from both sides. */
@@ -552,11 +567,17 @@ portalRoutes.post("/customers/:id/files", async (c) => {
   if (!(file instanceof File)) {
     return c.json({ error: "invalid_body", message: "Choose a file to upload." }, 400);
   }
+  const projectField = form?.get("projectId");
+  const projectId = typeof projectField === "string" && projectField ? projectField : null;
+  if (projectId && !(await projectIsCustomers(db, scope, projectId))) {
+    return c.json({ error: "project_not_found", message: "That project isn’t this customer’s." }, 400);
+  }
   const result = await storeLooseFile(db, c.env.FILES, scope, {
     file,
     by: "staff",
     userId: guard.tenant.actorUserId,
     sharedWithCustomer: form?.get("shared") === "1",
+    projectId,
   });
   if ("error" in result) return c.json({ error: "upload_rejected", message: result.error }, 400);
   await recordActivity(db, guard.tenant, {
@@ -565,6 +586,7 @@ portalRoutes.post("/customers/:id/files", async (c) => {
     entityId: result.file.id,
     metadata: {
       clientId: scope.clientId,
+      projectId: result.file.projectId,
       fileName: result.file.name,
       shared: result.file.sharedWithCustomer,
     },
@@ -575,22 +597,33 @@ portalRoutes.post("/customers/:id/files", async (c) => {
   );
 });
 
-/** Domain op: files.setShared — only files the business uploaded can be shared or hidden. */
+/**
+ * Domain op: files.setShared — only files the business uploaded can be shared or hidden.
+ * Any of the customer's files can be moved onto one of their projects, or off it.
+ */
 portalRoutes.patch("/files/:id", async (c) => {
   const guard = staffGuard(c, "client:write", CHECKLIST);
   if ("status" in guard) return c.json(guard.body, guard.status);
-  const parsed = FileShareInputSchema.safeParse(await c.req.json());
+  const parsed = FileShareInputSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
   const db = getDb(c.env);
   const file = await getFileInBusiness(db, guard.tenant, c.req.param("id"));
   if (!file) return c.json({ error: "not_found" }, 404);
+  const { sharedWithCustomer, projectId } = parsed.data;
+  if (projectId && !(await projectIsCustomers(db, scopeOf(guard.tenant, file.clientId), projectId))) {
+    return c.json({ error: "project_not_found", message: "That project isn’t this customer’s." }, 400);
+  }
+  if (sharedWithCustomer === undefined || sharedWithCustomer === file.sharedWithCustomer) {
+    const moved = await updateFile(db, file, { projectId });
+    return c.json({ op: FileOps.setShared, file: CustomerFileSchema.parse(serializeFile(moved)) });
+  }
   if (file.uploadedByKind !== "staff") {
     return c.json(
       { error: "customer_file", message: "The customer sent this file, so they can always see it." },
       409,
     );
   }
-  if (!parsed.data.sharedWithCustomer && (await fileHasSignoff(db, file.id))) {
+  if (!sharedWithCustomer && (await fileHasSignoff(db, file.id))) {
     return c.json(
       {
         error: "file_in_use",
@@ -599,7 +632,7 @@ portalRoutes.patch("/files/:id", async (c) => {
       409,
     );
   }
-  const updated = await setFileShared(db, file, parsed.data.sharedWithCustomer);
+  const updated = await updateFile(db, file, { sharedWithCustomer, projectId });
   await recordActivity(db, guard.tenant, {
     action: FileOps.setShared,
     entityType: "customer_file",
@@ -1428,6 +1461,19 @@ portalRoutes.get("/portal/accounts/:accessId/files/:fileId", async (c) => {
   const file = await getFile(getDb(c.env), ctx.scope, c.req.param("fileId"));
   if (!file || !customerCanSeeFile(file)) return c.json({ error: "not_found" }, 404);
   return (await downloadResponse(c.env.FILES, file)) ?? c.json({ error: "not_found" }, 404);
+});
+
+/** A customer's preview of an image or PDF they can see; anything else downloads. */
+portalRoutes.get("/portal/accounts/:accessId/files/:fileId/view", async (c) => {
+  const ctx = await customerGuard(c);
+  if ("status" in ctx) return c.json(ctx.body, ctx.status);
+  const file = await getFile(getDb(c.env), ctx.scope, c.req.param("fileId"));
+  if (!file || !customerCanSeeFile(file)) return c.json({ error: "not_found" }, 404);
+  return (
+    (await previewResponse(c.env.FILES, file)) ??
+    (await downloadResponse(c.env.FILES, file)) ??
+    c.json({ error: "not_found" }, 404)
+  );
 });
 
 /** Domain op: files.customerUpload — send the business a file at any time. */

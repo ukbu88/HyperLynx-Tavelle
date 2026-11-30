@@ -17,6 +17,7 @@ import { FinancePage } from "./app/FinancePages";
 import { TasksPage } from "./app/TasksPages";
 import { CalendarPage } from "./app/CalendarPages";
 import { PagesPage } from "./app/PagesPages";
+import { DocumentsPage } from "./app/DocumentsPages";
 import { lazy, Suspense } from "react";
 
 const PageEditor = lazy(() => import("./app/PageEditor"));
@@ -76,6 +77,9 @@ export function App() {
                   </Suspense>
                 }
               />
+            </Route>
+            <Route element={<ModuleGate module="documents" name="Documents" />}>
+              <Route path="documents" element={<DocumentsPage />} />
             </Route>
             <Route element={<ModuleGate module="financials" name="Finances" />}>
               <Route path="finance" element={<FinancePage />} />
