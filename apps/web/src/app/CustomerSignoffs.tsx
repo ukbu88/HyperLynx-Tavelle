@@ -7,6 +7,7 @@ import {
   formatAud,
   parseAudInput,
   quoteTotals,
+  type AgreementTemplate,
   type CustomerFile,
   type Opportunity,
   type QuoteView,
@@ -15,6 +16,8 @@ import {
 } from "@tavelle/contracts";
 import {
   createSignoff,
+  ensureQuoteShareLink,
+  listAgreementTemplates,
   listCustomerFiles,
   listOpportunities,
   listSignoffs,
@@ -26,7 +29,9 @@ import {
   withdrawSignoff,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { FileViewer, type Viewing } from "./DocumentsPages";
+import { FileViewer, type Viewing } from "../components/FilePreview";
+import { QuoteLines } from "../components/QuoteLines";
+import { linkHost, quoteDay } from "../lib/dates";
 import {
   ConfirmDialog,
   Field,
@@ -63,14 +68,7 @@ function statusLabel(s: Signoff) {
   return "Withdrawn";
 }
 
-/** Where a link goes, without the clutter of the full address. */
-export function linkHost(url: string) {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
+export { linkHost, quoteDay, QuoteLines };
 
 type DraftLine = { description: string; amount: string };
 type Draft = {
@@ -87,55 +85,6 @@ type Draft = {
   /** The one this replaces, when it is a new version. */
   previousId: string;
 };
-
-const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
-export function quoteDay(day: string) {
-  return DAY.format(new Date(`${day}T00:00:00`));
-}
-
-/** A quote's lines and what they add up to. Used on both sides of the portal. */
-export function QuoteLines({ quote }: { quote: QuoteView }) {
-  return (
-    <div className="quote">
-      <table className="quote__table">
-        <caption className="visually-hidden">What this quote covers</caption>
-        <tbody>
-          {quote.items.map((item, i) => (
-            <tr key={i}>
-              <th scope="row">{item.description}</th>
-              <td className="num">{formatAud(item.amountCents)}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          {!quote.gstIncluded && (
-            <>
-              <tr className="quote__sub">
-                <th scope="row">Subtotal</th>
-                <td className="num">{formatAud(quote.subtotalCents)}</td>
-              </tr>
-              <tr className="quote__sub">
-                <th scope="row">GST</th>
-                <td className="num">{formatAud(quote.gstCents)}</td>
-              </tr>
-            </>
-          )}
-          <tr className="quote__total">
-            <th scope="row">Total</th>
-            <td className="num">{formatAud(quote.totalCents)}</td>
-          </tr>
-        </tfoot>
-      </table>
-      <p className="quote__note">
-        {quote.gstIncluded ? `Includes ${formatAud(quote.gstCents)} GST.` : "GST is added to the prices above."}
-        {quote.validUntil &&
-          (quote.expired
-            ? ` This quote ran out on ${quoteDay(quote.validUntil)}.`
-            : ` Valid until ${quoteDay(quote.validUntil)}.`)}
-      </p>
-    </div>
-  );
-}
 
 /* ——— Approvals and signatures ——— */
 
@@ -192,6 +141,24 @@ export function ApprovalsSection({
     previousId: "",
   });
 
+  async function copyShareLink(signoff: Signoff) {
+    let token = signoff.publicToken ?? null;
+    if (!token) {
+      const res = await ensureQuoteShareLink(signoff.id);
+      if (!res.ok) return notify(`Couldn’t get share link. ${res.error}`, "error");
+      token = res.data.publicToken;
+      await load();
+    }
+    const isAgreement = Boolean(signoff.agreement);
+    const url = `${window.location.origin}/${isAgreement ? "sign" : "quote"}/${token}`;
+    await navigator.clipboard?.writeText(url);
+    notify(
+      isAgreement
+        ? "Signing link copied — leads can fill details, draw their signature, and sign"
+        : "Public quote link copied — send it even before inviting them to the portal",
+    );
+  }
+
   // Each thing sent shows once, as its newest version; what it replaced sits underneath.
   const current = (signoffs ?? []).filter((s) => !s.replaced);
   const earlierOf = (s: Signoff) => {
@@ -209,9 +176,6 @@ export function ApprovalsSection({
   return (
     <div className="stack">
       <div className="section-bar">
-        <p className="section-bar__text">
-          What you’ve sent {customerName} to approve, sign or accept. They answer in their portal.
-        </p>
         <div className="section-bar__actions">
           <button
             type="button"
@@ -259,10 +223,10 @@ export function ApprovalsSection({
         {signoffs !== null && signoffs.length > 0 && (
           <ul className="requests">
             {current.map((s) => (
-              <li key={s.id} className="request">
+              <li key={s.id} className="request" data-intel-focus={`signoff:${s.id}`}>
                 <div className="request__head">
                   <span className="request__who">{s.title}</span>
-                  <span className="tag">{KIND_LABEL[s.kind]}</span>
+                  <span className="tag">{s.agreement ? s.agreement.ref : KIND_LABEL[s.kind]}</span>
                   {s.version > 1 && <span className="tag">Version {s.version}</span>}
                   <time className="request__time num" dateTime={s.createdAt}>
                     Sent {formatDateTime(s.createdAt)}
@@ -345,6 +309,25 @@ export function ApprovalsSection({
 
                 {s.status === "pending" && (
                   <div className="request__actions">
+                    {(s.kind === "quote" || Boolean(s.agreement)) && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => void copyShareLink(s)}
+                      >
+                        {s.agreement ? "Copy signing link" : "Copy quote link"}
+                      </button>
+                    )}
+                    {s.agreement && s.publicToken && (
+                      <a
+                        className="btn btn--ghost btn--sm"
+                        href={`/sign/${s.publicToken}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open signing page
+                      </a>
+                    )}
                     <button
                       type="button"
                       className="btn btn--ghost btn--sm"
@@ -516,6 +499,8 @@ function SignoffForm({
   const [files, setFiles] = useState<CustomerFile[]>([]);
   const [fileId, setFileId] = useState("");
   const [newFile, setNewFile] = useState<File | null>(null);
+  const [templates, setTemplates] = useState<AgreementTemplate[]>([]);
+  const [templateId, setTemplateId] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -524,16 +509,29 @@ function SignoffForm({
     void listCustomerFiles(customerId).then((res) => {
       if (!cancelled && res.ok) setFiles(res.data.files);
     });
+    if (signing) {
+      void listAgreementTemplates().then((res) => {
+        if (!cancelled && res.ok) {
+          setTemplates(res.data.templates);
+          // Default to the first agreement template (e.g. DS-MSA-001) on fresh signature requests.
+          const first = res.data.templates[0];
+          if (first && !initial.title && !initial.body) {
+            setTemplateId(first.id);
+            setTitle(`${first.name} (${first.code})`);
+          }
+        }
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [customerId]);
+  }, [customerId, signing, initial.title, initial.body]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (signing && !body.trim() && !fileId && !newFile) {
-      setError("Attach the document to sign, or write the terms.");
+    if (signing && !templateId && !body.trim() && !fileId && !newFile) {
+      setError("Pick an agreement template, attach a file, or write the terms.");
       return;
     }
     if (quoting) {
@@ -565,6 +563,7 @@ function SignoffForm({
       linkUrl: linkUrl.trim() || null,
       fileId: attach,
       previousId: initial.previousId || null,
+      ...(signing && templateId ? { agreementTemplateId: templateId } : {}),
       ...(quoting
         ? {
             items: priced.map((p) => ({ description: p.description, amountCents: p.amountCents ?? 0 })),
@@ -590,6 +589,29 @@ function SignoffForm({
           This goes to {customerName} as the next version. The earlier one stays on record underneath
           it, with what they asked for.
         </p>
+      )}
+      {signing && templates.length > 0 && (
+        <Field
+          label="Agreement template"
+          hint="Tavelle pre-fills your business details, lets the client fill theirs + draw their signature, and saves the signed PDF."
+        >
+          <select
+            value={templateId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setTemplateId(id);
+              const tpl = templates.find((t) => t.id === id);
+              if (tpl) setTitle(`${tpl.name} (${tpl.code})`);
+            }}
+          >
+            <option value="">Custom terms / uploaded file only</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.code} · {t.name} (v{t.version})
+              </option>
+            ))}
+          </select>
+        </Field>
       )}
       <Field label={quoting ? "What the quote is for" : signing ? "What needs signing" : "What needs approving"}>
         <input
@@ -871,10 +893,6 @@ export function FilesSection({
   return (
     <div className="stack">
       <div className="section-bar">
-        <p className="section-bar__text">
-          Files you’ve added and files {customerName} has sent. Only shared files appear in
-          their portal.
-        </p>
         <div className="section-bar__actions">
           <input
             ref={inputRef}

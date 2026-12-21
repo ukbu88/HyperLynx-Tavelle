@@ -8,10 +8,11 @@ import {
   CalendarRangeSchema,
 } from "@tavelle/contracts";
 import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
-import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import { getDb } from "../../lib/db.js";
+import { resolvePublicOrigin } from "../../lib/origin.js";
+import { guardBusiness } from "../../middleware/guards.js";
+import { hasModule } from "../../middleware/tenant.js";
 import { recordActivity } from "../activity/service.js";
-import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
 import { tellCustomer } from "../portal/notify.js";
 import { pageIdsForEvents } from "../pages/service.js";
@@ -26,23 +27,14 @@ import {
 
 export const calendarRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-type Guard =
-  | { tenant: BusinessTenantContext }
-  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
-
-function guard(
+const guard = (
   c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
   permission: Permission,
-): Guard {
-  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
-  const tenant = requireBusinessTenant(c);
-  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "calendar")) {
-    return { status: 403, body: { error: "module_disabled", message: "Calendar is turned off for this business." } };
-  }
-  if (!can(tenant.role, permission)) return { status: 403, body: { error: "forbidden" } };
-  return { tenant };
-}
+) =>
+  guardBusiness(c, {
+    permission,
+    modules: [{ key: "calendar", message: "Calendar is turned off for this business." }],
+  });
 
 const MESSAGES: Record<string, string> = {
   customer_not_found: "That customer isn’t in this business.",
@@ -90,7 +82,7 @@ function tellAboutMeeting(
   event: { clientId: string | null; title: string; day: string; startTime: string | null },
 ) {
   if (!event.clientId || !hasModule(tenant, "portal")) return;
-  const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+  const origin = resolvePublicOrigin(c.env, c.req.url);
   const work = tellCustomer(
     c.env,
     getDb(c.env),

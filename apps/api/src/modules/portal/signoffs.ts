@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import {
+  businesses,
   clients,
   customerFiles,
   customerSignoffs,
@@ -14,8 +15,9 @@ import {
   type SignoffCreateInput,
   type SignoffRespondInput,
 } from "@tavelle/contracts";
-import { newId } from "../../lib/ids.js";
+import { newId, newToken } from "../../lib/ids.js";
 import { createProject, setProjectMoney } from "../projects/service.js";
+import { buildAgreementSnapshotForCustomer, parseAgreementSnapshot } from "./agreements.js";
 import type { CustomerScope } from "./onboarding.js";
 
 type SignoffRow = typeof customerSignoffs.$inferSelect;
@@ -115,6 +117,8 @@ export function serializeSignoff(
           projectId: s.projectId,
         }
       : null,
+    agreement: parseAgreementSnapshot(s.agreementData),
+    publicToken: s.publicToken,
     createdAt: s.createdAt.toISOString(),
   };
 }
@@ -144,6 +148,7 @@ export function serializeSignoffForCustomer(
     version: s.version,
     replaced: replaced.has(s.id),
     quote: quoteView(s, today),
+    agreement: parseAgreementSnapshot(s.agreementData),
     createdAt: s.createdAt.toISOString(),
   };
 }
@@ -216,6 +221,14 @@ export async function createSignoff(
     version = previous.version + 1;
   }
   const isQuote = input.kind === "quote";
+  let agreementRef: string | null = null;
+  let agreementData: string | null = null;
+  if (input.kind === "signature" && input.agreementTemplateId) {
+    const built = await buildAgreementSnapshotForCustomer(db, scope, input.agreementTemplateId);
+    if (!built) return { error: "template_not_found" as const };
+    agreementRef = built.ref;
+    agreementData = JSON.stringify(built.snapshot);
+  }
   if (isQuote && input.opportunityId) {
     // The opportunity has to be this customer's own; never trust the id alone.
     const opp = await db
@@ -259,6 +272,9 @@ export async function createSignoff(
     projectId: null,
     previousId: input.previousId ?? null,
     version,
+    publicToken: isQuote || agreementData ? newToken(24) : null,
+    agreementRef,
+    agreementData,
     createdAt: now,
     updatedAt: now,
   };
@@ -300,7 +316,7 @@ export async function respondToSignoff(
   db: TavelleDb,
   signoff: SignoffRow,
   input: SignoffRespondInput,
-  by: { userId: string; name: string; ip: string | null; userAgent: string | null },
+  by: { userId: string | null; name: string; ip: string | null; userAgent: string | null },
 ) {
   const blocker = signoffResponseError(signoff, input, todayUtc());
   if (blocker) return { error: blocker };
@@ -456,4 +472,82 @@ export async function fileHasSignoff(db: TavelleDb, fileId: string) {
     .where(eq(customerSignoffs.fileId, fileId))
     .get();
   return Boolean(row);
+}
+
+/** Ensure a quote or structured agreement has an unguessable public share token. */
+export async function ensureQuotePublicToken(db: TavelleDb, signoff: SignoffRow) {
+  if (signoff.kind !== "quote" && !signoff.agreementData) return null;
+  if (signoff.publicToken) return signoff.publicToken;
+  const token = newToken(24);
+  await db
+    .update(customerSignoffs)
+    .set({ publicToken: token, updatedAt: new Date() })
+    .where(eq(customerSignoffs.id, signoff.id));
+  return token;
+}
+
+/** Load a non-withdrawn structured agreement by its public share token. */
+export async function getPublicAgreementByToken(db: TavelleDb, token: string) {
+  const row = await db
+    .select({
+      signoff: customerSignoffs,
+      businessName: businesses.name,
+      customerName: clients.name,
+    })
+    .from(customerSignoffs)
+    .innerJoin(businesses, eq(businesses.id, customerSignoffs.businessId))
+    .innerJoin(clients, eq(clients.id, customerSignoffs.clientId))
+    .where(
+      and(
+        eq(customerSignoffs.publicToken, token),
+        eq(customerSignoffs.kind, "signature"),
+        isNotNull(customerSignoffs.agreementData),
+        ne(customerSignoffs.status, "withdrawn"),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .get();
+  if (!row) return null;
+  const agreement = parseAgreementSnapshot(row.signoff.agreementData);
+  if (!agreement) return null;
+  const files = await filesFor(db, [row.signoff]);
+  return {
+    signoff: row.signoff,
+    agreement,
+    businessName: row.businessName,
+    customerName: row.customerName,
+    file: files[0] ?? null,
+    files,
+  };
+}
+
+/** Load a non-withdrawn quote by its public share token, along with business & customer names. */
+export async function getPublicQuoteByToken(db: TavelleDb, token: string) {
+  const row = await db
+    .select({
+      signoff: customerSignoffs,
+      businessName: businesses.name,
+      customerName: clients.name,
+    })
+    .from(customerSignoffs)
+    .innerJoin(businesses, eq(businesses.id, customerSignoffs.businessId))
+    .innerJoin(clients, eq(clients.id, customerSignoffs.clientId))
+    .where(
+      and(
+        eq(customerSignoffs.publicToken, token),
+        eq(customerSignoffs.kind, "quote"),
+        ne(customerSignoffs.status, "withdrawn"),
+        isNull(clients.deletedAt),
+      ),
+    )
+    .get();
+  if (!row) return null;
+  const files = await filesFor(db, [row.signoff]);
+  return {
+    signoff: row.signoff,
+    businessName: row.businessName,
+    customerName: row.customerName,
+    file: files[0] ?? null,
+    files,
+  };
 }

@@ -15,25 +15,16 @@ import {
   enabledModulesByBusiness,
   listBusinessesForOrg,
 } from "../businesses/service.js";
+import { tenantCookieOpts } from "../../lib/cookies.js";
+import { getDb } from "../../lib/db.js";
 import { isPlatformAdmin } from "./platform.js";
 import {
-  getDb,
   getMembership,
   listMembershipsForUser,
   provisionOrganisation,
 } from "./service.js";
 
 export const orgRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
-
-function cookieOpts(env: Env) {
-  return {
-    httpOnly: true,
-    sameSite: "Lax" as const,
-    path: "/",
-    secure: (env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  };
-}
 
 orgRoutes.get("/me", async (c) => {
   const user = requireSessionUser(c);
@@ -98,7 +89,7 @@ orgRoutes.post("/orgs", async (c) => {
       parsed.data,
       user.id,
     );
-    const opts = cookieOpts(c.env);
+    const opts = tenantCookieOpts(c.env);
     setCookie(c, ACTIVE_ORG_COOKIE, orgId, opts);
     // Default business is created with the org — activate it for CRM.
     if (businessId) {
@@ -129,7 +120,7 @@ orgRoutes.post("/orgs/switch", async (c) => {
     return c.json({ error: "forbidden", message: "Not a member of that org" }, 403);
   }
 
-  const opts = cookieOpts(c.env);
+  const opts = tenantCookieOpts(c.env);
   setCookie(c, ACTIVE_ORG_COOKIE, parsed.data.orgId, opts);
 
   // Reset business to first in the new org (middleware will align on next request).

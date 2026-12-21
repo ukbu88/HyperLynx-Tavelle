@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
-import { invitations, memberships, organisations, orgBranding } from "@tavelle/db";
+import { businesses, invitations, memberships, organisations, orgBranding } from "@tavelle/db";
 import {
   BusinessModuleConfigSchema,
   BusinessOps,
@@ -19,7 +19,9 @@ import {
   ACTIVE_BUSINESS_COOKIE,
   requireTenant,
 } from "../../middleware/tenant.js";
-import { getDb } from "../orgs/service.js";
+import { tenantCookieOpts } from "../../lib/cookies.js";
+import { getDb } from "../../lib/db.js";
+import { newToken } from "../../lib/ids.js";
 import { can } from "../permissions/can.js";
 import { recordActivity } from "../activity/service.js";
 import {
@@ -107,13 +109,7 @@ businessRoutes.post("/businesses/switch", async (c) => {
     );
   }
 
-  setCookie(c, ACTIVE_BUSINESS_COOKIE, business.id, {
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/",
-    secure: (c.env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setCookie(c, ACTIVE_BUSINESS_COOKIE, business.id, tenantCookieOpts(c.env));
 
   return c.json({
     op: BusinessOps.setActive,
@@ -320,4 +316,46 @@ businessRoutes.get("/businesses/:id/modules", async (c) => {
       }),
     ),
   });
+});
+
+/** Inbound website lead webhook management (owners & admins only). */
+businessRoutes.get("/businesses/:id/lead-webhook", async (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+  if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
+  const business = await getBusinessInOrgAnyStatus(getDb(c.env), tenant.orgId, c.req.param("id"));
+  if (!business) return c.json({ error: "not_found" }, 404);
+  return c.json({ token: business.inboundLeadToken ?? null });
+});
+
+businessRoutes.post("/businesses/:id/lead-webhook/rotate", async (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+  if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
+  const db = getDb(c.env);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  if (!business) return c.json({ error: "not_found" }, 404);
+  const token = newToken(24);
+  await db
+    .update(businesses)
+    .set({ inboundLeadToken: token, updatedAt: new Date() })
+    .where(eq(businesses.id, business.id));
+  return c.json({ token });
+});
+
+businessRoutes.delete("/businesses/:id/lead-webhook", async (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+  if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
+  const db = getDb(c.env);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  if (!business) return c.json({ error: "not_found" }, 404);
+  await db
+    .update(businesses)
+    .set({ inboundLeadToken: null, updatedAt: new Date() })
+    .where(eq(businesses.id, business.id));
+  return c.json({ token: null });
 });

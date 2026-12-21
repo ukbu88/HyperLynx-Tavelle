@@ -18,6 +18,8 @@ import {
   type Pipeline,
 } from "@tavelle/contracts";
 import {
+  createContact,
+  createCustomer,
   createOpportunity,
   listCustomers,
   listMembers,
@@ -26,7 +28,9 @@ import {
   listPipelines,
   updateOpportunity,
 } from "../lib/api";
+import { formatDay, todayIso } from "../lib/dates";
 import { useWorkspace } from "./AppLayout";
+import { ClientLaunchWizard } from "./ClientLaunchWizard";
 import {
   Field,
   Icon,
@@ -39,25 +43,7 @@ import {
 
 /* ——— Small helpers ——— */
 
-/** Today as a calendar day in the viewer's own timezone. */
-export function todayIso() {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short" });
-const DAY_YEAR = new Intl.DateTimeFormat("en-AU", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-/** "1 Dec", with the year only when it is not this year. */
-export function formatDay(iso: string) {
-  const d = new Date(`${iso}T00:00:00`);
-  return (d.getFullYear() === new Date().getFullYear() ? DAY : DAY_YEAR).format(d);
-}
+export { formatDay, todayIso };
 
 function sum(list: Opportunity[]) {
   return list.reduce((total, o) => total + o.valueCents, 0);
@@ -123,11 +109,13 @@ export function OpportunityPanel({
   target,
   pipelines,
   onChanged,
+  onLaunchPortal,
   onClose,
 }: {
   target: PanelTarget;
   pipelines: Pipeline[];
-  onChanged: (opportunity: Opportunity, message: string) => void | Promise<void>;
+  onChanged: (opportunity: Opportunity, message: string, opts?: { wonNow?: boolean }) => void | Promise<void>;
+  onLaunchPortal?: (opportunity: Opportunity) => void;
   onClose: () => void;
 }) {
   const existing = target.mode === "edit" ? target.opportunity : null;
@@ -143,6 +131,13 @@ export function OpportunityPanel({
       (target.mode === "create" ? (target.stageId ?? pipeline?.stages[0]?.id ?? "") : ""),
   );
   const fixedClientId = target.mode === "create" ? target.clientId : undefined;
+  const [customerMode, setCustomerMode] = useState<"new" | "existing">(
+    target.mode === "create" && !fixedClientId && !target.suggestClientId ? "new" : "existing",
+  );
+  const [leadBusiness, setLeadBusiness] = useState("");
+  const [leadContactName, setLeadContactName] = useState("");
+  const [leadEmail, setLeadEmail] = useState("");
+  const [leadPhone, setLeadPhone] = useState("");
   const [clientId, setClientId] = useState(
     existing?.clientId ??
       fixedClientId ??
@@ -197,8 +192,33 @@ export function OpportunityPanel({
     if (cents === null) return checkValue(value);
     setSaving(true);
     setError(null);
+
+    let resolvedClientId = clientId;
+    if (!existing && !fixedClientId && customerMode === "new") {
+      const bizName = leadBusiness.trim();
+      if (!bizName) {
+        setSaving(false);
+        return setError("Enter the lead’s business or name.");
+      }
+      const cRes = await createCustomer({ name: bizName, status: "prospect" });
+      if (!cRes.ok) {
+        setSaving(false);
+        return setError(`Lead wasn’t created. ${cRes.error}`);
+      }
+      resolvedClientId = cRes.data.customer.id;
+      if (leadContactName.trim() || leadEmail.trim() || leadPhone.trim()) {
+        await createContact({
+          clientId: resolvedClientId,
+          name: leadContactName.trim() || bizName,
+          email: leadEmail.trim() || null,
+          phone: leadPhone.trim() || null,
+          isPrimary: true,
+        });
+      }
+    }
+
     const fields = {
-      title: title.trim(),
+      title: title.trim() || (customerMode === "new" && leadBusiness.trim() ? `${leadBusiness.trim()} website` : ""),
       valueCents: cents,
       ownerUserId: ownerUserId || null,
       nextFollowUp: nextFollowUp || null,
@@ -209,13 +229,18 @@ export function OpportunityPanel({
           ...fields,
           ...(stageId !== existing.stageId && !closed ? { stageId } : {}),
         })
-      : await createOpportunity({ ...fields, clientId, pipelineId: pipeline?.id ?? "", stageId });
+      : await createOpportunity({
+          ...fields,
+          clientId: resolvedClientId,
+          pipelineId: pipeline?.id ?? "",
+          stageId,
+        });
     setSaving(false);
     if (!res.ok) {
       setError(`The opportunity wasn’t ${existing ? "saved" : "added"}. ${res.error}`);
       return;
     }
-    await onChanged(res.data.opportunity, existing ? "Opportunity saved" : "Opportunity added");
+    await onChanged(res.data.opportunity, existing ? "Opportunity saved" : "Lead added to pipeline");
   }
 
   async function setOutcome(status: "open" | "won" | "lost") {
@@ -235,6 +260,7 @@ export function OpportunityPanel({
         : status === "lost"
           ? `${existing.title} marked as lost`
           : `${existing.title} reopened`,
+      { wonNow: status === "won" },
     );
   }
 
@@ -255,29 +281,93 @@ export function OpportunityPanel({
       )}
 
       <form className="form" onSubmit={(e) => void onSubmit(e)}>
-        <Field label="What’s the opportunity?">
+        {!existing && !fixedClientId && (
+          <>
+            <div className="views views--inline" role="group" aria-label="Lead or existing customer">
+              <button
+                type="button"
+                className={customerMode === "new" ? "view view--active" : "view"}
+                onClick={() => setCustomerMode("new")}
+              >
+                New lead
+              </button>
+              <button
+                type="button"
+                className={customerMode === "existing" ? "view view--active" : "view"}
+                onClick={() => setCustomerMode("existing")}
+              >
+                Existing customer
+              </button>
+            </div>
+
+            {customerMode === "new" ? (
+              <>
+                <Field label="Business / Lead name">
+                  <input
+                    type="text"
+                    required
+                    maxLength={140}
+                    autoFocus
+                    value={leadBusiness}
+                    onChange={(e) => setLeadBusiness(e.target.value)}
+                    placeholder="Bayside Plumbing"
+                  />
+                </Field>
+                <Field label="Contact name" hint="Optional — added as their primary contact for portal invites later.">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={leadContactName}
+                    onChange={(e) => setLeadContactName(e.target.value)}
+                    placeholder="Jake Mitchell"
+                  />
+                </Field>
+                <div className="form__pair">
+                  <Field label="Email">
+                    <input
+                      type="email"
+                      maxLength={160}
+                      value={leadEmail}
+                      onChange={(e) => setLeadEmail(e.target.value)}
+                      placeholder="jake@bayside.com.au"
+                    />
+                  </Field>
+                  <Field label="Phone">
+                    <input
+                      type="tel"
+                      maxLength={40}
+                      value={leadPhone}
+                      onChange={(e) => setLeadPhone(e.target.value)}
+                      placeholder="0412 345 678"
+                    />
+                  </Field>
+                </div>
+              </>
+            ) : (
+              <Field label="Customer">
+                <select required value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                  <option value="">Choose a customer</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </>
+        )}
+
+        <Field label="Opportunity / Project">
           <input
             type="text"
-            required
+            required={existing !== null || customerMode === "existing"}
             maxLength={160}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Website rebuild"
+            placeholder={leadBusiness.trim() ? `${leadBusiness.trim()} website` : "Website rebuild"}
           />
         </Field>
-
-        {!existing && !fixedClientId && (
-          <Field label="Customer" hint="Add the customer or prospect first if they’re not listed.">
-            <select required value={clientId} onChange={(e) => setClientId(e.target.value)}>
-              <option value="">Choose a customer</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        )}
 
         {!existing && pipelines.length > 1 && (
           <Field label="Pipeline">
@@ -371,14 +461,25 @@ export function OpportunityPanel({
         <section className="outcome" aria-label="Outcome">
           <h3 className="settings__subtitle">Outcome</h3>
           {closed ? (
-            <button
-              type="button"
-              className="btn btn--ghost"
-              disabled={saving}
-              onClick={() => void setOutcome("open")}
-            >
-              Reopen opportunity
-            </button>
+            <div className="form__actions">
+              {existing.status === "won" && onLaunchPortal && (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => onLaunchPortal(existing)}
+                >
+                  Set up &amp; launch portal
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={saving}
+                onClick={() => void setOutcome("open")}
+              >
+                Reopen opportunity
+              </button>
+            </div>
           ) : losing ? (
             <div className="form">
               <Field label="Why was it lost?" hint="Optional, but useful later.">
@@ -466,6 +567,7 @@ export function PipelinePage() {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState<PanelTarget | null>(null);
+  const [launching, setLaunching] = useState<Opportunity | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const dragId = useRef<string | null>(null);
@@ -530,7 +632,10 @@ export function PipelinePage() {
     (o: Opportunity) => {
       const q = query.trim().toLowerCase();
       return (
-        q === "" || o.title.toLowerCase().includes(q) || o.customerName.toLowerCase().includes(q)
+        q === "" ||
+        o.title.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        (o.customerPriority ?? "").toLowerCase().includes(q)
       );
     },
     [query],
@@ -580,9 +685,12 @@ export function PipelinePage() {
     if (id) void moveTo(id, stageId);
   }
 
-  async function onPanelChanged(_: Opportunity, message: string) {
+  async function onPanelChanged(opp: Opportunity, message: string, opts?: { wonNow?: boolean }) {
     setPanel(null);
     notify(message);
+    if (opts?.wonNow) {
+      setLaunching(opp);
+    }
     await loadOpportunities();
   }
 
@@ -590,7 +698,6 @@ export function PipelinePage() {
     <>
       <PageHeader
         title="Pipeline"
-        description={`Sales ${activeBusiness.name} is working on, from first contact to won or lost.`}
         actions={
           pipeline && (
             <button
@@ -599,7 +706,7 @@ export function PipelinePage() {
               onClick={() => setPanel({ mode: "create", pipelineId: pipeline.id })}
             >
               <Icon name="plus" />
-              New opportunity
+              New lead
             </button>
           )
         }
@@ -608,12 +715,12 @@ export function PipelinePage() {
       <div className="toolbar toolbar--spread">
         <label className="search">
           <Icon name="search" />
-          <span className="search__label">Search</span>
+          <span className="visually-hidden">Search pipeline</span>
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Opportunity or customer"
+            placeholder="Search pipeline…"
             aria-label="Search opportunities"
           />
         </label>
@@ -711,6 +818,7 @@ export function PipelinePage() {
                       key={o.id}
                       type="button"
                       className="card"
+                      data-intel-focus={`opportunity:${o.id}`}
                       draggable
                       onDragStart={(e) => {
                         dragId.current = o.id;
@@ -726,9 +834,16 @@ export function PipelinePage() {
                       <span className="card__title">{o.title}</span>
                       <span className="card__customer">{o.customerName}</span>
                       <span className="card__foot">
-                        <span className="card__value num">
-                          {o.valueCents > 0 ? formatAud(o.valueCents) : "No value yet"}
-                        </span>
+                        {o.customerPriority ? (
+                          <span className="tag tag--priority">{o.customerPriority}</span>
+                        ) : (
+                          <span className="card__value num">
+                            {o.valueCents > 0 ? formatAud(o.valueCents) : "No value yet"}
+                          </span>
+                        )}
+                        {o.customerPriority && o.valueCents > 0 && (
+                          <span className="card__value num">{formatAud(o.valueCents)}</span>
+                        )}
                         <FollowUp opportunity={o} />
                       </span>
                     </button>
@@ -796,7 +911,7 @@ export function PipelinePage() {
                 </thead>
                 <tbody>
                   {tableRows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map((o) => (
-                    <tr key={o.id} className="table__row">
+                    <tr key={o.id} className="table__row" data-intel-focus={`opportunity:${o.id}`}>
                       <th scope="row">
                         <button
                           type="button"
@@ -811,6 +926,12 @@ export function PipelinePage() {
                         <Link className="plain-link" to={`/app/customers/${o.clientId}?tab=sales`}>
                           {o.customerName}
                         </Link>
+                        {o.customerPriority && (
+                          <>
+                            {" "}
+                            <span className="tag tag--priority">{o.customerPriority}</span>
+                          </>
+                        )}
                       </td>
                       <td>
                         <OutcomeTag opportunity={o} pipeline={pipeline} />
@@ -849,7 +970,7 @@ export function PipelinePage() {
 
       <SlideOver
         open={panel !== null}
-        title={panel?.mode === "edit" ? panel.opportunity.title : "New opportunity"}
+        title={panel?.mode === "edit" ? panel.opportunity.title : "New lead"}
         onClose={() => setPanel(null)}
       >
         {panel && pipelines && (
@@ -858,7 +979,30 @@ export function PipelinePage() {
             target={panel}
             pipelines={pipelines}
             onChanged={onPanelChanged}
+            onLaunchPortal={(opp) => {
+              setPanel(null);
+              setLaunching(opp);
+            }}
             onClose={() => setPanel(null)}
+          />
+        )}
+      </SlideOver>
+
+      <SlideOver
+        open={launching !== null}
+        title={launching ? `Launch portal · ${launching.customerName}` : "Launch portal"}
+        onClose={() => setLaunching(null)}
+      >
+        {launching && (
+          <ClientLaunchWizard
+            key={launching.id}
+            customerId={launching.clientId}
+            customerName={launching.customerName}
+            dealTitle={launching.title}
+            dealValueCents={launching.valueCents}
+            fromWin
+            onFinished={loadOpportunities}
+            onClose={() => setLaunching(null)}
           />
         )}
       </SlideOver>
@@ -882,6 +1026,7 @@ export function CustomerSalesTab({
   const [opportunities, setOpportunities] = useState<Opportunity[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelTarget | null>(null);
+  const [launching, setLaunching] = useState<Opportunity | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -904,11 +1049,8 @@ export function CustomerSalesTab({
 
   return (
     <div className="stack">
-      <div className="section-bar">
-        <p className="section-bar__text">
-          What you’re selling, or have sold, to {customerName}.
-        </p>
-        {first && (
+      {first && (
+        <div className="section-bar">
           <button
             type="button"
             className="btn btn--primary"
@@ -917,8 +1059,8 @@ export function CustomerSalesTab({
             <Icon name="plus" />
             New opportunity
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       <section className="frame" aria-label="Opportunities">
         {error && (
@@ -943,7 +1085,7 @@ export function CustomerSalesTab({
         {opportunities !== null && opportunities.length > 0 && (
           <ul className="rows">
             {opportunities.map((o) => (
-              <li key={o.id}>
+              <li key={o.id} data-intel-focus={`opportunity:${o.id}`}>
                 <button
                   type="button"
                   className="rows__link rows__link--opp"
@@ -980,12 +1122,36 @@ export function CustomerSalesTab({
             key={panel.mode === "edit" ? panel.opportunity.id : "new"}
             target={panel}
             pipelines={pipelines}
-            onChanged={async (_, message) => {
+            onChanged={async (opp, message, opts) => {
               setPanel(null);
               notify(message);
+              if (opts?.wonNow) setLaunching(opp);
               await load();
             }}
+            onLaunchPortal={(opp) => {
+              setPanel(null);
+              setLaunching(opp);
+            }}
             onClose={() => setPanel(null)}
+          />
+        )}
+      </SlideOver>
+
+      <SlideOver
+        open={launching !== null}
+        title={launching ? `Launch portal · ${launching.customerName}` : "Launch portal"}
+        onClose={() => setLaunching(null)}
+      >
+        {launching && (
+          <ClientLaunchWizard
+            key={launching.id}
+            customerId={launching.clientId}
+            customerName={launching.customerName}
+            dealTitle={launching.title}
+            dealValueCents={launching.valueCents}
+            fromWin
+            onFinished={load}
+            onClose={() => setLaunching(null)}
           />
         )}
       </SlideOver>

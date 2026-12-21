@@ -10,12 +10,10 @@ import {
   RecurringSchema,
   RecurringUpdateInputSchema,
 } from "@tavelle/contracts";
-import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
-import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import type { AppVariables, Env } from "../../env.js";
+import { getDb } from "../../lib/db.js";
+import { guardBusiness } from "../../middleware/guards.js";
 import { recordActivity } from "../activity/service.js";
-import { getDb } from "../orgs/service.js";
-import { can } from "../permissions/can.js";
 import {
   buildSummary,
   createEntry,
@@ -33,29 +31,13 @@ import {
 
 export const financeRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-type Guard =
-  | { tenant: BusinessTenantContext }
-  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
-
 /** Session + active business + Finances on + an owner or admin. Reading and writing are the same right. */
-function guard(c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] }): Guard {
-  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
-  const tenant = requireBusinessTenant(c);
-  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "financials")) {
-    return {
-      status: 403,
-      body: { error: "module_disabled", message: "Finances is turned off for this business." },
-    };
-  }
-  if (!can(tenant.role, "finance:manage")) {
-    return {
-      status: 403,
-      body: { error: "forbidden", message: "Only owners and admins can see finances." },
-    };
-  }
-  return { tenant };
-}
+const guard = (c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] }) =>
+  guardBusiness(c, {
+    permission: "finance:manage",
+    modules: [{ key: "financials", message: "Finances is turned off for this business." }],
+    forbiddenMessage: "Only owners and admins can see finances.",
+  });
 
 const MESSAGES: Record<string, string> = {
   customer_not_found: "That customer isn’t in this business.",

@@ -1,31 +1,54 @@
+import { lazy, Suspense, type ComponentType } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { HomePage } from "./pages/HomePage";
 import { SignInPage } from "./pages/SignInPage";
 import { SignUpPage } from "./pages/SignUpPage";
 import { AcceptInvitePage } from "./pages/AcceptInvitePage";
 import { AppLayout, BusinessGate, ModuleGate } from "./app/AppLayout";
-import { OverviewPage } from "./app/OverviewPage";
-import { CustomersPage } from "./app/CustomersPage";
-import { CustomerDetailPage } from "./app/CustomerDetailPage";
-import { OrgBusinessPage, PlatformPage, SettingsPage } from "./app/SettingsPage";
-import { PortalAcceptPage, PortalPage } from "./app/PortalPages";
 import { Ambient } from "./shell/Ambient";
 import { useSlidingLine } from "./shell/useSlidingLine";
-import { PipelinePage } from "./app/SalesPages";
-import { ProjectsPage } from "./app/ProjectsPages";
-import { FinancePage } from "./app/FinancePages";
-import { TasksPage } from "./app/TasksPages";
-import { CalendarPage } from "./app/CalendarPages";
-import { PagesPage } from "./app/PagesPages";
-import { DocumentsPage } from "./app/DocumentsPages";
-import { lazy, Suspense } from "react";
+import { Splash } from "./shell/Splash";
 
+function lazyNamed<T extends Record<string, unknown>, K extends keyof T>(
+  loader: () => Promise<T>,
+  name: K,
+) {
+  return lazy(async () => ({ default: (await loader())[name] as ComponentType }));
+}
+
+const PublicQuotePage = lazyNamed(() => import("./pages/PublicQuotePage"), "PublicQuotePage");
+const PublicAgreementPage = lazyNamed(() => import("./pages/PublicAgreementPage"), "PublicAgreementPage");
+const PortalPage = lazyNamed(() => import("./app/PortalPages"), "PortalPage");
+const PortalAcceptPage = lazyNamed(() => import("./app/PortalPages"), "PortalAcceptPage");
+
+const OverviewPage = lazyNamed(() => import("./app/OverviewPage"), "OverviewPage");
+const CustomersPage = lazyNamed(() => import("./app/CustomersPage"), "CustomersPage");
+const CustomerDetailPage = lazyNamed(() => import("./app/CustomerDetailPage"), "CustomerDetailPage");
+const PipelinePage = lazyNamed(() => import("./app/SalesPages"), "PipelinePage");
+const ProjectsPage = lazyNamed(() => import("./app/ProjectsPages"), "ProjectsPage");
+const TasksPage = lazyNamed(() => import("./app/TasksPages"), "TasksPage");
+const CalendarPage = lazyNamed(() => import("./app/CalendarPages"), "CalendarPage");
+const PagesPage = lazyNamed(() => import("./app/PagesPages"), "PagesPage");
 const PageEditor = lazy(() => import("./app/PageEditor"));
-import {
-  OrgBusinessesPage,
-  OrgOverviewPage,
-  OrgPeoplePage,
-} from "./app/OrgPages";
+const DocumentsPage = lazyNamed(() => import("./app/DocumentsPages"), "DocumentsPage");
+const FinancePage = lazyNamed(() => import("./app/FinancePages"), "FinancePage");
+const SettingsPage = lazyNamed(() => import("./app/SettingsPage"), "SettingsPage");
+const OrgBusinessPage = lazyNamed(() => import("./app/SettingsPage"), "OrgBusinessPage");
+const PlatformPage = lazyNamed(() => import("./app/SettingsPage"), "PlatformPage");
+const OrgOverviewPage = lazyNamed(() => import("./app/OrgPages"), "OrgOverviewPage");
+const OrgBusinessesPage = lazyNamed(() => import("./app/OrgPages"), "OrgBusinessesPage");
+const OrgPeoplePage = lazyNamed(() => import("./app/OrgPages"), "OrgPeoplePage");
+
+function RouteLoad({ full = false }: { full?: boolean }) {
+  if (full) return <Splash>Loading…</Splash>;
+  return (
+    <div className="frame">
+      <div className="frame__state">
+        <span className="skeleton" style={{ width: "42%" }} />
+      </div>
+    </div>
+  );
+}
 
 export function App() {
   useSlidingLine();
@@ -37,54 +60,84 @@ export function App() {
         <Route path="/sign-in" element={<SignInPage />} />
         <Route path="/sign-up" element={<SignUpPage />} />
         <Route path="/accept-invite" element={<AcceptInvitePage />} />
-        {/* Customer-facing portal: separate from the staff workspace */}
-        <Route path="/portal" element={<PortalPage />} />
-        <Route path="/portal/accept" element={<PortalAcceptPage />} />
+        <Route
+          path="/quote/:token"
+          element={
+            <Suspense fallback={<RouteLoad full />}>
+              <PublicQuotePage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/sign/:token"
+          element={
+            <Suspense fallback={<RouteLoad full />}>
+              <PublicAgreementPage />
+            </Suspense>
+          }
+        />
+        {/* Customer-facing portal: isolated bundle from the staff workspace */}
+        <Route
+          path="/portal"
+          element={
+            <Suspense fallback={<RouteLoad full />}>
+              <PortalPage />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/portal/accept"
+          element={
+            <Suspense fallback={<RouteLoad full />}>
+              <PortalAcceptPage />
+            </Suspense>
+          }
+        />
         <Route path="/app" element={<AppLayout />}>
           {/* Organisation management */}
-          <Route path="org" element={<OrgOverviewPage />} />
-          <Route path="org/businesses" element={<OrgBusinessesPage />} />
-          <Route path="org/businesses/:id" element={<OrgBusinessPage />} />
-          <Route path="org/people" element={<OrgPeoplePage />} />
+          <Route path="org" element={<Suspense fallback={<RouteLoad />}><OrgOverviewPage /></Suspense>} />
+          <Route path="org/businesses" element={<Suspense fallback={<RouteLoad />}><OrgBusinessesPage /></Suspense>} />
+          <Route path="org/businesses/:id" element={<Suspense fallback={<RouteLoad />}><OrgBusinessPage /></Suspense>} />
+          <Route path="org/people" element={<Suspense fallback={<RouteLoad />}><OrgPeoplePage /></Suspense>} />
           {/* Platform administration */}
-          <Route path="platform" element={<PlatformPage />} />
+          <Route path="platform" element={<Suspense fallback={<RouteLoad />}><PlatformPage /></Suspense>} />
           {/* Business workspace */}
           <Route element={<BusinessGate />}>
-            <Route index element={<OverviewPage />} />
+            <Route index element={<Suspense fallback={<RouteLoad />}><OverviewPage /></Suspense>} />
             <Route element={<ModuleGate module="crm" name="Customers" />}>
-              <Route path="customers" element={<CustomersPage />} />
-              <Route path="customers/:id" element={<CustomerDetailPage />} />
+              <Route path="customers" element={<Suspense fallback={<RouteLoad />}><CustomersPage /></Suspense>} />
+              <Route path="customers/:id" element={<Suspense fallback={<RouteLoad />}><CustomerDetailPage /></Suspense>} />
               <Route element={<ModuleGate module="sales" name="Sales pipeline" />}>
-                <Route path="pipeline" element={<PipelinePage />} />
+                <Route path="pipeline" element={<Suspense fallback={<RouteLoad />}><PipelinePage /></Suspense>} />
               </Route>
               <Route element={<ModuleGate module="projects" name="Projects" />}>
-                <Route path="projects" element={<ProjectsPage />} />
+                <Route path="projects" element={<Suspense fallback={<RouteLoad />}><ProjectsPage /></Suspense>} />
               </Route>
             </Route>
             <Route element={<ModuleGate module="tasks" name="Tasks" />}>
-              <Route path="tasks" element={<TasksPage />} />
+              <Route path="tasks" element={<Suspense fallback={<RouteLoad />}><TasksPage /></Suspense>} />
             </Route>
             <Route element={<ModuleGate module="calendar" name="Calendar" />}>
-              <Route path="calendar" element={<CalendarPage />} />
+              <Route path="calendar" element={<Suspense fallback={<RouteLoad />}><CalendarPage /></Suspense>} />
             </Route>
             <Route element={<ModuleGate module="pages" name="Pages" />}>
-              <Route path="pages" element={<PagesPage />} />
+              <Route path="pages" element={<Suspense fallback={<RouteLoad />}><PagesPage /></Suspense>} />
               <Route
                 path="pages/:id"
                 element={
-                  <Suspense fallback={<span className="skeleton" style={{ width: "40%" }} />}>
+                  <Suspense fallback={<RouteLoad />}>
                     <PageEditor />
                   </Suspense>
                 }
               />
             </Route>
             <Route element={<ModuleGate module="documents" name="Documents" />}>
-              <Route path="documents" element={<DocumentsPage />} />
+              <Route path="documents" element={<Suspense fallback={<RouteLoad />}><DocumentsPage /></Suspense>} />
             </Route>
             <Route element={<ModuleGate module="financials" name="Finances" />}>
-              <Route path="finance" element={<FinancePage />} />
+              <Route path="finance" element={<Suspense fallback={<RouteLoad />}><FinancePage /></Suspense>} />
             </Route>
-            <Route path="settings" element={<SettingsPage />} />
+            <Route path="settings" element={<Suspense fallback={<RouteLoad />}><SettingsPage /></Suspense>} />
           </Route>
           <Route path="*" element={<Navigate to="/app" replace />} />
         </Route>

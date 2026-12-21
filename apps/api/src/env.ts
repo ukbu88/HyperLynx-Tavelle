@@ -7,6 +7,8 @@ export type Env = {
   BETTER_AUTH_SECRET?: string;
   /** Public origin for auth links (e.g. https://tavelle-api-staging….workers.dev) */
   BETTER_AUTH_URL?: string;
+  /** Optional comma-separated extra trusted origins (e.g. custom domains). */
+  TRUSTED_ORIGINS?: string;
   /** Comma-separated emails allowed to provision orgs (invite-only ops). */
   PLATFORM_ADMIN_EMAILS?: string;
   /** Local-only: "1" signs every loopback request in as the dev user (see middleware/dev-auth.ts). */
@@ -16,6 +18,15 @@ export type Env = {
   /** Optional transactional email (stubbed when unset). */
   EMAIL_FROM?: string;
   EMAIL_API_KEY?: string;
+  /** Optional SMS via Twilio REST API (disabled when unset). TWILIO_FROM may be E.164 or MG… Messaging Service SID. */
+  TWILIO_ACCOUNT_SID?: string;
+  TWILIO_AUTH_TOKEN?: string;
+  TWILIO_FROM?: string;
+  /** Tavelle Intelligence (Gemini Developer API). */
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
+  GEMINI_FALLBACK_MODELS?: string;
+  GEMINI_TIMEOUT_MS?: string;
   /**
    * Phone notifications (Web Push). A key pair made once per environment with
    * `node scripts/make-vapid-keys.mjs`; the private half is a secret. With no

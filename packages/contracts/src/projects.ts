@@ -90,6 +90,8 @@ export const ProjectsCreateInputSchema = z.object({
   dueDate: day.nullable().optional(),
   customerVisible: z.boolean().default(true),
   stages: z.array(stageName).min(1).max(MAX_PROJECT_STAGES).optional(),
+  agreedCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  depositCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
 });
 export type ProjectsCreateInput = z.infer<typeof ProjectsCreateInputSchema>;
 

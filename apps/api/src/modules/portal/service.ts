@@ -8,7 +8,11 @@ import {
   portalAccess,
   type TavelleDb,
 } from "@tavelle/db";
-import { previewTypeOf, type PortalAccessStatus, type PortalHome } from "@tavelle/contracts";
+import {
+  previewTypeOf,
+  type PortalAccessStatus,
+  type PortalHome,
+} from "@tavelle/contracts";
 import type { BusinessTenantContext } from "../../env.js";
 import { sha256Hex } from "../../lib/hash.js";
 import { newId, newToken } from "../../lib/ids.js";
@@ -28,6 +32,12 @@ import {
   todayUtc,
 } from "./signoffs.js";
 import { listProjectsForCustomer, handoverFiles, serializeProjectForCustomer } from "../projects/service.js";
+
+export {
+  generateReadablePassword,
+  provisionPortalAccount,
+  resetPortalAccountPassword,
+} from "./provisioning.js";
 
 const INVITE_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 

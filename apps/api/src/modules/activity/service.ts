@@ -38,7 +38,7 @@ export async function recordActivity(
 export async function recordCustomerActivity(
   db: TavelleDb,
   scope: { orgId: string; businessId: string; clientId: string },
-  actorUserId: string,
+  actorUserId: string | null,
   input: Omit<RecordActivityInput, "metadata"> & { metadata?: Record<string, unknown> },
 ) {
   await db.insert(activityEvents).values({

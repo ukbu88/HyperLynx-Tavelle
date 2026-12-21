@@ -12,10 +12,13 @@ import {
   type Pipeline,
   type Project,
   type Task,
+  type CalendarEvent,
   type CalendarItem,
   clockLabel,
 } from "@tavelle/contracts";
 import {
+  getCalendar,
+  getCalendarEvent,
   getFinanceSummary,
   getWaiting,
   listCustomers,
@@ -24,7 +27,6 @@ import {
   listPipelines,
   listProjects,
   listTasks,
-  getCalendar,
   type OpenRequest,
   type WaitingDeposit,
   type WaitingFinal,
@@ -33,8 +35,9 @@ import {
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
 import { BarList, ChartOrTable, LineChart, type LinePoint, type LineSeries } from "./Charts";
-import { formatDay, todayIso } from "./SalesPages";
-import { Icon, StatusBadge, formatDate } from "./ui";
+import { longDay, timeRange, formatDay, todayIso } from "../lib/dates";
+import { TaskSlideOver } from "./TasksPages";
+import { Icon, SlideOver, StatusBadge, formatDate } from "./ui";
 
 const THIRTY_DAYS = 1000 * 60 * 60 * 24 * 30;
 const SHORT_MONTH = new Intl.DateTimeFormat("en-AU", { month: "short" });
@@ -87,10 +90,18 @@ type Waiting = {
 };
 
 /** One line in the waiting list: what it is, who it concerns, and where to deal with it. */
-type WaitRow = { key: string; tag: string; title: string; sub: string; when: string; to: string };
+type WaitRow = {
+  key: string;
+  tag: string;
+  title: string;
+  sub: string;
+  when: string;
+  to?: string;
+  onSelect?: () => void;
+};
 
 /** Something with a date on it in the next two weeks. */
-type SoonRow = WaitRow & { date: string; late: boolean };
+type SoonRow = WaitRow & { date: string; late: boolean; amount?: string };
 
 /** One headline at the top of the page. Choosing it shows that subject in the graph. */
 type Glance = { tab: TrendKey; label: string; value: string; sub: string; alert?: boolean };
@@ -110,7 +121,7 @@ type Trend = {
 };
 
 export function OverviewPage() {
-  const { activeBusiness, canManage } = useWorkspace();
+  const { activeBusiness, canManage, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const modules = activeBusiness.modules;
   const hasCustomers = modules.includes("crm");
@@ -133,6 +144,10 @@ export function OverviewPage() {
   const [money, setMoney] = useState<FinanceSummary | null>(null);
   const [period, setPeriod] = useState<Period>(6);
   const [waitView, setWaitView] = useState<"you" | "customers">("you");
+  const [showAllWaiting, setShowAllWaiting] = useState(false);
+  const [showAllSoon, setShowAllSoon] = useState(false);
+  const [openTask, setOpenTask] = useState<Task | null>(null);
+  const [openMeeting, setOpenMeeting] = useState<{ item: CalendarItem; detail: CalendarEvent | null } | null>(null);
 
   const tabs: TrendKey[] = [
     ...(hasMoney ? (["money", "recurring"] as const) : []),
@@ -141,7 +156,9 @@ export function OverviewPage() {
     "customers",
   ];
   const wanted = params.get("show") as TrendKey | null;
-  const tab: TrendKey = wanted && tabs.includes(wanted) ? wanted : tabs[0]!;
+  // Trends stay tucked away until asked for (click any headline or "Trends") so Overview stays glanceable.
+  const showTrends = Boolean(wanted && tabs.includes(wanted));
+  const tab: TrendKey = showTrends && wanted ? wanted : tabs[0]!;
 
   const loadCustomers = useCallback(async () => {
     if (!hasCustomers) return;
@@ -166,16 +183,23 @@ export function OverviewPage() {
     };
   }, [hasSales]);
 
-  useEffect(() => {
+  const loadTasks = useCallback(async () => {
     if (!hasTasks) return;
-    let cancelled = false;
-    void listTasks({ for: "me" }).then((res) => {
-      if (!cancelled && res.ok) setTasks(res.data.tasks);
-    });
-    return () => {
-      cancelled = true;
-    };
+    const res = await listTasks({ for: "me" });
+    if (res.ok) setTasks(res.data.tasks);
   }, [hasTasks]);
+
+  useEffect(() => {
+    void loadTasks();
+  }, [loadTasks]);
+
+  async function inspectMeeting(item: CalendarItem) {
+    setOpenMeeting({ item, detail: null });
+    const res = await getCalendarEvent(item.refId);
+    if (res.ok) {
+      setOpenMeeting((cur) => (cur?.item.refId === item.refId ? { item, detail: res.data.event } : cur));
+    }
+  }
 
   useEffect(() => {
     if (!hasCalendar) return;
@@ -294,7 +318,7 @@ export function OverviewPage() {
         title: t.title,
         sub: t.customerName ?? "Your task",
         when: t.dueDate! < today ? formatDay(t.dueDate!) : "Today",
-        to: `/app/tasks?task=${t.id}`,
+        onSelect: () => setOpenTask(t),
       })),
     ...requests.map((r) => ({
       key: `req-${r.id}`,
@@ -401,7 +425,7 @@ export function OverviewPage() {
       date: m.day,
       late: false,
       when: "",
-      to: `/app/calendar?month=${m.day.slice(0, 7)}&event=${m.refId}`,
+      onSelect: () => void inspectMeeting(m),
     })),
     ...tasks
       .filter((t) => !t.done && soon(t.dueDate))
@@ -413,7 +437,7 @@ export function OverviewPage() {
         date: t.dueDate!,
         late: false,
         when: "",
-        to: `/app/tasks?task=${t.id}`,
+        onSelect: () => setOpenTask(t),
       })),
     ...(projects ?? [])
       .filter((p) => p.status !== "done" && (p.dueDate === today || soon(p.dueDate)))
@@ -445,7 +469,8 @@ export function OverviewPage() {
         key: `close-${o.id}`,
         tag: "Expected to close",
         title: o.title,
-        sub: `${o.customerName} · ${formatAud(o.valueCents)}`,
+        sub: o.customerName,
+        amount: formatAud(o.valueCents),
         date: o.expectedCloseDate!,
         late: false,
         when: "",
@@ -455,7 +480,8 @@ export function OverviewPage() {
       key: `rec-${d.id}`,
       tag: d.direction === "in" ? "Money in" : "Payment",
       title: d.name,
-      sub: d.customerName ? `${d.customerName} · ${formatAud(d.amountCents)}` : formatAud(d.amountCents),
+      sub: d.customerName ?? (d.direction === "in" ? "Recurring income" : "Recurring cost"),
+      amount: formatAud(d.amountCents),
       date: d.nextDue,
       late: d.nextDue < today,
       when: "",
@@ -766,7 +792,12 @@ export function OverviewPage() {
       sub: !stats ? " " : stats.recent === 0 ? "None added in the last 30 days" : `${stats.recent} added in the last 30 days`,
     },
   ];
-  const showTab = (t: TrendKey) => setParams(t === tabs[0] ? {} : { show: t }, { replace: true });
+  const showTab = (t: TrendKey) => setParams({ show: t }, { replace: true });
+  const toggleGlance = (t: TrendKey) => {
+    const active = showTrends && (tab === t || (t === "money" && tab === "recurring"));
+    setParams(active ? {} : { show: t }, { replace: true });
+  };
+  const hideTrends = () => setParams({}, { replace: true });
 
   const trend = trends[tab];
   const points: LinePoint[] = months.map((m) => ({
@@ -781,24 +812,29 @@ export function OverviewPage() {
     <>
       <h1 className="visually-hidden">{activeBusiness.name} overview</h1>
 
-      <div className="dash">
+      <div className={showTrends ? "dash" : "dash dash--calm"}>
         <ul className="glances" aria-label="Headlines">
-          {glances.map((g) => (
-            <li key={g.tab}>
-              <button
-                type="button"
-                className={tab === g.tab || (g.tab === "money" && tab === "recurring") ? "glance glance--on" : "glance"}
-                aria-label={`${g.label}: ${g.value}. ${g.sub.trim()} Show ${TREND_LABEL[g.tab].toLowerCase()} in the graph.`}
-                onClick={() => showTab(g.tab)}
-              >
-                <span className="glance__label">{g.label}</span>
-                <span className="glance__value num">{g.value}</span>
-                <span className={g.alert ? "glance__sub glance__sub--alert" : "glance__sub"}>{g.sub}</span>
-              </button>
-            </li>
-          ))}
+          {glances.map((g) => {
+            const on = showTrends && (tab === g.tab || (g.tab === "money" && tab === "recurring"));
+            return (
+              <li key={g.tab}>
+                <button
+                  type="button"
+                  className={on ? "glance glance--on" : "glance"}
+                  aria-expanded={on}
+                  aria-label={`${g.label}: ${g.value}. ${g.sub.trim()} ${on ? "Hide" : "Show"} ${TREND_LABEL[g.tab].toLowerCase()} trends.`}
+                  onClick={() => toggleGlance(g.tab)}
+                >
+                  <span className="glance__label">{g.label}</span>
+                  <span className="glance__value num">{g.value}</span>
+                  <span className={g.alert ? "glance__sub glance__sub--alert" : "glance__sub"}>{g.sub}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
 
+        {showTrends && (
         <section className="frame dash__main" aria-label="Trends">
           <div className="frame__head dash__head">
             <div className="views views--inline" role="tablist" aria-label="What to show">
@@ -817,18 +853,23 @@ export function OverviewPage() {
                 </button>
               ))}
             </div>
-            <div className="views views--inline" role="group" aria-label="How far back">
-              {PERIODS.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  aria-pressed={period === p}
-                  className={period === p ? "view view--active" : "view"}
-                  onClick={() => setPeriod(p)}
-                >
-                  {p} months
-                </button>
-              ))}
+            <div className="dash__head-tools">
+              <div className="views views--inline" role="group" aria-label="How far back">
+                {PERIODS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={period === p}
+                    className={period === p ? "view view--active" : "view"}
+                    onClick={() => setPeriod(p)}
+                  >
+                    {p}m
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="icon-btn" aria-label="Hide trends" onClick={hideTrends}>
+                <Icon name="close" />
+              </button>
             </div>
           </div>
 
@@ -874,6 +915,7 @@ export function OverviewPage() {
             </aside>
           </div>
         </section>
+        )}
 
         <div className="dash__rail">
         <section
@@ -890,7 +932,10 @@ export function OverviewPage() {
                   type="button"
                   aria-pressed={waitView === "you"}
                   className={waitView === "you" ? "view view--active" : "view"}
-                  onClick={() => setWaitView("you")}
+                  onClick={() => {
+                    setWaitView("you");
+                    setShowAllWaiting(false);
+                  }}
                 >
                   On you
                   <span className="view__count">{onYou.length}</span>
@@ -899,7 +944,10 @@ export function OverviewPage() {
                   type="button"
                   aria-pressed={waitView === "customers"}
                   className={waitView === "customers" ? "view view--active" : "view"}
-                  onClick={() => setWaitView("customers")}
+                  onClick={() => {
+                    setWaitView("customers");
+                    setShowAllWaiting(false);
+                  }}
                 >
                   On customers
                   <span className="view__count">{onCustomers.length}</span>
@@ -913,23 +961,49 @@ export function OverviewPage() {
             </p>
           ) : (
             <ul className="rows rows--arrive" key={waitView}>
-              {waitRows.slice(0, 5).map((r) => (
+              {(showAllWaiting ? waitRows : waitRows.slice(0, 5)).map((r) => (
                 <li key={r.key}>
-                  <Link className="rows__link rows__link--request" to={r.to}>
-                    <span className="rows__stack">
-                      <span className="rows__name">{r.title}</span>
-                      <span className="rows__sub">
-                        {r.tag} · {r.sub}
+                  {r.onSelect ? (
+                    <button
+                      type="button"
+                      className="rows__link rows__link--request rows__btn"
+                      onClick={r.onSelect}
+                    >
+                      <span className="rows__stack">
+                        <span className="rows__name">{r.title}</span>
+                        <span className="rows__sub">
+                          {r.tag} · {r.sub}
+                        </span>
                       </span>
-                    </span>
-                    <span className="rows__date num">{r.when}</span>
-                    <Icon name="chevronRight" className="row-link__chev" />
-                  </Link>
+                      <span className="rows__date num">{r.when}</span>
+                      <Icon name="chevronRight" className="row-link__chev" />
+                    </button>
+                  ) : (
+                    <Link className="rows__link rows__link--request" to={r.to!}>
+                      <span className="rows__stack">
+                        <span className="rows__name">{r.title}</span>
+                        <span className="rows__sub">
+                          {r.tag} · {r.sub}
+                        </span>
+                      </span>
+                      <span className="rows__date num">{r.when}</span>
+                      <Icon name="chevronRight" className="row-link__chev" />
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>
           )}
-          {waitRows.length > 5 && <p className="frame__foot">And {waitRows.length - 5} more.</p>}
+          {waitRows.length > 5 && (
+            <button
+              type="button"
+              className="frame__foot frame__foot--btn"
+              aria-expanded={showAllWaiting}
+              onClick={() => setShowAllWaiting((v) => !v)}
+            >
+              {showAllWaiting ? "Show fewer" : `Show ${waitRows.length - 5} more`}
+            </button>
+          )}
         </section>
 
         <section className="frame dash__soon" aria-labelledby="soon-heading">
@@ -949,9 +1023,12 @@ export function OverviewPage() {
             <p className="dash__none dash__none--pad">Nothing has a date on it in the next two weeks.</p>
           ) : (
             <ul className="rows">
-              {comingUp.slice(0, 5).map((r) => (
-                <li key={r.key}>
-                  <Link className="rows__link rows__link--soon" to={r.to}>
+              {(showAllSoon ? comingUp : comingUp.slice(0, 5)).map((r) => {
+                const rowClass = r.amount
+                  ? "rows__link rows__link--soon rows__link--soon-amt"
+                  : "rows__link rows__link--soon";
+                const content = (
+                  <>
                     <span className={r.late ? "rows__day rows__day--late num" : "rows__day num"}>
                       {r.late && <span className="rows__day-flag">Overdue</span>}
                       {r.when}
@@ -962,16 +1039,97 @@ export function OverviewPage() {
                         {r.tag} · {r.sub}
                       </span>
                     </span>
+                    {r.amount && <span className="rows__amount num">{r.amount}</span>}
                     <Icon name="chevronRight" className="row-link__chev" />
-                  </Link>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={r.key}>
+                    {r.onSelect ? (
+                      <button type="button" className={`${rowClass} rows__btn`} onClick={r.onSelect}>
+                        {content}
+                      </button>
+                    ) : (
+                      <Link className={rowClass} to={r.to!}>
+                        {content}
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
-          {comingUp.length > 5 && <p className="frame__foot">And {comingUp.length - 5} more.</p>}
+          {comingUp.length > 5 && (
+            <button
+              type="button"
+              className="frame__foot frame__foot--btn"
+              aria-expanded={showAllSoon}
+              onClick={() => setShowAllSoon((v) => !v)}
+            >
+              {showAllSoon ? "Show fewer" : `Show ${comingUp.length - 5} more`}
+            </button>
+          )}
         </section>
         </div>
       </div>
+
+      <TaskSlideOver
+        task={openTask}
+        onClose={() => setOpenTask(null)}
+        onChanged={async (message) => {
+          setOpenTask(null);
+          notify(message);
+          await loadTasks();
+        }}
+      />
+
+      <SlideOver
+        open={openMeeting !== null}
+        title={openMeeting?.item.title ?? "Meeting"}
+        onClose={() => setOpenMeeting(null)}
+      >
+        {openMeeting && (
+          <div className="stack">
+            <p className="panel-context">
+              {longDay(openMeeting.item.day)} ·{" "}
+              {timeRange(openMeeting.item.startTime, openMeeting.detail?.endTime ?? null)}
+            </p>
+            {openMeeting.item.customerName && openMeeting.item.clientId && (
+              <p>
+                Customer:{" "}
+                <Link to={`/app/customers/${openMeeting.item.clientId}`}>
+                  {openMeeting.item.customerName}
+                </Link>
+              </p>
+            )}
+            {openMeeting.detail?.place && (
+              <p>
+                {/^https?:\/\//i.test(openMeeting.detail.place) ? (
+                  <a
+                    className="btn btn--primary btn--sm"
+                    href={openMeeting.detail.place}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Join call
+                  </a>
+                ) : (
+                  openMeeting.detail.place
+                )}
+              </p>
+            )}
+            {openMeeting.detail?.notes && <p className="request__body">{openMeeting.detail.notes}</p>}
+            <div className="form__actions">
+              <Link
+                className="btn btn--ghost btn--sm"
+                to={`/app/calendar?month=${openMeeting.item.day.slice(0, 7)}&event=${openMeeting.item.refId}`}
+              >
+                Edit in Calendar
+              </Link>
+            </div>
+          </div>
+        )}
+      </SlideOver>
     </>
   );
 }

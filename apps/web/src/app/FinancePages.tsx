@@ -33,7 +33,7 @@ import {
   updateRecurring,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { formatDay, todayIso } from "./SalesPages";
+import { formatDay, todayIso } from "../lib/dates";
 import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
 
 const MONTH_LABEL = new Intl.DateTimeFormat("en-AU", { month: "long", year: "numeric" });
@@ -158,7 +158,6 @@ export function FinancePage() {
     <>
       <PageHeader
         title="Finances"
-        description={`Money in and out of ${activeBusiness.name}. Only owners and admins see this.`}
         actions={
           <>
             <button

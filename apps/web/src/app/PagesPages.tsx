@@ -101,12 +101,27 @@ export function NewPageMenu({
 
 /* ——— One page in a list ——— */
 
+const KIND_CHIP: Record<PageKind, string> = {
+  meeting: "MEET",
+  brief: "BRIEF",
+  sop: "SOP",
+  idea: "IDEA",
+  note: "NOTE",
+};
+
+function cleanPreview(text: string) {
+  return text.replace(/(^|\s)@(?=\S)/g, "$1").trim();
+}
+
 export function PageRow({ page, showLinks = true }: { page: PageSummary; showLinks?: boolean }) {
-  const about = [page.customerName, page.projectName].filter(Boolean).join(", ");
+  const about = [page.customerName, page.projectName].filter(Boolean).join(" · ");
+  const snippet = page.preview ? cleanPreview(page.preview) : "";
   return (
     <li>
       <Link className="prow" to={`/app/pages/${page.id}`}>
-        <Icon name="page" className="prow__icon" />
+        <span className={`pchip pchip--${page.kind}`} aria-hidden="true">
+          {KIND_CHIP[page.kind]}
+        </span>
         <span className="prow__stack">
           <span className={page.title ? "prow__title" : "prow__title prow__title--empty"}>
             {page.title || UNTITLED}
@@ -114,10 +129,10 @@ export function PageRow({ page, showLinks = true }: { page: PageSummary; showLin
           <span className="prow__sub">
             {KIND_LABEL[page.kind]}
             {showLinks && about ? ` · ${about}` : ""}
-            {page.preview ? ` · ${page.preview}` : ""}
+            {snippet ? ` · ${snippet}` : ""}
           </span>
         </span>
-        <span className="prow__when">{updatedLabel(page.updatedAt)}</span>
+        <span className="prow__when num">{updatedLabel(page.updatedAt)}</span>
       </Link>
     </li>
   );
@@ -189,19 +204,18 @@ export function PagesPage() {
     <>
       <PageHeader
         title="Pages"
-        description={`Meeting notes, briefs, how ${activeBusiness.name} works, and ideas. Each one can sit on a customer or project, and mention anything in Tavelle.`}
         actions={<NewPageMenu kinds={view === "all" ? TEMPLATE_ORDER : [view]} />}
       />
 
       <div className="toolbar">
         <label className="search">
           <Icon name="search" />
-          <span className="search__label">Search</span>
+          <span className="visually-hidden">Search pages</span>
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Titles and what’s written"
+            placeholder="Search pages…"
             aria-label="Search pages"
           />
         </label>

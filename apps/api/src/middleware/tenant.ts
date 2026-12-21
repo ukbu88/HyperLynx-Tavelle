@@ -14,6 +14,7 @@ import type {
   TenantContext,
 } from "../env.js";
 import { getCookie, setCookie } from "hono/cookie";
+import { tenantCookieOpts } from "../lib/cookies.js";
 
 export const ACTIVE_ORG_COOKIE = "tavelle_active_org";
 export const ACTIVE_BUSINESS_COOKIE = "tavelle_active_business";
@@ -22,16 +23,6 @@ const STAFF_ROLES: StaffRole[] = ["owner", "admin", "member", "viewer"];
 
 function isStaffRole(value: string): value is StaffRole {
   return (STAFF_ROLES as string[]).includes(value);
-}
-
-function cookieOpts(env: Env) {
-  return {
-    httpOnly: true,
-    sameSite: "Lax" as const,
-    path: "/",
-    secure: (env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  };
 }
 
 /**
@@ -76,7 +67,7 @@ export const tenantMiddleware = createMiddleware<{
     return;
   }
 
-  const opts = cookieOpts(c.env);
+  const opts = tenantCookieOpts(c.env);
 
   // Keep org cookie aligned with verified membership.
   if (cookieOrgId !== membership.orgId) {

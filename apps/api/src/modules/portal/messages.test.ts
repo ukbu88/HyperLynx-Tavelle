@@ -24,6 +24,8 @@ const base = {
   requestStatus: null as string | null,
   linkedKind: null as string | null,
   linkedId: null as string | null,
+  seenAt: null as Date | null,
+  nudgedAt: null as Date | null,
   createdAt: new Date("2026-11-27T01:00:00Z"),
 };
 

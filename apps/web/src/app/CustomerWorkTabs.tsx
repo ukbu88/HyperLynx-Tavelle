@@ -156,19 +156,13 @@ export function OnboardingTab({
 
   return (
     <div className="stack">
-      <div className="section-bar">
-        <p className="section-bar__text">
-          The steps to get {customerName} set up.
-          {portalOn
-            ? " They see the visible ones in their portal, and can do the ones you assign to them."
-            : " Turn on Client portal for this business to let them see and act on these."}
-        </p>
-        {steps && steps.length > 0 && (
+      {steps && steps.length > 0 && (
+        <div className="section-bar">
           <button type="button" className="btn btn--ghost" onClick={() => setSaving(true)}>
             Save as template
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {steps && steps.length > 0 && (
         <Progress done={done} total={steps.length} label="Onboarding progress" />

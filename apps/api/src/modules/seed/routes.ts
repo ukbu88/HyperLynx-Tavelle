@@ -1,22 +1,24 @@
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
-import { organisations, orgBranding, memberships } from "@tavelle/db";
-import type { AppVariables, Env } from "../../env.js";
+import { organisations, orgBranding, memberships, type TavelleDb } from "@tavelle/db";
+import type { AppSessionUser, AppVariables, Env } from "../../env.js";
+import { tenantCookieOpts } from "../../lib/cookies.js";
+import { getDb } from "../../lib/db.js";
+import { newId } from "../../lib/ids.js";
+import { allowsSeedTools } from "../../lib/runtime.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import {
   ACTIVE_BUSINESS_COOKIE,
   ACTIVE_ORG_COOKIE,
 } from "../../middleware/tenant.js";
 import { isPlatformAdmin } from "../orgs/platform.js";
-import { getDb, provisionOrganisation } from "../orgs/service.js";
+import { provisionOrganisation } from "../orgs/service.js";
 import {
   ensureBusiness,
   ensureModuleEnabled,
   listBusinessesForOrg,
 } from "../businesses/service.js";
-import { newId } from "../../lib/ids.js";
-import { allowsSeedTools } from "../../lib/runtime.js";
 
 /**
  * Staging/local helpers for tenancy demos.
@@ -35,11 +37,34 @@ const HYPERLYNX_BUSINESSES = [
   { name: "NexRail", slug: "nexrail", kind: "software" },
 ] as const;
 
-async function ensureMembership(
-  db: ReturnType<typeof getDb>,
-  orgId: string,
-  userId: string,
-) {
+type SeedAdminResult =
+  | { user: AppSessionUser }
+  | { status: 401 | 403; body: { error: string; message?: string } };
+
+function guardSeedAdmin(c: {
+  env: Env;
+  get: <K extends keyof AppVariables>(key: K) => AppVariables[K];
+}): SeedAdminResult {
+  if (!allowsSeedTools(c.env)) {
+    return { status: 403, body: { error: "forbidden" } };
+  }
+  const user = requireSessionUser(c);
+  if (!user) return { status: 401, body: { error: "unauthorized" } };
+  if (!isPlatformAdmin(c.env, user.email, user.emailVerified)) {
+    return {
+      status: 403,
+      body: {
+        error: "forbidden",
+        message: user.emailVerified
+          ? "Platform admin required"
+          : "Verify your email before using platform-admin actions.",
+      },
+    };
+  }
+  return { user };
+}
+
+async function ensureMembership(db: TavelleDb, orgId: string, userId: string) {
   const membership = await db
     .select()
     .from(memberships)
@@ -57,45 +82,18 @@ async function ensureMembership(
   }
 }
 
-async function ensureOrgBranding(
-  db: ReturnType<typeof getDb>,
-  orgId: string,
-  displayName: string,
-) {
+async function ensureOrgBranding(db: TavelleDb, orgId: string, displayName: string) {
   const branding = await db
     .select()
     .from(orgBranding)
     .where(eq(orgBranding.orgId, orgId))
     .get();
   if (!branding) {
-    await db.insert(orgBranding).values({
-      orgId,
-      displayName,
-    });
+    await db.insert(orgBranding).values({ orgId, displayName });
   }
 }
 
-/** Seed HyperLynx org + Dispatch Sites + NexRail with CRM module enabled. */
-seedRoutes.post("/seed/hyperlynx", async (c) => {
-  if (!allowsSeedTools(c.env)) {
-    return c.json({ error: "forbidden" }, 403);
-  }
-
-  const user = requireSessionUser(c);
-  if (!user) return c.json({ error: "unauthorized" }, 401);
-  if (!isPlatformAdmin(c.env, user.email, user.emailVerified)) {
-    return c.json(
-      {
-        error: "forbidden",
-        message: user.emailVerified
-          ? "Platform admin required"
-          : "Verify your email before using platform-admin actions.",
-      },
-      403,
-    );
-  }
-
-  const db = getDb(c.env);
+async function ensureHyperlynxWorkspace(db: TavelleDb, userId: string) {
   const existing = await db
     .select()
     .from(organisations)
@@ -105,10 +103,10 @@ seedRoutes.post("/seed/hyperlynx", async (c) => {
   let orgId: string;
   if (existing) {
     orgId = existing.id;
-    await ensureMembership(db, orgId, user.id);
+    await ensureMembership(db, orgId, userId);
     await ensureOrgBranding(db, orgId, HYPERLYNX.displayName);
   } else {
-    const provisioned = await provisionOrganisation(db, HYPERLYNX, user.id, {
+    const provisioned = await provisionOrganisation(db, HYPERLYNX, userId, {
       businesses: [...HYPERLYNX_BUSINESSES],
     });
     orgId = provisioned.orgId;
@@ -121,13 +119,18 @@ seedRoutes.post("/seed/hyperlynx", async (c) => {
     seededBusinesses.push({ id: row.id, name: row.name, slug: row.slug });
   }
 
-  const opts = {
-    httpOnly: true,
-    sameSite: "Lax" as const,
-    path: "/",
-    secure: (c.env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  };
+  return { orgId, seededBusinesses };
+}
+
+/** Seed HyperLynx org + Dispatch Sites + NexRail with CRM module enabled. */
+seedRoutes.post("/seed/hyperlynx", async (c) => {
+  const g = guardSeedAdmin(c);
+  if ("status" in g) return c.json(g.body, g.status);
+
+  const db = getDb(c.env);
+  const { orgId, seededBusinesses } = await ensureHyperlynxWorkspace(db, g.user.id);
+
+  const opts = tenantCookieOpts(c.env);
   setCookie(c, ACTIVE_ORG_COOKIE, orgId, opts);
   const dispatch = seededBusinesses.find((b) => b.slug === "dispatch-sites");
   if (dispatch) {
@@ -144,49 +147,11 @@ seedRoutes.post("/seed/hyperlynx", async (c) => {
 });
 
 seedRoutes.post("/seed/demo-orgs", async (c) => {
-  if (!allowsSeedTools(c.env)) {
-    return c.json({ error: "forbidden" }, 403);
-  }
-
-  const user = requireSessionUser(c);
-  if (!user) return c.json({ error: "unauthorized" }, 401);
-  if (!isPlatformAdmin(c.env, user.email, user.emailVerified)) {
-    return c.json(
-      {
-        error: "forbidden",
-        message: user.emailVerified
-          ? "Platform admin required"
-          : "Verify your email before using platform-admin actions.",
-      },
-      403,
-    );
-  }
+  const g = guardSeedAdmin(c);
+  if ("status" in g) return c.json(g.body, g.status);
 
   const db = getDb(c.env);
-
-  // Prefer HyperLynx multi-business seed as the Phase 3 happy path.
-  const existingHyper = await db
-    .select()
-    .from(organisations)
-    .where(eq(organisations.slug, HYPERLYNX.slug))
-    .get();
-
-  let orgId: string;
-  if (existingHyper) {
-    orgId = existingHyper.id;
-    await ensureMembership(db, orgId, user.id);
-    await ensureOrgBranding(db, orgId, HYPERLYNX.displayName);
-  } else {
-    const provisioned = await provisionOrganisation(db, HYPERLYNX, user.id, {
-      businesses: [...HYPERLYNX_BUSINESSES],
-    });
-    orgId = provisioned.orgId;
-  }
-
-  for (const biz of HYPERLYNX_BUSINESSES) {
-    const row = await ensureBusiness(db, orgId, biz);
-    await ensureModuleEnabled(db, orgId, row.id, "crm");
-  }
+  const { orgId } = await ensureHyperlynxWorkspace(db, g.user.id);
 
   // Second org for isolation demos (gets a default business via provisionOrganisation).
   const alphaSlug = "demo-tenant-alpha";
@@ -198,7 +163,7 @@ seedRoutes.post("/seed/demo-orgs", async (c) => {
   let alphaId: string;
   if (alphaExisting) {
     alphaId = alphaExisting.id;
-    await ensureMembership(db, alphaId, user.id);
+    await ensureMembership(db, alphaId, g.user.id);
   } else {
     const provisioned = await provisionOrganisation(
       db,
@@ -207,19 +172,13 @@ seedRoutes.post("/seed/demo-orgs", async (c) => {
         slug: alphaSlug,
         displayName: "Demo Tenant Alpha",
       },
-      user.id,
+      g.user.id,
     );
     alphaId = provisioned.orgId;
   }
 
   const bizRows = await listBusinessesForOrg(db, orgId);
-  const opts = {
-    httpOnly: true,
-    sameSite: "Lax" as const,
-    path: "/",
-    secure: (c.env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  };
+  const opts = tenantCookieOpts(c.env);
   setCookie(c, ACTIVE_ORG_COOKIE, orgId, opts);
   const dispatch = bizRows.find((b) => b.slug === "dispatch-sites");
   if (dispatch) {

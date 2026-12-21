@@ -10,6 +10,56 @@ export function parseTagInput(raw: string): string[] {
   return [...new Set(raw.split(",").map((t) => t.trim()).filter(Boolean))];
 }
 
+/** Splits comma- or newline-separated URLs/handles into unique trimmed values. */
+export function parseListInput(raw: string): string[] {
+  return [...new Set(raw.split(/[\n,]+/).map((t) => t.trim()).filter(Boolean))];
+}
+
+/** Normalises an Instagram URL or `@handle` into a safe clickable href and `@handle` label. */
+export function instagramLinkOf(raw: string): { href: string | null; label: string } {
+  const clean = raw.trim();
+  if (clean.startsWith("@")) {
+    const handle = clean.slice(1).replace(/\/+$/, "");
+    return handle
+      ? { href: `https://www.instagram.com/${encodeURIComponent(handle)}/`, label: `@${handle}` }
+      : { href: null, label: clean };
+  }
+  const href = websiteHref(clean);
+  const match = /instagram\.com\/([^/?#]+)/i.exec(clean);
+  if (match?.[1]) {
+    return { href, label: `@${match[1]}` };
+  }
+  return { href, label: clean };
+}
+
+function linkList(items: string[], isInstagram = false) {
+  return (
+    <div className="facts__links">
+      {items.map((item) => {
+        if (isInstagram) {
+          const { href, label } = instagramLinkOf(item);
+          return href ? (
+            <a key={item} href={href} target="_blank" rel="noreferrer noopener">
+              {label}
+            </a>
+          ) : (
+            <span key={item}>{label}</span>
+          );
+        }
+        const href = websiteHref(item);
+        const short = item.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+        return href ? (
+          <a key={item} href={href} target="_blank" rel="noreferrer noopener">
+            {short}
+          </a>
+        ) : (
+          <span key={item}>{item}</span>
+        );
+      })}
+    </div>
+  );
+}
+
 /** A link only when it is safe to make one; otherwise the text is shown as written. */
 export function websiteHref(website: string): string | null {
   const value = website.trim();
@@ -30,6 +80,9 @@ export function CustomerFacts({
 }) {
   const href = customer.website ? websiteHref(customer.website) : null;
   const facts: Array<[string, React.ReactNode]> = [];
+  if (customer.priority) {
+    facts.push(["Priority", <span className="tag tag--priority">{customer.priority}</span>]);
+  }
   if (customer.customerType === "individual") facts.push(["Type", "Individual"]);
   if (customer.legalName) facts.push(["Legal name", customer.legalName]);
   if (customer.abn) {
@@ -48,6 +101,10 @@ export function CustomerFacts({
       ),
     ]);
   }
+  if (customer.websiteStatus) facts.push(["Website status", customer.websiteStatus]);
+  if (customer.instagram.length > 0) facts.push(["Instagram", linkList(customer.instagram, true)]);
+  if (customer.linkedin.length > 0) facts.push(["LinkedIn", linkList(customer.linkedin)]);
+  if (customer.otherLinks.length > 0) facts.push(["Public links", linkList(customer.otherLinks)]);
   if (customer.source) facts.push(["Source", customer.source]);
   if (ownerName) facts.push(["Owner", ownerName]);
   if (customer.businessAddress) facts.push(["Business address", customer.businessAddress]);
@@ -128,6 +185,11 @@ export function CustomerEditForm({
   const [abn, setAbn] = useState(customer.abn ?? "");
   const [industry, setIndustry] = useState(customer.industry ?? "");
   const [website, setWebsite] = useState(customer.website ?? "");
+  const [websiteStatus, setWebsiteStatus] = useState(customer.websiteStatus ?? "");
+  const [priority, setPriority] = useState(customer.priority ?? "");
+  const [instagram, setInstagram] = useState(customer.instagram.join("\n"));
+  const [linkedin, setLinkedin] = useState(customer.linkedin.join("\n"));
+  const [otherLinks, setOtherLinks] = useState(customer.otherLinks.join("\n"));
   const [source, setSource] = useState(customer.source ?? "");
   const [ownerUserId, setOwnerUserId] = useState(customer.ownerUserId ?? "");
   const [tags, setTags] = useState(customer.tags.join(", "));
@@ -165,6 +227,11 @@ export function CustomerEditForm({
       abn,
       industry,
       website,
+      websiteStatus,
+      priority,
+      instagram: parseListInput(instagram),
+      linkedin: parseListInput(linkedin),
+      otherLinks: parseListInput(otherLinks),
       source,
       ownerUserId: ownerUserId || null,
       tags: parseTagInput(tags),
@@ -258,10 +325,55 @@ export function CustomerEditForm({
             placeholder="example.com.au"
           />
         </Field>
+        <Field label="Website status">
+          <input
+            type="text"
+            maxLength={200}
+            value={websiteStatus}
+            onChange={(e) => setWebsiteStatus(e.target.value)}
+            placeholder="No standalone site found, holding page…"
+          />
+        </Field>
+      </fieldset>
+
+      <fieldset className="form__group">
+        <legend>Social &amp; public profiles</legend>
+        <Field label="Instagram" hint="One handle or URL per line (e.g. @handle or instagram.com/…).">
+          <textarea
+            rows={2}
+            value={instagram}
+            onChange={(e) => setInstagram(e.target.value)}
+            placeholder="https://www.instagram.com/..."
+          />
+        </Field>
+        <Field label="LinkedIn" hint="One profile or company URL per line.">
+          <textarea
+            rows={2}
+            value={linkedin}
+            onChange={(e) => setLinkedin(e.target.value)}
+            placeholder="https://au.linkedin.com/..."
+          />
+        </Field>
+        <Field label="Other public links" hint="ABR, NSW supplier listings, directories — one per line.">
+          <textarea
+            rows={2}
+            value={otherLinks}
+            onChange={(e) => setOtherLinks(e.target.value)}
+          />
+        </Field>
       </fieldset>
 
       <fieldset className="form__group">
         <legend>Relationship</legend>
+        <Field label="Priority">
+          <input
+            type="text"
+            maxLength={60}
+            value={priority}
+            onChange={(e) => setPriority(e.target.value)}
+            placeholder="Major cold lead, High, A, B, Warm…"
+          />
+        </Field>
         <Field label="Source" hint="How they found you, or how you found them.">
           <input
             type="text"

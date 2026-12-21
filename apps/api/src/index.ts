@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import type { AppVariables, Env } from "./env.js";
 import { requestIdMiddleware } from "./middleware/request-id.js";
+import { securityHeadersMiddleware } from "./middleware/security-headers.js";
+import { createRateLimiter } from "./middleware/rate-limit.js";
 import { sessionMiddleware } from "./middleware/session.js";
 import { devSessionPayload, isDevAuthBypass } from "./middleware/dev-auth.js";
 import { tenantMiddleware } from "./middleware/tenant.js";
@@ -19,13 +21,40 @@ import { financeRoutes } from "./modules/finance/routes.js";
 import { taskRoutes } from "./modules/tasks/routes.js";
 import { calendarRoutes } from "./modules/calendar/routes.js";
 import { pageRoutes } from "./modules/pages/routes.js";
+import { getDb, pruneExpiredRateLimits } from "./lib/db.js";
+import { processUnseenMessageNudges } from "./modules/portal/message-nudges.js";
 import { documentRoutes } from "./modules/documents/routes.js";
+import { intelligenceRoutes } from "./modules/intelligence/routes.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
 app.use("*", requestIdMiddleware);
+app.use("*", securityHeadersMiddleware);
 app.use("/api/*", sessionMiddleware);
 app.use("/api/*", tenantMiddleware);
+
+app.use(
+  "/api/auth/*",
+  createRateLimiter({ bucket: "auth", limit: 20, windowSeconds: 60, methods: ["POST"] }),
+);
+app.use(
+  "/api/public/*",
+  createRateLimiter({ bucket: "public", limit: 30, windowSeconds: 60 }),
+);
+app.use(
+  "/api/inbound/*",
+  createRateLimiter({ bucket: "inbound", limit: 20, windowSeconds: 60, methods: ["POST"] }),
+);
+app.use(
+  "/api/intelligence/turn*",
+  createRateLimiter({
+    bucket: "intelligence",
+    limit: 20,
+    windowSeconds: 60,
+    keyBy: "user",
+    methods: ["POST"],
+  }),
+);
 
 // Local dev bypass: tell the SPA's auth client it has a session (see middleware/dev-auth.ts).
 app.get("/api/auth/get-session", async (c, next) => {
@@ -53,6 +82,7 @@ app.route("/api", taskRoutes);
 app.route("/api", calendarRoutes);
 app.route("/api", pageRoutes);
 app.route("/api", documentRoutes);
+app.route("/api", intelligenceRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {
@@ -69,4 +99,17 @@ app.onError((err, c) => {
   return c.json({ error: "internal_error", requestId: c.get("requestId") }, 500);
 });
 
-export default app;
+export { app };
+
+export default {
+  fetch: app.fetch,
+  scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    const db = getDb(env);
+    ctx.waitUntil(
+      Promise.all([
+        processUnseenMessageNudges(env, db),
+        pruneExpiredRateLimits(db),
+      ]),
+    );
+  },
+};

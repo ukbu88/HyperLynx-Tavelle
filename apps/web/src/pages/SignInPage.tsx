@@ -16,8 +16,10 @@ export function SignInPage() {
     () => sanitizeNextPath(params.get("next")) ?? "/app",
     [params],
   );
+  const prefilledEmail = params.get("email") ?? "";
+  const isPortalSignIn = nextPath.startsWith("/portal");
   const [mode, setMode] = useState<Mode>("password");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(prefilledEmail);
   const [password, setPassword] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,8 +77,12 @@ export function SignInPage() {
         </>
       }
     >
-      <h1 className="splash__title">Sign in</h1>
-      <p>Use your password, or get a sign-in link by email.</p>
+      <h1 className="splash__title">{isPortalSignIn ? "Client portal sign in" : "Sign in"}</h1>
+      <p>
+        {isPortalSignIn
+          ? "Sign in with the email and password sent to you, or request a one-click email link."
+          : "Use your password, or get a sign-in link by email."}
+      </p>
 
       <div className="views views--inline" role="group" aria-label="How to sign in">
         <button
@@ -115,6 +121,7 @@ export function SignInPage() {
               autoComplete="current-password"
               required
               minLength={8}
+              autoFocus={Boolean(prefilledEmail)}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />

@@ -6,13 +6,14 @@ import {
   ProjectsCreateInputSchema,
   ProjectsUpdateInputSchema,
 } from "@tavelle/contracts";
-import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
-import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import type { AppVariables, Env } from "../../env.js";
+import { getDb } from "../../lib/db.js";
+import { resolvePublicOrigin } from "../../lib/origin.js";
+import { guardBusiness } from "../../middleware/guards.js";
+import { hasModule } from "../../middleware/tenant.js";
 import { recordActivity } from "../activity/service.js";
 import { createRecurring } from "../finance/service.js";
 import { tellCustomer, type CustomerEvent } from "../portal/notify.js";
-import { getDb } from "../orgs/service.js";
 import { can, type Permission } from "../permissions/can.js";
 import {
   createProject,
@@ -29,27 +30,18 @@ import {
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-type Guard =
-  | { tenant: BusinessTenantContext }
-  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
-
 /** Session + active business + Customers and Projects on + role permission. */
-function guard(
+const guard = (
   c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
   permission: Permission,
-): Guard {
-  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
-  const tenant = requireBusinessTenant(c);
-  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "crm") || !hasModule(tenant, "projects")) {
-    return {
-      status: 403,
-      body: { error: "module_disabled", message: "Projects is turned off for this business." },
-    };
-  }
-  if (!can(tenant.role, permission)) return { status: 403, body: { error: "forbidden" } };
-  return { tenant };
-}
+) =>
+  guardBusiness(c, {
+    permission,
+    modules: [
+      { key: "crm", message: "Projects is turned off for this business." },
+      { key: "projects", message: "Projects is turned off for this business." },
+    ],
+  });
 
 /** Domain op: projects.list — all of the business's projects, or one customer's with ?customerId= */
 projectRoutes.get("/projects", async (c) => {
@@ -184,7 +176,7 @@ projectRoutes.patch("/projects/:id", async (c) => {
   if (result.project.customerVisible && hasModule(g.tenant, "portal")) {
     const event = projectEvent(result);
     if (event) {
-      const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+      const origin = resolvePublicOrigin(c.env, c.req.url);
       const work = tellCustomer(
         c.env,
         db,
@@ -270,7 +262,7 @@ projectRoutes.post("/projects/:id/finish", async (c) => {
   });
 
   if (result.project.customerVisible && hasModule(g.tenant, "portal")) {
-    const origin = c.req.header("origin") ?? new URL(c.req.url).origin;
+    const origin = resolvePublicOrigin(c.env, c.req.url);
     const work = tellCustomer(
       c.env,
       db,

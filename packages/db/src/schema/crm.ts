@@ -36,6 +36,18 @@ export const clients = sqliteTable(
     ownerUserId: text("owner_user_id").references(() => user.id, { onDelete: "set null" }),
     billingAddress: text("billing_address"),
     businessAddress: text("business_address"),
+    /** Lead priority label (e.g. Major cold lead, High, A, B, Warm, Partner). */
+    priority: text("priority"),
+    /** Verification note for website presence (e.g. No standalone site found). */
+    websiteStatus: text("website_status"),
+    /** JSON array of Instagram URLs / handles. */
+    instagram: text("instagram").notNull().default("[]"),
+    /** JSON array of LinkedIn URLs. */
+    linkedin: text("linkedin").notNull().default("[]"),
+    /** JSON array of extra public links (ABR, directories, extra sites). */
+    otherLinks: text("other_links").notNull().default("[]"),
+    /** Stable import key for idempotent bulk ingestion. */
+    externalId: text("external_id"),
     /** JSON array of short strings. */
     tags: text("tags").notNull().default("[]"),
     /** When a lead said yes and onboarding began. Null for a lead, and for customers from before this existed. */
@@ -55,6 +67,9 @@ export const clients = sqliteTable(
   (table) => [
     index("clients_org_idx").on(table.orgId),
     index("clients_org_business_idx").on(table.orgId, table.businessId),
+    uniqueIndex("clients_external_id_uidx")
+      .on(table.orgId, table.businessId, table.externalId)
+      .where(sql`${table.externalId} IS NOT NULL`),
   ],
 );
 

@@ -250,6 +250,11 @@ export function CustomerDetailPage() {
                 Lock in
               </button>
             )}
+            {hasPortal && (
+              <Link className="btn btn--ghost" to={`/portal?preview=${customer.id}`}>
+                Preview portal
+              </Link>
+            )}
             <button type="button" className="btn btn--ghost" onClick={() => setEditing(true)}>
               Edit customer
             </button>
@@ -261,20 +266,28 @@ export function CustomerDetailPage() {
 
       <div className="record">
         <aside className="record__rail" aria-label={`About ${customer.name}`}>
-          <CustomerFacts
-            customer={customer}
-            ownerName={ownerName}
-            onEdit={() => setEditing(true)}
-          />
           <PrimaryContactCard
             contacts={contacts}
             error={contactsError}
             onOpenContacts={() => setParams({ tab: "contacts" }, { replace: true })}
           />
           {activeBusiness.modules.includes("tasks") && <CustomerTasksCard customerId={customer.id} refresh={currentTab ?? "notes"} />}
-          {activeBusiness.modules.includes("calendar") && <CustomerMeetingsCard customerId={customer.id} />}
-          {activeBusiness.modules.includes("pages") && <LinkedPages customerId={customer.id} />}
-          {showMoney && <CustomerMoneyCard customerId={customer.id} />}
+          <details className="rail-more">
+            <summary className="rail-more__toggle">
+              <span>More details</span>
+              <Icon name="chevronDown" className="rail-more__chev" />
+            </summary>
+            <div className="rail-more__body">
+              <CustomerFacts
+                customer={customer}
+                ownerName={ownerName}
+                onEdit={() => setEditing(true)}
+              />
+              {activeBusiness.modules.includes("calendar") && <CustomerMeetingsCard customerId={customer.id} />}
+              {activeBusiness.modules.includes("pages") && <LinkedPages customerId={customer.id} />}
+              {showMoney && <CustomerMoneyCard customerId={customer.id} />}
+            </div>
+          </details>
         </aside>
 
         <div className="record__main">
@@ -567,7 +580,6 @@ function ContactsTab({
   return (
     <div className="stack">
       <div className="section-bar">
-        <p className="section-bar__text">People at {customerName} you deal with.</p>
         <button type="button" className="btn btn--primary" onClick={() => setAdding(true)}>
           <Icon name="plus" />
           Add contact

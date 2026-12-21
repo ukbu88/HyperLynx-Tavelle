@@ -1,11 +1,10 @@
 import { Hono } from "hono";
 import { DocumentOps, DocumentSchema, DocumentViewSchema } from "@tavelle/contracts";
-import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
-import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import type { AppVariables, Env } from "../../env.js";
+import { getDb } from "../../lib/db.js";
+import { guardBusiness } from "../../middleware/guards.js";
 import { recordActivity } from "../activity/service.js";
-import { getDb } from "../orgs/service.js";
-import { can, type Permission } from "../permissions/can.js";
+import type { Permission } from "../permissions/can.js";
 import { downloadResponse, previewResponse } from "../portal/onboarding.js";
 import {
   getLibraryFile,
@@ -17,23 +16,14 @@ import {
 
 export const documentRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-type Guard =
-  | { tenant: BusinessTenantContext }
-  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
-
-function guard(
+const guard = (
   c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
   permission: Permission,
-): Guard {
-  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
-  const tenant = requireBusinessTenant(c);
-  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "documents")) {
-    return { status: 403, body: { error: "module_disabled", message: "Documents is turned off for this business." } };
-  }
-  if (!can(tenant.role, permission)) return { status: 403, body: { error: "forbidden" } };
-  return { tenant };
-}
+) =>
+  guardBusiness(c, {
+    permission,
+    modules: [{ key: "documents", message: "Documents is turned off for this business." }],
+  });
 
 /**
  * Domain op: documents.list — customers' files and the library together.

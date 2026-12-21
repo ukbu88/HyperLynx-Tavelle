@@ -83,6 +83,7 @@ export const OpportunitySchema = z.object({
   id: z.string(),
   clientId: z.string(),
   customerName: z.string(),
+  customerPriority: z.string().nullable().optional().default(null),
   pipelineId: z.string(),
   stageId: z.string(),
   title: z.string(),

@@ -31,7 +31,7 @@ import {
   updatePage,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { longDay } from "./CalendarPages";
+import { longDay } from "../lib/dates";
 import { KIND_LABEL, NewPageMenu, updatedLabel } from "./PagesPages";
 import { ConfirmDialog, Icon } from "./ui";
 
@@ -118,76 +118,95 @@ function Toolbar({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
-  const tools: Array<{ label: string; title: string; active: boolean; run: () => void }> = [
-    {
-      label: "Heading",
-      title: "Heading",
-      active: editor.isActive("heading", { level: 2 }),
-      run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
-    },
-    {
-      label: "Subheading",
-      title: "Subheading",
-      active: editor.isActive("heading", { level: 3 }),
-      run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
-    },
-    { label: "Bold", title: "Bold (⌘B)", active: editor.isActive("bold"), run: () => editor.chain().focus().toggleBold().run() },
-    {
-      label: "Italic",
-      title: "Italic (⌘I)",
-      active: editor.isActive("italic"),
-      run: () => editor.chain().focus().toggleItalic().run(),
-    },
-    {
-      label: "List",
-      title: "Bulleted list",
-      active: editor.isActive("bulletList"),
-      run: () => editor.chain().focus().toggleBulletList().run(),
-    },
-    {
-      label: "Numbered",
-      title: "Numbered list",
-      active: editor.isActive("orderedList"),
-      run: () => editor.chain().focus().toggleOrderedList().run(),
-    },
-    {
-      label: "Checklist",
-      title: "Checklist",
-      active: editor.isActive("taskList"),
-      run: () => editor.chain().focus().toggleTaskList().run(),
-    },
-    {
-      label: "Quote",
-      title: "Quote",
-      active: editor.isActive("blockquote"),
-      run: () => editor.chain().focus().toggleBlockquote().run(),
-    },
+  const groups: Array<Array<{ label: string; title: string; active: boolean; style?: "bold" | "italic"; run: () => void }>> = [
+    [
+      {
+        label: "H2",
+        title: "Heading",
+        active: editor.isActive("heading", { level: 2 }),
+        run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
+      },
+      {
+        label: "H3",
+        title: "Subheading",
+        active: editor.isActive("heading", { level: 3 }),
+        run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
+      },
+    ],
+    [
+      {
+        label: "B",
+        title: "Bold (⌘B)",
+        active: editor.isActive("bold"),
+        style: "bold",
+        run: () => editor.chain().focus().toggleBold().run(),
+      },
+      {
+        label: "I",
+        title: "Italic (⌘I)",
+        active: editor.isActive("italic"),
+        style: "italic",
+        run: () => editor.chain().focus().toggleItalic().run(),
+      },
+    ],
+    [
+      {
+        label: "Bullets",
+        title: "Bulleted list",
+        active: editor.isActive("bulletList"),
+        run: () => editor.chain().focus().toggleBulletList().run(),
+      },
+      {
+        label: "1. List",
+        title: "Numbered list",
+        active: editor.isActive("orderedList"),
+        run: () => editor.chain().focus().toggleOrderedList().run(),
+      },
+      {
+        label: "Checklist",
+        title: "Checklist",
+        active: editor.isActive("taskList"),
+        run: () => editor.chain().focus().toggleTaskList().run(),
+      },
+      {
+        label: "Quote",
+        title: "Quote",
+        active: editor.isActive("blockquote"),
+        run: () => editor.chain().focus().toggleBlockquote().run(),
+      },
+    ],
   ];
 
   return (
     <div className="ptools" role="toolbar" aria-label="Formatting">
-      {tools.map((t) => (
-        <button
-          key={t.label}
-          type="button"
-          title={t.title}
-          aria-pressed={t.active}
-          className={t.active ? "ptools__btn ptools__btn--on" : "ptools__btn"}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={t.run}
-        >
-          {t.label}
-        </button>
+      {groups.map((group, gi) => (
+        <span key={gi} className="ptools__group">
+          {group.map((t) => (
+            <button
+              key={t.label}
+              type="button"
+              title={t.title}
+              aria-pressed={t.active}
+              className={`ptools__btn${t.active ? " ptools__btn--on" : ""}${t.style ? ` ptools__btn--${t.style}` : ""}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={t.run}
+            >
+              {t.label}
+            </button>
+          ))}
+        </span>
       ))}
-      <button
-        type="button"
-        title="Mention a customer, project or task"
-        className="ptools__btn"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => editor.chain().focus().insertContent(" @").run()}
-      >
-        @ Mention
-      </button>
+      <span className="ptools__group ptools__group--end">
+        <button
+          type="button"
+          title="Mention a customer, project or task"
+          className="ptools__btn"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => editor.chain().focus().insertContent(" @").run()}
+        >
+          @ Mention
+        </button>
+      </span>
     </div>
   );
 }
@@ -513,11 +532,16 @@ function PageDoc({ initial }: { initial: Page }) {
   return (
     <article className="pdoc">
       <nav className="crumbs pdoc__crumbs" aria-label="Breadcrumb">
-        <Link to="/app/pages">Pages</Link>
+        <Link to="/app/pages" className="pdoc__back">
+          <Icon name="chevronLeft" />
+          Pages
+        </Link>
         {page.parentId && (
           <>
             <span aria-hidden="true">/</span>
-            <Link to={`/app/pages/${page.parentId}`}>{page.parentTitle || UNTITLED}</Link>
+            <Link to={`/app/pages/${page.parentId}`} className="pdoc__crumb-link">
+              {page.parentTitle || UNTITLED}
+            </Link>
           </>
         )}
         <span className="pdoc__status" role="status" aria-live="polite">
@@ -530,160 +554,162 @@ function PageDoc({ initial }: { initial: Page }) {
         </span>
       </nav>
 
-      <textarea
-        className="pdoc__title"
-        rows={1}
-        maxLength={200}
-        value={title}
-        placeholder={UNTITLED}
-        aria-label="Title"
-        onChange={(e) => {
-          setTitle(e.target.value);
-          queue({ title: e.target.value });
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            editor?.commands.focus("start");
-          }
-        }}
-        ref={(el) => {
-          if (el) {
-            el.style.height = "auto";
-            el.style.height = `${el.scrollHeight}px`;
-          }
-        }}
-      />
-
-      <div className="pdoc__facts">
-        <label className="pfact">
-          <span className="pfact__label">Kind</span>
-          <select value={page.kind} disabled={busy} onChange={(e) => void setDetail({ kind: e.target.value as PageKind })}>
-            {PAGE_KINDS.map((k) => (
-              <option key={k.key} value={k.key}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {hasCustomers && (
-          <label className="pfact">
-            <span className="pfact__label">Customer</span>
-            <select
-              value={page.clientId ?? ""}
-              disabled={busy}
-              onChange={(e) => void setDetail({ customerId: e.target.value || null, projectId: null })}
-            >
-              <option value="">None</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-              {page.clientId && !customers.some((c) => c.id === page.clientId) && (
-                <option value={page.clientId}>{page.customerName ?? "This customer"}</option>
-              )}
-            </select>
-          </label>
-        )}
-        {hasProjects && (
-          <label className="pfact">
-            <span className="pfact__label">Project</span>
-            <select
-              value={page.projectId ?? ""}
-              disabled={busy}
-              onChange={(e) => void setDetail({ projectId: e.target.value || null })}
-            >
-              <option value="">None</option>
-              {theirProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-              {page.projectId && !theirProjects.some((p) => p.id === page.projectId) && (
-                <option value={page.projectId}>{page.projectName ?? "This project"}</option>
-              )}
-            </select>
-          </label>
-        )}
-        {page.event && (
-          <Link className="pfact pfact--link" to={`/app/calendar?month=${page.event.day.slice(0, 7)}&event=${page.event.id}`}>
-            <span className="pfact__label">Meeting</span>
-            <span>
-              {longDay(page.event.day)}
-              {page.event.startTime ? `, ${clockLabel(page.event.startTime)}` : ""}
-            </span>
-          </Link>
-        )}
-      </div>
-
-      {editor && <Toolbar editor={editor} />}
-
-      <div className="pdoc__editor" onClick={onBodyClick}>
-        <EditorContent
-          editor={editor}
+      <div className="pdoc__sheet">
+        <textarea
+          className="pdoc__title"
+          rows={1}
+          maxLength={200}
+          value={title}
+          placeholder={UNTITLED}
+          aria-label="Title"
+          onChange={(e) => {
+            setTitle(e.target.value);
+            queue({ title: e.target.value });
+          }}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && follow(e.target as HTMLElement)) e.preventDefault();
+            if (e.key === "Enter") {
+              e.preventDefault();
+              editor?.commands.focus("start");
+            }
+          }}
+          ref={(el) => {
+            if (el) {
+              el.style.height = "auto";
+              el.style.height = `${el.scrollHeight}px`;
+            }
           }}
         />
-      </div>
-      {suggest && <MentionMenu state={suggest} onPick={(item) => suggest.command(item)} />}
 
-      {hasTasks && openToMake > 0 && (
-        <div className="pdoc__make">
-          <p>
-            {openToMake === 1 ? "1 checklist item isn’t a task yet." : `${openToMake} checklist items aren’t tasks yet.`}{" "}
-            As tasks they get a due date, someone to do them, and a place on the calendar. Ticking one here
-            ticks the task.
-          </p>
-          <button type="button" className="btn btn--ghost btn--sm" disabled={making} onClick={() => void makeTasks()}>
-            <Icon name="tasks" />
-            {making ? "Making tasks…" : openToMake === 1 ? "Make it a task" : `Make ${openToMake} tasks`}
-          </button>
+        <div className="pdoc__facts">
+          <label className="pfact">
+            <span className="pfact__label">Kind</span>
+            <select value={page.kind} disabled={busy} onChange={(e) => void setDetail({ kind: e.target.value as PageKind })}>
+              {PAGE_KINDS.map((k) => (
+                <option key={k.key} value={k.key}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {hasCustomers && (
+            <label className="pfact">
+              <span className="pfact__label">Customer</span>
+              <select
+                value={page.clientId ?? ""}
+                disabled={busy}
+                onChange={(e) => void setDetail({ customerId: e.target.value || null, projectId: null })}
+              >
+                <option value="">None</option>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+                {page.clientId && !customers.some((c) => c.id === page.clientId) && (
+                  <option value={page.clientId}>{page.customerName ?? "This customer"}</option>
+                )}
+              </select>
+            </label>
+          )}
+          {hasProjects && (
+            <label className="pfact">
+              <span className="pfact__label">Project</span>
+              <select
+                value={page.projectId ?? ""}
+                disabled={busy}
+                onChange={(e) => void setDetail({ projectId: e.target.value || null })}
+              >
+                <option value="">None</option>
+                {theirProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+                {page.projectId && !theirProjects.some((p) => p.id === page.projectId) && (
+                  <option value={page.projectId}>{page.projectName ?? "This project"}</option>
+                )}
+              </select>
+            </label>
+          )}
+          {page.event && (
+            <Link className="pfact pfact--link" to={`/app/calendar?month=${page.event.day.slice(0, 7)}&event=${page.event.id}`}>
+              <span className="pfact__label">Meeting</span>
+              <span className="pfact__val">
+                {longDay(page.event.day)}
+                {page.event.startTime ? `, ${clockLabel(page.event.startTime)}` : ""}
+              </span>
+            </Link>
+          )}
         </div>
-      )}
 
-      <section className="pdoc__children" aria-labelledby="pdoc-children">
-        <div className="pdoc__children-head">
-          <h2 id="pdoc-children" className="pdoc__children-title">
-            Pages inside this one
-          </h2>
-          <NewPageMenu
-            kinds={["note"]}
-            parentId={page.id}
-            customerId={page.clientId ?? undefined}
-            projectId={page.projectId ?? undefined}
-            label="Add a page"
-            className="link-btn link-btn--sm"
-            icon={false}
+        {editor && <Toolbar editor={editor} />}
+
+        <div className="pdoc__editor" onClick={onBodyClick}>
+          <EditorContent
+            editor={editor}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && follow(e.target as HTMLElement)) e.preventDefault();
+            }}
           />
         </div>
-        {page.children.length === 0 ? (
-          <p className="dash__none">None yet.</p>
-        ) : (
-          <ul className="pdoc__child-list">
-            {page.children.map((c) => (
-              <li key={c.id}>
-                <Link to={`/app/pages/${c.id}`} className="pdoc__child">
-                  <Icon name="page" />
-                  <span>{c.title || UNTITLED}</span>
-                  <span className="pdoc__child-kind">{KIND_LABEL[c.kind]}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        {suggest && <MentionMenu state={suggest} onPick={(item) => suggest.command(item)} />}
 
-      <footer className="pdoc__foot">
-        <span>
-          Last changed {updatedLabel(page.updatedAt)}
-          {page.updatedByName ? ` by ${page.updatedByName}` : ""}
-        </span>
-        <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => setArchiving(true)}>
-          Archive page
-        </button>
-      </footer>
+        {hasTasks && openToMake > 0 && (
+          <div className="pdoc__make">
+            <p>
+              {openToMake === 1 ? "1 checklist item isn’t a task yet." : `${openToMake} checklist items aren’t tasks yet.`}{" "}
+              As tasks they get a due date, someone to do them, and a place on the calendar. Ticking one here
+              ticks the task.
+            </p>
+            <button type="button" className="btn btn--ghost btn--sm" disabled={making} onClick={() => void makeTasks()}>
+              <Icon name="tasks" />
+              {making ? "Making tasks…" : openToMake === 1 ? "Make it a task" : `Make ${openToMake} tasks`}
+            </button>
+          </div>
+        )}
+
+        <section className="pdoc__children" aria-labelledby="pdoc-children">
+          <div className="pdoc__children-head">
+            <h2 id="pdoc-children" className="pdoc__children-title">
+              Pages inside this one
+            </h2>
+            <NewPageMenu
+              kinds={["note"]}
+              parentId={page.id}
+              customerId={page.clientId ?? undefined}
+              projectId={page.projectId ?? undefined}
+              label="Add sub-page"
+              className="btn btn--ghost btn--sm"
+              icon
+            />
+          </div>
+          {page.children.length === 0 ? (
+            <p className="dash__none">No sub-pages yet.</p>
+          ) : (
+            <ul className="pdoc__child-list">
+              {page.children.map((c) => (
+                <li key={c.id}>
+                  <Link to={`/app/pages/${c.id}`} className="pdoc__child">
+                    <Icon name="page" />
+                    <span>{c.title || UNTITLED}</span>
+                    <span className="pdoc__child-kind">{KIND_LABEL[c.kind]}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <footer className="pdoc__foot">
+          <span>
+            Last changed {updatedLabel(page.updatedAt)}
+            {page.updatedByName ? ` by ${page.updatedByName}` : ""}
+          </span>
+          <button type="button" className="btn btn--danger-ghost btn--sm" onClick={() => setArchiving(true)}>
+            Archive page
+          </button>
+        </footer>
+      </div>
 
       <ConfirmDialog
         open={archiving}

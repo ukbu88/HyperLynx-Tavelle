@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   DEFAULT_PROJECT_STAGES,
   MAX_PROJECT_STAGES,
+  parseAudInput,
   projectProgress,
   stageStates,
   type Customer,
@@ -19,7 +20,8 @@ import {
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
 import { ProjectEndingSummary, ProjectFinishForm } from "./ProjectFinish";
-import { formatDay, todayIso } from "./SalesPages";
+import { formatDay, todayIso } from "../lib/dates";
+import { StageTrack } from "../components/StageTrack";
 import { LinkedPages } from "./PagesPages";
 import { ProjectFiles } from "./DocumentsPages";
 import {
@@ -84,36 +86,7 @@ function StatusTag({ status }: { status: ProjectStatus }) {
  * Where a project is up to: one segment per stage. Used on the staff side and
  * in the customer's portal, so both read the same way.
  */
-export function StageTrack({
-  stages,
-}: {
-  stages: ReadonlyArray<{ name: string; state: StageState }>;
-}) {
-  const done = stages.filter((s) => s.state === "done").length;
-  const current = stages.findIndex((s) => s.state === "current");
-  const summary =
-    current === -1
-      ? stages.length > 0 && done === stages.length
-        ? "All stages finished"
-        : "Not started"
-      : `Stage ${current + 1} of ${stages.length}: ${stages[current]!.name}`;
-  return (
-    <div className="track">
-      <p className="track__summary">{summary}</p>
-      <ol className="track__stages" aria-label="Stages">
-        {stages.map((s, i) => (
-          <li key={i} className={`track__stage track__stage--${s.state}`}>
-            <span className="track__bar" aria-hidden="true" />
-            <span className="track__name">{s.name}</span>
-            <span className="visually-hidden">
-              {s.state === "done" ? " (finished)" : s.state === "current" ? " (in progress)" : " (to come)"}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
+export { StageTrack };
 
 /* ——— Projects page: every project in the business ——— */
 
@@ -170,7 +143,6 @@ export function ProjectsPage() {
     <>
       <PageHeader
         title="Projects"
-        description={`Work ${activeBusiness.name} is delivering, and where each one is up to.`}
         actions={
           <button
             type="button"
@@ -257,7 +229,7 @@ export function ProjectsPage() {
                 {rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map((p) => {
                   const progress = projectProgress(p.stages, p.currentStageId, p.status);
                   return (
-                    <tr key={p.id} className="table__row">
+                    <tr key={p.id} className="table__row" data-intel-focus={`project:${p.id}`}>
                       <th scope="row">
                         <button
                           type="button"
@@ -356,7 +328,6 @@ export function CustomerProjectsSection({
   return (
     <div className="stack">
       <div className="section-bar">
-        <p className="section-bar__text">What you’re delivering for {customerName}.</p>
         <button
           type="button"
           className="btn btn--primary"
@@ -397,7 +368,7 @@ export function CustomerProjectsSection({
       {projects?.map((p) => {
         const states = stageStates(p.stages, p.currentStageId, p.status);
         return (
-          <section key={p.id} className="frame" aria-label={p.name}>
+          <section key={p.id} className="frame" aria-label={p.name} data-intel-focus={`project:${p.id}`}>
             <div className="frame__head">
               <h3 className="frame__title">{p.name}</h3>
               <span className="projectcard__meta">
@@ -498,6 +469,8 @@ function ProjectPanel({
       : DEFAULT_PROJECT_STAGES.map((n, i) => ({ key: `default-${i}`, name: n })),
   );
   const [busy, setBusy] = useState<string | null>(null);
+  const [agreed, setAgreed] = useState("");
+  const [deposit, setDeposit] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -539,8 +512,20 @@ function ProjectPanel({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    setBusy("save");
     setError(null);
+    let agreedCents: number | null = null;
+    let depositCents: number | null = null;
+    if (!existing && agreed.trim()) {
+      const parsed = parseAudInput(agreed);
+      if (parsed === null) return setError("Enter the agreed price as a number, such as 3500.");
+      agreedCents = parsed;
+    }
+    if (!existing && deposit.trim()) {
+      const parsed = parseAudInput(deposit);
+      if (parsed === null) return setError("Enter the deposit as a number, such as 1750.");
+      depositCents = parsed;
+    }
+    setBusy("save");
     const fields = {
       name: name.trim(),
       summary: summary.trim() || null,
@@ -556,6 +541,8 @@ function ProjectPanel({
           ...fields,
           customerId,
           stages: stages.map((s) => s.name.trim()),
+          agreedCents,
+          depositCents,
         });
     setBusy(null);
     if (!res.ok) return setError(`The project wasn’t ${existing ? "saved" : "started"}. ${res.error}`);
@@ -719,6 +706,32 @@ function ProjectPanel({
         <Field label="Due date" hint="Optional.">
           <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
         </Field>
+        {!existing && (
+          <div className="form__pair">
+            <Field label="Agreed price ($)" hint="Optional. Used to track the final balance at handover.">
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                className="num"
+                value={agreed}
+                onChange={(e) => setAgreed(e.target.value)}
+                placeholder="3500"
+              />
+            </Field>
+            <Field label="Deposit ($)" hint="Optional.">
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                className="num"
+                value={deposit}
+                onChange={(e) => setDeposit(e.target.value)}
+                placeholder="1750"
+              />
+            </Field>
+          </div>
+        )}
         <label className="check">
           <input
             type="checkbox"

@@ -9,32 +9,28 @@ import {
 import { Link, useParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
-  NO_PAYMENT_DETAILS,
-  PORTAL_SECTIONS,
   type BusinessKind,
-  type PaymentDetails,
   MAX_STAGES,
   type OnboardingTemplate,
   type OrgOverview,
   type Pipeline,
-  type PortalSettings,
 } from "@tavelle/contracts";
 import {
   configureBusinessModules,
   createOrg,
   getOrgOverview,
   createPipeline,
-  getPortalSettings,
   listPipelines,
   listTemplates,
   removeTemplate,
-  savePortalSettings,
   seedDemoOrgs,
   seedHyperlynx,
   updateBusiness,
   updatePipeline,
 } from "../lib/api";
 import { useOrgWorkspace, useWorkspace } from "./AppLayout";
+import { LeadWebhookSection } from "./LeadWebhookSection";
+import { PortalSettingsSection } from "./PortalSettingsSection";
 import {
   ConfirmDialog,
   Field,
@@ -134,11 +130,6 @@ function BusinessSettings({
       <PageHeader
         title={scope === "org" ? business.name : "Settings"}
         crumbs={crumbs}
-        description={
-          scope === "org"
-            ? undefined
-            : `How ${business.name} is set up. People and other businesses are managed under ${orgName}.`
-        }
         meta={
           scope === "org" ? (
             <>
@@ -168,6 +159,9 @@ function BusinessSettings({
               ? [{ id: "pipelines", label: "Pipelines" }]
               : []),
             ...(scope === "business" ? [{ id: "templates", label: "Onboarding templates" }] : []),
+            ...(scope === "business" && canManage && business.modules.includes("crm")
+              ? [{ id: "lead-webhook", label: "Lead capture" }]
+              : []),
             ...(canManage ? [{ id: "archive", label: archived ? "Restore" : "Archive" }] : []),
           ]}
         />
@@ -189,12 +183,23 @@ function BusinessSettings({
             onChanged={(modules, message) => afterChange({ ...business, modules }, message)}
           />
           {business.modules.includes("portal") && (
-            <PortalSection business={business} canManage={canManage && !archived} />
+            <PortalSettingsSection
+              business={business}
+              canManage={canManage && !archived}
+              SettingsSection={SettingsSection}
+            />
           )}
           {scope === "business" && business.modules.includes("sales") && (
             <PipelinesSection businessName={business.name} canManage={canManage && !archived} />
           )}
           {scope === "business" && <TemplatesSection businessName={business.name} />}
+          {scope === "business" && business.modules.includes("crm") && (
+            <LeadWebhookSection
+              businessId={business.id}
+              businessName={business.name}
+              canManage={canManage && !archived}
+            />
+          )}
           {canManage && (
             <ArchiveSection
               business={business}
@@ -418,218 +423,6 @@ function FeaturesSection({
           </li>
         ))}
       </ul>
-    </SettingsSection>
-  );
-}
-
-function PortalSection({
-  business,
-  canManage,
-}: {
-  business: OrgBusiness;
-  canManage: boolean;
-}) {
-  const { notify } = useOrgWorkspace();
-  const [settings, setSettings] = useState<PortalSettings | null>(null);
-  const [welcome, setWelcome] = useState("");
-  const [payment, setPayment] = useState<PaymentDetails>(NO_PAYMENT_DETAILS);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const hasBilling = business.modules.includes("financials");
-
-  useEffect(() => {
-    let cancelled = false;
-    void getPortalSettings(business.id).then((res) => {
-      if (cancelled) return;
-      if (res.ok) {
-        setSettings(res.data.settings);
-        setWelcome(res.data.settings.welcome);
-        setPayment(res.data.settings.payment);
-      } else setError(res.error);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [business.id]);
-
-  async function save(next: PortalSettings, key: string, message: string) {
-    setBusy(key);
-    const res = await savePortalSettings(business.id, next);
-    setBusy(null);
-    if (!res.ok) return notify(`Portal settings weren’t saved. ${res.error}`, "error");
-    setSettings(res.data.settings);
-    setWelcome(res.data.settings.welcome);
-    setPayment(res.data.settings.payment);
-    notify(message);
-  }
-
-  return (
-    <SettingsSection
-      id="portal"
-      title="Customer portal"
-      description={`What ${business.name}’s customers see when they sign in. Who can sign in is set on each customer’s record.`}
-    >
-      {error && (
-        <div className="settings__block">
-          <p className="form__error">Portal settings didn’t load. {error}</p>
-        </div>
-      )}
-      {!settings && !error && (
-        <div className="settings__block">
-          <span className="skeleton" style={{ width: "40%" }} />
-        </div>
-      )}
-      {settings && (
-        <>
-          <div className="settings__block">
-            <form
-              className="form form--wide"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void save({ ...settings, welcome: welcome.trim() }, "welcome", "Welcome message saved");
-              }}
-            >
-              <Field
-                label="Welcome message"
-                hint="Shown at the top of the portal. Leave empty for none."
-              >
-                <textarea
-                  rows={3}
-                  maxLength={600}
-                  disabled={!canManage}
-                  value={welcome}
-                  onChange={(e) => setWelcome(e.target.value)}
-                />
-              </Field>
-              {canManage && (
-                <div className="form__actions">
-                  <button
-                    type="submit"
-                    className="btn btn--primary"
-                    disabled={busy === "welcome" || welcome.trim() === settings.welcome}
-                  >
-                    {busy === "welcome" ? "Saving…" : "Save message"}
-                  </button>
-                </div>
-              )}
-            </form>
-          </div>
-
-          {hasBilling && (
-            <>
-              <h3 className="settings__subhead">How customers pay you</h3>
-              <div className="settings__block">
-                <form
-                  className="form form--wide"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void save({ ...settings, payment }, "payment", "Payment details saved");
-                  }}
-                >
-                  <p className="form__note">
-                    Shown on every unpaid invoice in the portal. Fill in a PayID, or a BSB and
-                    account number, or both.
-                  </p>
-                  <Field label="Account name">
-                    <input
-                      type="text"
-                      maxLength={120}
-                      autoComplete="off"
-                      disabled={!canManage}
-                      value={payment.accountName}
-                      onChange={(e) => setPayment({ ...payment, accountName: e.target.value })}
-                    />
-                  </Field>
-                  <div className="form__pair">
-                    <Field label="BSB">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={12}
-                        autoComplete="off"
-                        className="num"
-                        disabled={!canManage}
-                        value={payment.bsb}
-                        onChange={(e) => setPayment({ ...payment, bsb: e.target.value })}
-                      />
-                    </Field>
-                    <Field label="Account number">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={24}
-                        autoComplete="off"
-                        className="num"
-                        disabled={!canManage}
-                        value={payment.accountNumber}
-                        onChange={(e) => setPayment({ ...payment, accountNumber: e.target.value })}
-                      />
-                    </Field>
-                  </div>
-                  <Field label="PayID" hint="An email address, phone number or ABN registered as your PayID.">
-                    <input
-                      type="text"
-                      maxLength={120}
-                      autoComplete="off"
-                      disabled={!canManage}
-                      value={payment.payId}
-                      onChange={(e) => setPayment({ ...payment, payId: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Note" hint="Optional. Anything else they should know when paying.">
-                    <input
-                      type="text"
-                      maxLength={300}
-                      autoComplete="off"
-                      disabled={!canManage}
-                      value={payment.note}
-                      onChange={(e) => setPayment({ ...payment, note: e.target.value })}
-                    />
-                  </Field>
-                  {canManage && (
-                    <div className="form__actions">
-                      <button
-                        type="submit"
-                        className="btn btn--primary"
-                        disabled={
-                          busy === "payment" ||
-                          JSON.stringify(payment) === JSON.stringify(settings.payment)
-                        }
-                      >
-                        {busy === "payment" ? "Saving…" : "Save payment details"}
-                      </button>
-                    </div>
-                  )}
-                </form>
-              </div>
-            </>
-          )}
-
-          <h3 className="settings__subhead">Sections customers can see</h3>
-          <ul className="feature-list">
-            {PORTAL_SECTIONS.map((sec) => (
-              <li key={sec.key} className="feature">
-                <span className="feature__text">
-                  <span className="feature__name">{sec.name}</span>
-                  <span className="feature__desc">{sec.description}</span>
-                </span>
-                <Switch
-                  label={`${sec.name} in ${business.name}’s portal`}
-                  checked={settings.sections[sec.key]}
-                  disabled={!canManage || busy === sec.key}
-                  onChange={(next) =>
-                    void save(
-                      { ...settings, sections: { ...settings.sections, [sec.key]: next } },
-                      sec.key,
-                      `${sec.name} ${next ? "shown to" : "hidden from"} customers`,
-                    )
-                  }
-                />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
     </SettingsSection>
   );
 }
@@ -1088,10 +881,7 @@ export function PlatformPage() {
 
   return (
     <>
-      <PageHeader
-        title="Platform administration"
-        description="Tavelle itself: creating organisations and loading sample data. Separate from any organisation’s own settings."
-      />
+      <PageHeader title="Platform administration" />
       <div className="settings">
         <SettingsNav
           label="Platform sections"

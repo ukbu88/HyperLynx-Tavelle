@@ -11,6 +11,8 @@ import { ProjectHandoverSchema } from "./projects.js";
 export const PortalOps = {
   listAccess: "portal.access.list",
   invite: "portal.access.invite",
+  provision: "portal.access.provision",
+  resetPassword: "portal.access.resetPassword",
   resend: "portal.access.resendInvite",
   setStatus: "portal.access.setStatus",
   remove: "portal.access.remove",
@@ -42,6 +44,33 @@ export const PortalInviteInputSchema = z.object({
   contactId: z.string().min(1),
 });
 export type PortalInviteInput = z.infer<typeof PortalInviteInputSchema>;
+
+/**
+ * Provision an immediately active portal login with a generated (or staff-set)
+ * password. Accepts either an existing `contactId` or inline contact details
+ * (`name` + `email` + optional `phone`) so staff can launch a portal in one step.
+ */
+export const PortalProvisionInputSchema = z
+  .object({
+    contactId: z.string().min(1).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
+    email: z.string().trim().email("Enter a valid email address.").max(160).optional(),
+    phone: z.string().trim().max(40).nullable().optional(),
+    password: z.string().min(8, "Password must be at least 8 characters.").max(128).optional(),
+    sendEmail: z.boolean().default(true),
+    sendSms: z.boolean().default(false),
+  })
+  .refine((v) => Boolean(v.contactId || (v.name && v.email)), {
+    message: "Choose a contact or enter a name and email address.",
+  });
+export type PortalProvisionInput = z.infer<typeof PortalProvisionInputSchema>;
+
+export const PortalResetPasswordInputSchema = z.object({
+  password: z.string().min(8, "Password must be at least 8 characters.").max(128).optional(),
+  sendEmail: z.boolean().default(true),
+  sendSms: z.boolean().default(false),
+});
+export type PortalResetPasswordInput = z.infer<typeof PortalResetPasswordInputSchema>;
 
 export const PortalSetStatusInputSchema = z.object({
   status: z.enum(["active", "suspended"]),
@@ -259,6 +288,115 @@ export type QuoteView = z.infer<typeof QuoteViewSchema>;
 
 const quoteDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-01");
 
+/* ——— Reusable signable agreements (MSA, SOW, service schedules) ——— */
+
+const pngDataUrl = z
+  .string()
+  .max(260_000, "Signature image is too large")
+  .refine((v) => v === "" || /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(v), {
+    message: "Signature must be a PNG image",
+  });
+
+export const AgreementSummaryRowSchema = z.object({
+  topic: z.string().trim().min(1).max(120),
+  terms: z.string().trim().min(1).max(600),
+  clauses: z.string().trim().max(60).default(""),
+});
+export type AgreementSummaryRow = z.infer<typeof AgreementSummaryRowSchema>;
+
+export const AgreementClauseSchema = z.object({
+  number: z.string().trim().max(24).default(""),
+  heading: z.string().trim().max(160).default(""),
+  body: z.string().trim().min(1).max(4000),
+});
+export type AgreementClause = z.infer<typeof AgreementClauseSchema>;
+
+export const AgreementSectionSchema = z.object({
+  number: z.string().trim().max(24).default(""),
+  label: z.string().trim().max(80).default(""),
+  title: z.string().trim().min(1).max(200),
+  clauses: z.array(AgreementClauseSchema).min(1).max(40),
+  callout: z
+    .object({
+      title: z.string().trim().min(1).max(200),
+      body: z.string().trim().min(1).max(2000),
+    })
+    .nullable()
+    .optional(),
+});
+export type AgreementSection = z.infer<typeof AgreementSectionSchema>;
+
+export const AgreementPartySchema = z.object({
+  legalName: z.string().trim().max(200).default(""),
+  tradingName: z.string().trim().max(200).default(""),
+  abn: z.string().trim().max(60).default(""),
+  address: z.string().trim().max(400).default(""),
+  email: z.string().trim().max(200).default(""),
+  phone: z.string().trim().max(60).default(""),
+  signatoryName: z.string().trim().max(200).default(""),
+  signatoryRole: z.string().trim().max(120).default(""),
+  signatureDataUrl: pngDataUrl.default(""),
+});
+export type AgreementParty = z.infer<typeof AgreementPartySchema>;
+
+export const AgreementIssuerSchema = AgreementPartySchema.extend({
+  brandBadge: z.string().trim().max(80).default(""),
+});
+export type AgreementIssuer = z.infer<typeof AgreementIssuerSchema>;
+
+export const NO_AGREEMENT_ISSUER: AgreementIssuer = {
+  legalName: "",
+  tradingName: "",
+  brandBadge: "",
+  abn: "",
+  address: "",
+  email: "",
+  phone: "",
+  signatoryName: "",
+  signatoryRole: "",
+  signatureDataUrl: "",
+};
+
+export const AgreementTemplateSchema = z.object({
+  id: z.string(),
+  code: z.string(),
+  version: z.string(),
+  name: z.string(),
+  subtitle: z.string(),
+  summaryRows: z.array(AgreementSummaryRowSchema),
+  sections: z.array(AgreementSectionSchema),
+  footerNote: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type AgreementTemplate = z.infer<typeof AgreementTemplateSchema>;
+
+export const AgreementTemplateCreateInputSchema = z.object({
+  code: z.string().trim().min(1).max(60),
+  version: z.string().trim().min(1).max(30).default("1.0"),
+  name: z.string().trim().min(1).max(200),
+  subtitle: z.string().trim().max(600).default(""),
+  summaryRows: z.array(AgreementSummaryRowSchema).max(20).default([]),
+  sections: z.array(AgreementSectionSchema).min(1).max(30),
+  footerNote: z.string().trim().max(600).default(""),
+});
+export type AgreementTemplateCreateInput = z.infer<typeof AgreementTemplateCreateInputSchema>;
+
+export const AgreementSnapshotSchema = z.object({
+  ref: z.string(),
+  templateCode: z.string(),
+  templateVersion: z.string(),
+  templateName: z.string(),
+  subtitle: z.string(),
+  summaryRows: z.array(AgreementSummaryRowSchema),
+  sections: z.array(AgreementSectionSchema),
+  footerNote: z.string(),
+  issuer: AgreementIssuerSchema,
+  client: AgreementPartySchema,
+  executedAt: z.string().nullable(),
+});
+export type AgreementSnapshot = z.infer<typeof AgreementSnapshotSchema>;
+
 /** The staff view: includes the evidence kept for a signature. */
 export const SignoffSchema = z.object({
   id: z.string(),
@@ -287,9 +425,52 @@ export const SignoffSchema = z.object({
     startProject: z.boolean(),
     projectId: z.string().nullable(),
   }).nullable(),
+  /** Structured agreements only: template snapshot, party details, and signatures. */
+  agreement: AgreementSnapshotSchema.nullable().optional(),
+  /** Shareable token so leads/prospects can view/accept a quote or sign an agreement without portal login. */
+  publicToken: z.string().nullable().optional(),
   createdAt: z.string(),
 });
 export type Signoff = z.infer<typeof SignoffSchema>;
+
+/** Unauthenticated view of a structured agreement reached via its shareable signing link. */
+export const PublicAgreementSchema = z.object({
+  id: z.string(),
+  businessName: z.string(),
+  customerName: z.string(),
+  title: z.string(),
+  body: z.string().nullable(),
+  file: SignoffFileSchema.nullable(),
+  status: z.enum(["pending", "approved", "changes_requested"]),
+  responseNote: z.string().nullable(),
+  respondedByName: z.string().nullable(),
+  respondedAt: z.string().nullable(),
+  signedName: z.string().nullable(),
+  version: z.number(),
+  agreement: AgreementSnapshotSchema,
+  createdAt: z.string(),
+});
+export type PublicAgreement = z.infer<typeof PublicAgreementSchema>;
+
+/** Unauthenticated view of a single quote reached via its shareable link. */
+export const PublicQuoteSchema = z.object({
+  id: z.string(),
+  businessName: z.string(),
+  customerName: z.string(),
+  title: z.string(),
+  body: z.string().nullable(),
+  linkUrl: z.string().nullable(),
+  file: SignoffFileSchema.nullable(),
+  status: z.enum(["pending", "approved", "changes_requested"]),
+  responseNote: z.string().nullable(),
+  respondedByName: z.string().nullable(),
+  respondedAt: z.string().nullable(),
+  signedName: z.string().nullable(),
+  version: z.number(),
+  quote: QuoteViewSchema,
+  createdAt: z.string(),
+});
+export type PublicQuote = z.infer<typeof PublicQuoteSchema>;
 
 const httpUrl = z
   .string()
@@ -317,11 +498,20 @@ export const SignoffCreateInputSchema = z
     startProject: z.boolean().optional(),
     /** Sending a new version: the one it replaces. It must be answered or withdrawn already. */
     previousId: z.string().min(1).nullable().optional(),
+    /** Send a structured signable agreement from a template (signature kind only). */
+    agreementTemplateId: z.string().min(1).nullable().optional(),
   })
-  .refine((v) => v.kind !== "signature" || Boolean(v.body) || Boolean(v.fileId), {
-    message: "A signature needs something to sign: attach a file or write the terms.",
-    path: ["body"],
-  })
+  .refine(
+    (v) =>
+      v.kind !== "signature" ||
+      Boolean(v.body) ||
+      Boolean(v.fileId) ||
+      Boolean(v.agreementTemplateId),
+    {
+      message: "A signature needs something to sign: pick a template, attach a file, or write the terms.",
+      path: ["body"],
+    },
+  )
   .refine((v) => v.kind !== "quote" || Boolean(v.items && v.items.length > 0), {
     message: "A quote needs at least one line with a price.",
     path: ["items"],
@@ -338,6 +528,9 @@ export const SignoffRespondInputSchema = z.object({
   /** Signatures only: the signer's full name as typed, and their explicit agreement. */
   signedName: z.string().trim().max(200).optional(),
   agree: z.boolean().optional(),
+  /** Structured agreements: client business details & drawn signature captured during signing. */
+  clientDetails: AgreementPartySchema.partial().optional(),
+  signatureDataUrl: pngDataUrl.optional(),
 });
 export type SignoffRespondInput = z.infer<typeof SignoffRespondInputSchema>;
 
@@ -415,6 +608,8 @@ export const PortalSettingsSchema = z.object({
       terms: z.string().trim().max(3600).default(""),
     })
     .default({ title: "", terms: "" }),
+  /** Business legal details and saved signature stamped onto executed agreements. */
+  issuer: AgreementIssuerSchema.default(NO_AGREEMENT_ISSUER),
 });
 export type PortalSettings = z.infer<typeof PortalSettingsSchema>;
 
@@ -487,6 +682,8 @@ export const PortalHomeSchema = z.object({
         replaced: z.boolean(),
         /** Quotes only. Nothing about the opportunity or project behind it. */
         quote: QuoteViewSchema.nullable(),
+        /** Structured agreements: clauses, party details, and drawn signatures. */
+        agreement: AgreementSnapshotSchema.nullable().optional(),
         createdAt: z.string(),
       }),
     )

@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -15,7 +17,11 @@ import {
   useNavigate,
   useOutletContext,
 } from "react-router-dom";
-import type { MeResponse } from "@tavelle/contracts";
+import type { IntelligenceUiAction, MeResponse, UiContextSnapshot } from "@tavelle/contracts";
+
+const IntelligenceDrawer = lazy(() =>
+  import("./IntelligenceDrawer").then((m) => ({ default: m.IntelligenceDrawer })),
+);
 import { authClient } from "../lib/auth-client";
 import {
   fetchMe,
@@ -27,6 +33,7 @@ import {
 import { useAmbient } from "../shell/Ambient";
 import { Splash } from "../shell/Splash";
 import { PageArrive } from "../shell/PageArrive";
+import { focusElementByRecord, StagedDraftSlideOver } from "./IntelligenceStage";
 import { Icon, monogram, type IconName } from "./ui";
 import "./app.css";
 
@@ -148,11 +155,33 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
 
 type Toast = { id: number; message: string; tone: "ok" | "error" };
 
+function isDesktopViewport() {
+  return typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
+}
+
+function readDockedPref(businessId: string): boolean {
+  try {
+    return window.localStorage.getItem(`tavelle:intel:docked:${businessId}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeDockedPref(businessId: string, open: boolean) {
+  try {
+    window.localStorage.setItem(`tavelle:intel:docked:${businessId}`, open ? "1" : "0");
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
 export function AppLayout() {
   const { data: session, isPending } = authClient.useSession();
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [intelOpen, setIntelOpen] = useState(false);
+  const [intelMounted, setIntelMounted] = useState(false);
   // One menu in the bar is open at a time: the workspace switcher, New, or the account.
   const [menu, setMenu] = useState<"switcher" | "new" | "account" | null>(null);
   const switcherOpen = menu === "switcher";
@@ -160,6 +189,18 @@ export function AppLayout() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [isCustomer, setIsCustomer] = useState(false);
+  const [focusedRecord, setFocusedRecord] = useState<string | null>(null);
+  const focusCleanupRef = useRef<(() => void) | null>(null);
+  const [stagedDraft, setStagedDraft] = useState<Extract<
+    IntelligenceUiAction,
+    { type: "stage_draft" }
+  > | null>(null);
+
+  useEffect(() => {
+    return () => {
+      focusCleanupRef.current?.();
+    };
+  }, []);
   const hasNoOrg = me !== null && me.memberships.length === 0;
 
   // Someone with no organisation may be a customer: their place is the portal.
@@ -211,6 +252,25 @@ export function AppLayout() {
     setMenu(null);
   }, [location.pathname, location.search]);
 
+  // ⌘K / Ctrl+K opens or closes Tavelle Intelligence anywhere in the workspace.
+  useEffect(() => {
+    function onShortcut(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIntelOpen((v) => {
+          const next = !v;
+          if (next) setIntelMounted(true);
+          if (me?.activeBusinessId && isDesktopViewport()) {
+            writeDockedPref(me.activeBusinessId, next);
+          }
+          return next;
+        });
+      }
+    }
+    document.addEventListener("keydown", onShortcut);
+    return () => document.removeEventListener("keydown", onShortcut);
+  }, [me?.activeBusinessId]);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), toast.tone === "error" ? 6000 : 3200);
@@ -245,6 +305,32 @@ export function AppLayout() {
     () => me?.businesses.find((b) => b.id === me.activeBusinessId) ?? null,
     [me],
   );
+  const activeBusinessId = activeBusiness?.id ?? null;
+
+  const updateIntelOpen = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      setIntelOpen((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        if (resolved) setIntelMounted(true);
+        if (activeBusinessId && isDesktopViewport()) {
+          writeDockedPref(activeBusinessId, resolved);
+        }
+        return resolved;
+      });
+    },
+    [activeBusinessId],
+  );
+
+  // Restore desktop docked sidecar state when the active business loads or switches.
+  useEffect(() => {
+    if (!activeBusinessId) {
+      setIntelOpen(false);
+      return;
+    }
+    const shouldDock = isDesktopViewport() && readDockedPref(activeBusinessId);
+    setIntelOpen(shouldDock);
+    if (shouldDock) setIntelMounted(true);
+  }, [activeBusinessId]);
 
   if (isPending) return <Splash>Loading your workspace…</Splash>;
   if (!session?.user) return <Navigate to="/sign-in" replace />;
@@ -399,7 +485,7 @@ export function AppLayout() {
   const initials = monogram(me.user.name || me.user.email);
 
   return (
-    <div className="app" data-env={env}>
+    <div className={activeBusiness && intelOpen ? "app app--intel" : "app"} data-env={env}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -535,6 +621,24 @@ export function AppLayout() {
           </nav>
 
           <div className="appbar__end">
+            {activeBusiness && (
+              <button
+                type="button"
+                className={
+                  intelOpen
+                    ? "btn btn--ghost appbar__ask appbar__ask--active"
+                    : "btn btn--ghost appbar__ask"
+                }
+                aria-label="Toggle Tavelle Intelligence (⌘K)"
+                aria-pressed={intelOpen}
+                title="Tavelle Intelligence (⌘K)"
+                onClick={() => updateIntelOpen((v) => !v)}
+              >
+                <Icon name="spark" />
+                <span className="appbar__ask-label">Ask</span>
+                <kbd className="appbar__kbd">⌘K</kbd>
+              </button>
+            )}
             {newItems.length > 0 && (
               <div className="barmenu" data-menu>
                 <button
@@ -585,6 +689,20 @@ export function AppLayout() {
                   <p className="barmenu__who" title={me.user.email}>
                     {me.user.email}
                   </p>
+                  {activeBusiness?.modules.includes("portal") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="switcher__item"
+                      onClick={() => {
+                        setMenu(null);
+                        navigate("/portal");
+                      }}
+                    >
+                      <Icon name="customers" />
+                      <span className="switcher__item-name">Client portal preview</span>
+                    </button>
+                  )}
                   {me.isPlatformAdmin && env !== "platform" && (
                     <button
                       type="button"
@@ -674,6 +792,12 @@ export function AppLayout() {
           ))}
         </nav>
 
+        {activeBusiness?.modules.includes("portal") && (
+          <Link className="sidenav__link drawer__platform" to="/portal">
+            <Icon name="customers" />
+            Client portal preview
+          </Link>
+        )}
         {me.isPlatformAdmin && env !== "platform" && (
           <Link className="sidenav__link drawer__platform" to="/app/platform">
             <Icon name="shield" />
@@ -703,14 +827,122 @@ export function AppLayout() {
         </div>
       </aside>
 
+      {/* Mobile browser quick nav: sits cleanly under the top bar so iOS Safari's bottom search bar never covers buttons. */}
+      {nav.length > 0 && (
+        <nav className="mnav" aria-label="Workspace sections">
+          {nav.slice(0, 4).map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                isActive ? "mnav__item mnav__item--active" : "mnav__item"
+              }
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+          {nav.length > 4 && (
+            <button
+              type="button"
+              className={navOpen ? "mnav__item mnav__item--active" : "mnav__item"}
+              aria-expanded={navOpen}
+              aria-controls="app-drawer"
+              onClick={() => setNavOpen((v) => !v)}
+            >
+              <Icon name="menu" />
+              <span>More</span>
+            </button>
+          )}
+        </nav>
+      )}
+
       <main id="main" className="page" key={`${env}:${activeBusiness?.id ?? "none"}`}>
-        {/* Each page waits for its data, then its pieces come forward together. */}
+        {/* Each page settles cleanly without hiding behind a loading wait. */}
         <PageArrive key={location.pathname}>
           <Outlet context={workspace} />
         </PageArrive>
       </main>
 
+      {/* Phone thumb bar: the top daily hubs plus More to open the full drawer. */}
+      {nav.length > 0 && (
+        <nav className="bnav" aria-label="Quick navigation">
+          {nav.slice(0, 4).map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                isActive ? "bnav__item bnav__item--active" : "bnav__item"
+              }
+            >
+              <Icon name={item.icon} />
+              <span className="bnav__label">{item.label}</span>
+            </NavLink>
+          ))}
+          {nav.length > 4 && (
+            <button
+              type="button"
+              className={navOpen ? "bnav__item bnav__item--active" : "bnav__item"}
+              aria-expanded={navOpen}
+              aria-controls="app-drawer"
+              onClick={() => setNavOpen((v) => !v)}
+            >
+              <Icon name="menu" />
+              <span className="bnav__label">More</span>
+            </button>
+          )}
+        </nav>
+      )}
+
       <ToastRegion toast={toast} />
+      <StagedDraftSlideOver
+        draft={stagedDraft}
+        onClose={() => setStagedDraft(null)}
+        onSaved={(msg) => notify(msg)}
+      />
+
+      {activeBusiness && intelMounted && (
+        <Suspense fallback={null}>
+          <IntelligenceDrawer
+            key={activeBusiness.id}
+            open={intelOpen}
+            onClose={() => updateIntelOpen(false)}
+            businessId={activeBusiness.id}
+            businessName={activeBusiness.name}
+            uiContext={
+              {
+                pathname: location.pathname,
+                search: location.search,
+                env,
+                activeTab: new URLSearchParams(location.search).get("tab") ?? undefined,
+                ...(focusedRecord ? { focusedRecord } : {}),
+              } satisfies UiContextSnapshot
+            }
+            onExecuteUiActions={async (actions: IntelligenceUiAction[]) => {
+              for (const act of actions) {
+                if (act.type === "navigate") {
+                  navigate(act.to);
+                } else if (act.type === "preview_portal") {
+                  navigate(`/portal?preview=${encodeURIComponent(act.customerId)}`);
+                } else if (act.type === "switch_business") {
+                  await openBusiness(act.businessId);
+                } else if (act.type === "focus_record") {
+                  if (act.to && `${location.pathname}${location.search}` !== act.to) {
+                    navigate(act.to);
+                  }
+                  focusCleanupRef.current?.();
+                  focusCleanupRef.current = focusElementByRecord(act.kind, act.id);
+                  setFocusedRecord(`${act.kind}:${act.id}`);
+                } else if (act.type === "stage_draft") {
+                  setStagedDraft(act);
+                }
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

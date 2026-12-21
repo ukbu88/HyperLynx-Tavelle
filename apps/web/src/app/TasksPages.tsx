@@ -20,7 +20,7 @@ import {
   updateTask,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { formatDay, todayIso } from "./SalesPages";
+import { formatDay, todayIso } from "../lib/dates";
 import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
 
 const WEEKDAY = new Intl.DateTimeFormat("en-AU", { weekday: "short" });
@@ -131,25 +131,33 @@ export function TaskQuickAdd({
   );
 }
 
-/** One task in a list: tick it off, or open it. */
+/** One task in a list: tick it off, or expand/open it. */
 export function TaskRow({
   task,
   today,
   showCustomer = true,
   showAssignee,
+  expanded,
   onToggle,
   onOpen,
+  onEdit,
 }: {
   task: Task;
   today: string;
   showCustomer?: boolean;
   showAssignee?: boolean;
+  /** When provided, clicking the row expands details inline instead of opening the side panel. */
+  expanded?: boolean;
   onToggle: (task: Task) => void;
   onOpen: (task: Task) => void;
+  onEdit?: (task: Task) => void;
 }) {
   const overdue = !task.done && task.dueDate !== null && task.dueDate < today;
   return (
-    <li className={task.done ? "task task--done" : "task"}>
+    <li
+      className={task.done ? "task task--done" : expanded ? "task task--open" : "task"}
+      data-intel-focus={`task:${task.id}`}
+    >
       <button
         type="button"
         role="checkbox"
@@ -160,25 +168,53 @@ export function TaskRow({
       >
         <Icon name={task.done ? "check" : "circle"} />
       </button>
-      <button type="button" className="task__main" onClick={() => onOpen(task)}>
-        <span className="task__title">{task.title}</span>
-        <span className="task__meta">
-          {task.dueDate && (
-            <span className={overdue ? "task__due task__due--late" : "task__due"}>
-              {overdue ? "Overdue · " : ""}
-              {dueLabel(task.dueDate, today)}
-            </span>
-          )}
-          {showCustomer && task.customerName && <span>{task.customerName}</span>}
-          {task.projectName && <span>{task.projectName}</span>}
-          {showAssignee && task.assigneeName && <span>{task.assigneeName}</span>}
-          {task.notes && (
-            <span className="task__has-notes" aria-label="Has notes">
-              Notes
-            </span>
-          )}
-        </span>
-      </button>
+      <div className="task__col">
+        <button
+          type="button"
+          className="task__main"
+          aria-expanded={onEdit ? Boolean(expanded) : undefined}
+          onClick={() => onOpen(task)}
+        >
+          <span className="task__title">{task.title}</span>
+          <span className="task__meta">
+            {task.dueDate && (
+              <span className={overdue ? "task__due task__due--late" : "task__due"}>
+                {overdue ? "Overdue · " : ""}
+                {dueLabel(task.dueDate, today)}
+              </span>
+            )}
+            {showCustomer && task.customerName && <span>{task.customerName}</span>}
+            {!expanded && task.notes && (
+              <span className="task__has-notes" aria-label="Has notes">
+                Notes
+              </span>
+            )}
+          </span>
+        </button>
+        {expanded && onEdit && (
+          <div className="task__detail">
+            {task.notes && <p className="task__notes">{task.notes}</p>}
+            <div className="task__detail-meta">
+              {task.clientId && task.customerName && (
+                <Link className="link-btn link-btn--sm" to={`/app/customers/${task.clientId}`}>
+                  {task.customerName}
+                </Link>
+              )}
+              {task.projectName && <span>Project: {task.projectName}</span>}
+              {showAssignee && task.assigneeName && <span>Assigned to {task.assigneeName}</span>}
+            </div>
+            <div className="task__detail-actions">
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => onEdit(task)}
+              >
+                Edit details
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </li>
   );
 }
@@ -406,6 +442,7 @@ export function TasksPage() {
   const [showDone, setShowDone] = useState(false);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [open, setOpen] = useState<Task | null>(null);
   const today = todayIso();
   const addRef = useRef<HTMLDivElement>(null);
@@ -430,7 +467,7 @@ export function TasksPage() {
     if (!tasks || (!wantTask && !wantsNew)) return;
     if (wantTask) {
       const found = tasks.find((t) => t.id === wantTask);
-      if (found) setOpen(found);
+      if (found) setExpandedId(found.id);
     }
     if (wantsNew) addRef.current?.querySelector("input")?.focus();
     const next = new URLSearchParams(params);
@@ -453,10 +490,7 @@ export function TasksPage() {
 
   return (
     <>
-      <PageHeader
-        title="Tasks"
-        description={`What needs doing at ${activeBusiness.name}. Tasks are yours; customers never see them.`}
-      />
+      <PageHeader title="Tasks" />
 
       <div className="tasks-bar">
         <div className="views views--inline" role="group" aria-label="Whose tasks">
@@ -527,8 +561,10 @@ export function TasksPage() {
                     task={t}
                     today={today}
                     showAssignee={who === "all"}
+                    expanded={expandedId === t.id}
                     onToggle={(x) => void toggle(x)}
-                    onOpen={setOpen}
+                    onOpen={(x) => setExpandedId((cur) => (cur === x.id ? null : x.id))}
+                    onEdit={setOpen}
                   />
                 ))}
               </ul>
@@ -553,8 +589,10 @@ export function TasksPage() {
                     task={t}
                     today={today}
                     showAssignee={who === "all"}
+                    expanded={expandedId === t.id}
                     onToggle={(x) => void toggle(x)}
-                    onOpen={setOpen}
+                    onOpen={(x) => setExpandedId((cur) => (cur === x.id ? null : x.id))}
+                    onEdit={setOpen}
                   />
                 ))}
               </ul>

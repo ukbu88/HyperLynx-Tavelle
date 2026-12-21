@@ -5,37 +5,24 @@ import {
   TaskSchema,
   TaskUpdateInputSchema,
 } from "@tavelle/contracts";
-import type { AppVariables, BusinessTenantContext, Env } from "../../env.js";
-import { requireSessionUser } from "../../middleware/session.js";
-import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
+import type { AppVariables, Env } from "../../env.js";
+import { getDb } from "../../lib/db.js";
+import { guardBusiness } from "../../middleware/guards.js";
 import { recordActivity } from "../activity/service.js";
-import { getDb } from "../orgs/service.js";
-import { can, type Permission } from "../permissions/can.js";
+import type { Permission } from "../permissions/can.js";
 import { createTask, getTask, listTasks, removeTask, serializeTask, updateTask } from "./service.js";
 
 export const taskRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-type Guard =
-  | { tenant: BusinessTenantContext }
-  | { status: 400 | 401 | 403; body: { error: string; message?: string } };
-
 /** Session + active business + Tasks on + role permission. Tasks don't need Customers. */
-function guard(
+const guard = (
   c: { get: <K extends keyof AppVariables>(key: K) => AppVariables[K] },
   permission: Permission,
-): Guard {
-  if (!requireSessionUser(c)) return { status: 401, body: { error: "unauthorized" } };
-  const tenant = requireBusinessTenant(c);
-  if (!tenant) return { status: 400, body: { error: "no_active_business" } };
-  if (!hasModule(tenant, "tasks")) {
-    return {
-      status: 403,
-      body: { error: "module_disabled", message: "Tasks is turned off for this business." },
-    };
-  }
-  if (!can(tenant.role, permission)) return { status: 403, body: { error: "forbidden" } };
-  return { tenant };
-}
+) =>
+  guardBusiness(c, {
+    permission,
+    modules: [{ key: "tasks", message: "Tasks is turned off for this business." }],
+  });
 
 const MESSAGES: Record<string, string> = {
   customer_not_found: "That customer isn’t in this business.",

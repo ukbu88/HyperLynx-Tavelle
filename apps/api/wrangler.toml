@@ -28,6 +28,10 @@ BETTER_AUTH_URL = "http://127.0.0.1:5173"
 # Comma-separated platform operator emails (org provisioning). Override in .dev.vars.
 PLATFORM_ADMIN_EMAILS = ""
 
+# Every 5 minutes: send SMS + Email nudges for chat messages unseen for >= 30 minutes.
+[triggers]
+crons = ["*/5 * * * *"]
+
 # --- staging (workers.dev) ---
 # One Worker serves /api/* and SPA assets (same-origin cookies).
 # Build web first: `pnpm --filter @tavelle/web build`
@@ -51,3 +55,33 @@ directory = "../web/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]
+
+# --- production (workers.dev; attach custom domain anytime) ---
+# One Worker serves /api/* and SPA assets (same-origin cookies).
+# ENVIRONMENT is intentionally omitted so runtimeOf(env) === "production"
+# (real Better Auth enforced, no dev bypass, no seed tools, no logged links).
+[env.production]
+name = "tavelle"
+vars = { BETTER_AUTH_URL = "https://tavelle.ukbu88.workers.dev", PLATFORM_ADMIN_EMAILS = "ukbu88@proton.me" }
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "tavelle"
+database_id = "5dd0edaa-82cd-4a9f-ab72-a3b75cc04f7c"
+migrations_dir = "../../packages/db/migrations"
+
+[[env.production.r2_buckets]]
+binding = "FILES"
+bucket_name = "tavelle-files"
+
+[env.production.assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[env.production.triggers]
+crons = ["*/5 * * * *"]

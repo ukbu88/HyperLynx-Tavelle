@@ -69,10 +69,7 @@ export function OrgOverviewPage() {
 
   return (
     <>
-      <PageHeader
-        title={orgName}
-        description="Every business this organisation runs, and the people who run them."
-      />
+      <PageHeader title={orgName} />
 
       <dl className="kpis">
         <div className="kpi">
@@ -185,7 +182,6 @@ export function OrgBusinessesPage() {
     <>
       <PageHeader
         title="Businesses"
-        description={`The businesses ${orgName} operates. Each keeps its own customers and features.`}
         actions={
           canManage && (
             <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
@@ -478,7 +474,6 @@ export function OrgPeoplePage() {
     <>
       <PageHeader
         title="People"
-        description={`Who can sign in to ${orgName}. Everyone here can work in all of its businesses.`}
         actions={
           canManage && (
             <button type="button" className="btn btn--primary" onClick={() => setInviting(true)}>

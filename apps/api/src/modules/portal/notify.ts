@@ -1,6 +1,7 @@
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import {
   businesses,
+  contacts,
   customerNotifications,
   portalAccess,
   pushSubscriptions,
@@ -17,6 +18,8 @@ import {
 import type { Env } from "../../env.js";
 import { newId } from "../../lib/ids.js";
 import { sendEmptyPush, type VapidKeys } from "../../lib/webpush.js";
+import { sendTransactionalEmail } from "../identity/email.js";
+import { sendTransactionalSms } from "../identity/sms.js";
 import type { CustomerScope } from "./onboarding.js";
 
 /**
@@ -152,34 +155,51 @@ export function describeEvent(business: string, event: CustomerEvent): Notice {
 }
 
 /** A person on the customer's account who can be told. */
-type Recipient = { userId: string | null; name: string; email: string };
+type Recipient = { userId: string | null; name: string; email: string; phone?: string | null };
 
 /* ——— Channels ——— */
 
 /**
- * EMAIL: not wired yet. Send `notice` to `person.email` here and return true
- * once the provider has accepted it. `portalUrl` opens the right screen.
+ * EMAIL: sends `notice` via transactional email when EMAIL_API_KEY + EMAIL_FROM
+ * are configured. Returns true once accepted by the provider.
  */
 async function sendEmail(
-  _env: Env,
-  _person: Recipient,
-  _notice: Notice,
-  _portalUrl: string,
+  env: Env,
+  person: Recipient,
+  notice: Notice,
+  portalUrl: string,
 ): Promise<boolean> {
-  return false;
+  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM || !person.email) return false;
+  const lines = [
+    person.name ? `Hi ${person.name},` : "Hi,",
+    "",
+    notice.title,
+    notice.body ? notice.body : null,
+    "",
+    `Open your portal: ${portalUrl}`,
+  ].filter((line): line is string => line !== null);
+  const res = await sendTransactionalEmail(env, {
+    to: person.email,
+    subject: notice.title,
+    text: `${lines.join("\n")}\n`,
+  });
+  return res === "sent";
 }
 
 /**
- * WHATSAPP: not wired yet. Look up the person's mobile number and send
- * `notice` here, returning true once the provider has accepted it.
+ * SMS: sends a short text via Twilio when TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN,
+ * and TWILIO_FROM are configured and the contact has a valid mobile number.
  */
-async function sendWhatsApp(
-  _env: Env,
-  _person: Recipient,
-  _notice: Notice,
-  _portalUrl: string,
+async function sendSms(
+  env: Env,
+  person: Recipient,
+  notice: Notice,
+  portalUrl: string,
 ): Promise<boolean> {
-  return false;
+  if (!person.phone) return false;
+  const body = `${notice.title}${notice.body ? ` — ${notice.body}` : ""}\n${portalUrl}`;
+  const res = await sendTransactionalSms(env, { to: person.phone, body });
+  return res === "sent";
 }
 
 export function vapidKeys(env: Env, fallbackSubject: string): VapidKeys | null {
@@ -242,23 +262,48 @@ export async function tellCustomer(
       createdAt: new Date(),
     });
 
-    const people = await db
-      .select({
-        accessId: portalAccess.id,
-        userId: portalAccess.userId,
-        name: portalAccess.name,
-        email: portalAccess.email,
-      })
-      .from(portalAccess)
-      .where(
-        and(
-          eq(portalAccess.orgId, scope.orgId),
-          eq(portalAccess.businessId, scope.businessId),
-          eq(portalAccess.clientId, scope.clientId),
-          eq(portalAccess.status, "active"),
-        ),
-      )
-      .all();
+    const [people, clientContacts] = await Promise.all([
+      db
+        .select({
+          accessId: portalAccess.id,
+          contactId: portalAccess.contactId,
+          userId: portalAccess.userId,
+          name: portalAccess.name,
+          email: portalAccess.email,
+        })
+        .from(portalAccess)
+        .where(
+          and(
+            eq(portalAccess.orgId, scope.orgId),
+            eq(portalAccess.businessId, scope.businessId),
+            eq(portalAccess.clientId, scope.clientId),
+            eq(portalAccess.status, "active"),
+          ),
+        )
+        .all(),
+      db
+        .select({
+          id: contacts.id,
+          email: contacts.email,
+          phone: contacts.phone,
+        })
+        .from(contacts)
+        .where(
+          and(
+            eq(contacts.orgId, scope.orgId),
+            eq(contacts.businessId, scope.businessId),
+            eq(contacts.clientId, scope.clientId),
+          ),
+        )
+        .all(),
+    ]);
+
+    const phoneByContactId = new Map(clientContacts.map((c) => [c.id, c.phone]));
+    const phoneByEmail = new Map(
+      clientContacts
+        .filter((c): c is typeof c & { email: string } => Boolean(c.email))
+        .map((c) => [c.email.toLowerCase(), c.phone]),
+    );
 
     const keys = vapidKeys(env, origin);
     const userIds = people.map((p) => p.userId).filter((id): id is string => Boolean(id));
@@ -266,10 +311,19 @@ export async function tellCustomer(
 
     let emailed = 0;
     let messaged = 0;
-    for (const person of people) {
-      const portalUrl = `${origin}${portalPath(person.accessId, notice.view)}`;
-      if (await sendEmail(env, person, notice, portalUrl).catch(() => false)) emailed += 1;
-      if (await sendWhatsApp(env, person, notice, portalUrl).catch(() => false)) messaged += 1;
+    // Chat messages defer Email + SMS to the 30-minute unseen nudge sweep so active
+    // back-and-forth chats don't spam; push + in-app notices still fire immediately.
+    if (event.kind !== "message") {
+      for (const person of people) {
+        const phone =
+          (person.contactId ? phoneByContactId.get(person.contactId) : null) ??
+          phoneByEmail.get(person.email.toLowerCase()) ??
+          null;
+        const recipient: Recipient = { ...person, phone };
+        const portalUrl = `${origin}${portalPath(person.accessId, notice.view)}`;
+        if (await sendEmail(env, recipient, notice, portalUrl).catch(() => false)) emailed += 1;
+        if (await sendSms(env, recipient, notice, portalUrl).catch(() => false)) messaged += 1;
+      }
     }
     // Counts only: who was told, and what they were told, stay out of the logs.
     console.info(

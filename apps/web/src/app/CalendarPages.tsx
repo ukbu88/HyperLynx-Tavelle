@@ -7,6 +7,7 @@ import {
   type CalendarItem,
   type Customer,
   type Project,
+  type Task,
 } from "@tavelle/contracts";
 import {
   createCalendarEvent,
@@ -15,11 +16,13 @@ import {
   getCalendarEvent,
   listCustomers,
   listProjects,
+  listTasks,
   removeCalendarEvent,
   updateCalendarEvent,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { todayIso } from "./SalesPages";
+import { longDay, timeRange, todayIso } from "../lib/dates";
+import { TaskSlideOver } from "./TasksPages";
 import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
 
 /* ——— Days ——— */
@@ -69,23 +72,12 @@ function monthWeeks(month: string): string[][] {
 }
 
 const MONTH = new Intl.DateTimeFormat("en-AU", { month: "long", year: "numeric", timeZone: "UTC" });
-const DAY_LONG = new Intl.DateTimeFormat("en-AU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export { longDay, timeRange };
 
-export function longDay(day: string) {
-  return DAY_LONG.format(new Date(`${day}T00:00:00Z`)).replace(",", "");
-}
-
-export function timeRange(start: string | null, end: string | null) {
-  if (!start) return "All day";
-  return end ? `${clockLabel(start)} – ${clockLabel(end)}` : clockLabel(start);
-}
-
-/** Where an item leads: the record it came from. Events open in place. */
+/** Where an item leads: the record it came from. Events and tasks open in place. */
 function hrefFor(item: CalendarItem): string | null {
   switch (item.kind) {
-    case "task":
-      return `/app/tasks?who=all&task=${item.refId}`;
     case "follow_up":
     case "expected_close":
       return item.clientId ? `/app/customers/${item.clientId}?tab=sales` : "/app/pipeline";
@@ -106,10 +98,12 @@ function ItemChip({
   item,
   compact,
   onOpenEvent,
+  onOpenTask,
 }: {
   item: CalendarItem;
   compact?: boolean;
   onOpenEvent: (id: string) => void;
+  onOpenTask: (id: string) => void;
 }) {
   const inner = (
     <>
@@ -129,6 +123,13 @@ function ItemChip({
   if (item.kind === "event") {
     return (
       <button type="button" className={className} aria-label={compact ? label : undefined} onClick={() => onOpenEvent(item.refId)}>
+        {inner}
+      </button>
+    );
+  }
+  if (item.kind === "task") {
+    return (
+      <button type="button" className={className} aria-label={compact ? label : undefined} onClick={() => onOpenTask(item.refId)}>
         {inner}
       </button>
     );
@@ -162,6 +163,14 @@ export function CalendarPage() {
   const [items, setItems] = useState<CalendarItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [openTask, setOpenTask] = useState<Task | null>(null);
+
+  async function inspectTask(id: string) {
+    const res = await listTasks({ done: true });
+    if (!res.ok) return notify(`Couldn’t open that task. ${res.error}`, "error");
+    const found = res.data.tasks.find((t) => t.id === id);
+    if (found) setOpenTask(found);
+  }
 
   const weeks = useMemo(() => monthWeeks(month), [month]);
   const from = weeks[0]![0]!;
@@ -219,7 +228,6 @@ export function CalendarPage() {
     <>
       <PageHeader
         title="Calendar"
-        description={`Meetings and reminders for ${activeBusiness.name}, with every date Tavelle already knows about.`}
         actions={
           <button type="button" className="btn btn--primary" onClick={() => setPanel({ mode: "create", day: selected >= today ? selected : today })}>
             <Icon name="plus" />
@@ -311,7 +319,13 @@ export function CalendarPage() {
                       </button>
                       <div className="cal-day__items">
                         {shown.map((item) => (
-                          <ItemChip key={item.key} item={item} compact onOpenEvent={(id) => setPanel({ mode: "edit", id })} />
+                          <ItemChip
+                            key={item.key}
+                            item={item}
+                            compact
+                            onOpenEvent={(id) => setPanel({ mode: "edit", id })}
+                            onOpenTask={(id) => void inspectTask(id)}
+                          />
                         ))}
                         {dayItems.length > shown.length && (
                           <button type="button" className="cal-day__more" onClick={() => setSelected(day)}>
@@ -342,7 +356,11 @@ export function CalendarPage() {
               <ul className="cal-list">
                 {selectedItems.map((item) => (
                   <li key={item.key}>
-                    <ItemChip item={item} onOpenEvent={(id) => setPanel({ mode: "edit", id })} />
+                    <ItemChip
+                      item={item}
+                      onOpenEvent={(id) => setPanel({ mode: "edit", id })}
+                      onOpenTask={(id) => void inspectTask(id)}
+                    />
                   </li>
                 ))}
               </ul>
@@ -376,7 +394,11 @@ export function CalendarPage() {
                   <ul className="cal-list">
                     {(byDay.get(day) ?? []).map((item) => (
                       <li key={item.key}>
-                        <ItemChip item={item} onOpenEvent={(id) => setPanel({ mode: "edit", id })} />
+                        <ItemChip
+                          item={item}
+                          onOpenEvent={(id) => setPanel({ mode: "edit", id })}
+                          onOpenTask={(id) => void inspectTask(id)}
+                        />
                       </li>
                     ))}
                   </ul>
@@ -391,6 +413,16 @@ export function CalendarPage() {
         onClose={() => setPanel(null)}
         onChanged={async (message) => {
           setPanel(null);
+          notify(message);
+          await load();
+        }}
+      />
+
+      <TaskSlideOver
+        task={openTask}
+        onClose={() => setOpenTask(null)}
+        onChanged={async (message) => {
+          setOpenTask(null);
           notify(message);
           await load();
         }}

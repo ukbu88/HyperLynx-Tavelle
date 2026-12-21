@@ -180,6 +180,8 @@ export async function sendMessage(
     requestStatus: by.kind === "customer" && input.asRequest ? "open" : null,
     linkedKind: null,
     linkedId: null,
+    seenAt: null,
+    nudgedAt: null,
     createdAt: new Date(),
   };
   await db.insert(customerMessages).values(row);

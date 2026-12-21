@@ -64,6 +64,11 @@ const tagsField = z
   .max(MAX_TAGS)
   .transform((tags) => [...new Set(tags)]);
 
+const linksField = z
+  .array(z.string().trim().min(1).max(300))
+  .max(20)
+  .transform((arr) => [...new Set(arr)]);
+
 /** Relationship details. Every field is optional. */
 const customerDetailShape = {
   legalName: optionalText(200),
@@ -71,6 +76,12 @@ const customerDetailShape = {
   abn: abnField,
   industry: optionalText(120),
   website: optionalText(200),
+  websiteStatus: optionalText(200),
+  priority: optionalText(60),
+  instagram: linksField.optional(),
+  linkedin: linksField.optional(),
+  otherLinks: linksField.optional(),
+  externalId: optionalText(120),
   source: optionalText(120),
   ownerUserId: z.string().min(1).nullable().optional(),
   billingAddress: optionalText(400),
@@ -89,6 +100,12 @@ export const CustomerSchema = z.object({
   abn: z.string().nullable().default(null),
   industry: z.string().nullable().default(null),
   website: z.string().nullable().default(null),
+  websiteStatus: z.string().nullable().default(null),
+  priority: z.string().nullable().default(null),
+  instagram: z.array(z.string()).default([]),
+  linkedin: z.array(z.string()).default([]),
+  otherLinks: z.array(z.string()).default([]),
+  externalId: z.string().nullable().default(null),
   source: z.string().nullable().default(null),
   ownerUserId: z.string().nullable().default(null),
   billingAddress: z.string().nullable().default(null),
@@ -204,3 +221,35 @@ export const CustomerActivityItemSchema = z.object({
   createdAt: z.string(),
 });
 export type CustomerActivityItem = z.infer<typeof CustomerActivityItemSchema>;
+
+const importOptional = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((v) => (v ? v : undefined));
+
+export const CustomerImportRowSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  contactName: importOptional(200),
+  email: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .transform((v) => (v ? v : undefined))
+    .refine((v) => v === undefined || z.string().email().safeParse(v).success, {
+      message: "Invalid email address",
+    }),
+  phone: importOptional(40),
+  status: CustomerStatusSchema.optional().default("active"),
+  source: importOptional(120),
+  note: importOptional(4000),
+});
+
+export const CustomersImportInputSchema = z.object({
+  rows: z.array(CustomerImportRowSchema).min(1).max(200),
+});
+export type CustomerImportRow = z.infer<typeof CustomerImportRowSchema>;
+export type CustomersImportInput = z.infer<typeof CustomersImportInputSchema>;

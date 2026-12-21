@@ -37,6 +37,7 @@ export {
   customerNotifications,
   pushSubscriptions,
   onboardingTemplates,
+  agreementTemplates,
 } from "./portal.js";
 export { pipelines, pipelineStages, opportunities } from "./sales.js";
 export { projects } from "./projects.js";
@@ -45,3 +46,5 @@ export { calendarEvents } from "./calendar.js";
 export { pages, pageLinks } from "./pages.js";
 export { libraryFiles } from "./documents.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";
+export { intelligenceSessions, intelligenceMessages } from "./intelligence.js";
+export { rateLimits } from "./security.js";

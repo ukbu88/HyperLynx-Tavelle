@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   REQUEST_STATUS_LABEL,
@@ -44,17 +44,39 @@ export function MessagesTab({
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
+  const chatRef = useRef<HTMLElement>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listMessages(customerId);
-    if (!res.ok) return setError(res.error);
-    setMessages(res.data.messages);
-    onUnanswered(unansweredCount(res.data.messages));
-  }, [customerId, onUnanswered]);
+  const load = useCallback(
+    async (silent = false) => {
+      if (!silent) setError(null);
+      const res = await listMessages(customerId);
+      if (!res.ok) {
+        if (!silent) setError(res.error);
+        return;
+      }
+      setMessages(res.data.messages);
+      onUnanswered(unansweredCount(res.data.messages));
+    },
+    [customerId, onUnanswered],
+  );
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Keep the thread in sync while open (10s background poll + refresh on tab focus).
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible") void load(true);
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [load]);
 
   /** Swap one message for its newer self without reloading the thread. */
@@ -100,15 +122,32 @@ export function MessagesTab({
     if (filter === "requests") return m.requestStatus !== null;
     return m.about ? `${m.about.kind}:${m.about.id}` === filter : false;
   });
+  const sortedShown = useMemo(
+    () =>
+      [...shown].sort((a, b) =>
+        a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0,
+      ),
+    [shown],
+  );
   const hasRequests = (messages ?? []).some((m) => m.requestStatus !== null);
+
+  // Thread renders `.msg` rows internally in createdAt order without a row-attr hook;
+  // tag each rendered `.msg` with `data-intel-focus="message:<id>"` so focus actions land on it.
+  useEffect(() => {
+    const root = chatRef.current;
+    if (!root) return;
+    const nodes = root.querySelectorAll<HTMLElement>(".thread__group > .msg");
+    nodes.forEach((node, index) => {
+      const msg = sortedShown[index];
+      if (msg) node.setAttribute("data-intel-focus", `message:${msg.id}`);
+      else node.removeAttribute("data-intel-focus");
+    });
+  }, [sortedShown]);
 
   return (
     <div className="stack">
-      <div className="section-bar">
-        <p className="section-bar__text">
-          Your conversation with {customerName}. They read and reply to it in their portal.
-        </p>
-        {(subjects.length > 0 || hasRequests) && (
+      {(subjects.length > 0 || hasRequests) && (
+        <div className="section-bar">
           <label className="inline-select">
             <span className="inline-select__label">Show</span>
             <select className="select-inline" value={filter} onChange={(e) => setFilter(e.target.value)}>
@@ -121,10 +160,10 @@ export function MessagesTab({
               ))}
             </select>
           </label>
-        )}
-      </div>
+        </div>
+      )}
 
-      <section className="frame chat" aria-label={`Conversation with ${customerName}`}>
+      <section ref={chatRef} className="frame chat" aria-label={`Conversation with ${customerName}`}>
         {error && (
           <div className="frame__state">
             <p>The conversation didn’t load. {error}</p>

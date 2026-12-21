@@ -240,9 +240,12 @@ export function TimelineTab({
       listCustomerActivity(customerId),
     ]);
     if (!notesRes.ok) return setError(notesRes.error);
-    setNotes(notesRes.data.notes);
-    onCount(notesRes.data.notes.length);
-    if (activityRes.ok) setEvents(activityRes.data.activity);
+    const loadedNotes = notesRes.data.notes;
+    const loadedEvents = activityRes.ok ? activityRes.data.activity : [];
+    setNotes(loadedNotes);
+    setEvents(loadedEvents);
+    const visibleEvents = loadedEvents.filter((e) => describeActivity(e) !== null).length;
+    onCount(loadedNotes.length + visibleEvents);
   }, [customerId, onCount]);
 
   useEffect(() => {

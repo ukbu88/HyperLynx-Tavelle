@@ -23,19 +23,19 @@
   --line-strong: rgb(20 22 26 / 0.3);
   --wash: rgb(20 22 26 / 0.05); /* hover */
   --wash-strong: rgb(20 22 26 / 0.09); /* pressed, selected */
-  --scrim: rgb(20 22 26 / 0.32); /* behind panels and dialogs */
+  --scrim: rgb(20 22 26 / 0.16); /* behind panels and dialogs */
   --glass: rgb(255 255 255 / 0); /* the sidebar: frost only, nothing over it */
   /* The frost on every see-through surface: the same clear blur as the HyperLynx site's
      top menu. Blur and a lift in saturation; the surface adds its own faint tint. */
   --frost: blur(16px) saturate(1.45);
   /* Every frosted surface is that frost and nothing else: no colour, tint or highlight
      over it. With no fill of their own, cards are set apart by a line and a shadow
-     outside their edge. The one exception is overlays (slide-over panels, dialogs,
-     menus), which keep a white wash so a form stays readable over a dimmed page. */
+     outside their edge. Overlays (slide-over panels, dialogs, menus) use the same
+     frosted glass with only a whisper of lift so forms stay legible over the page. */
   --panel: rgb(255 255 255 / 0);
   --panel-line: rgb(20 22 26 / 0.2);
   --panel-shadow: 0 1px 2px rgb(20 22 26 / 0.1), 0 10px 26px -12px rgb(20 22 26 / 0.24);
-  --panel-strong: rgb(255 255 255 / 0.88);
+  --panel-strong: rgb(255 255 255 / 0);
   --lane: rgb(255 255 255 / 0); /* a column that holds white cards: darker than the page, never lighter */
   --glass-strong: rgb(255 255 255 / 0); /* top bars: frost only */
   --glass-org: rgb(240 243 242 / 0.7);
@@ -126,6 +126,7 @@
   --content-max: 1440px;
   --header-h: 64px;
   --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   --header-total: calc(var(--header-h) + var(--safe-top));
   --topbar-h: 56px;
 

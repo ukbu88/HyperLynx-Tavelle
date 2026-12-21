@@ -14,7 +14,9 @@ import {
   requireTenant,
 } from "../../middleware/tenant.js";
 import { can } from "../permissions/can.js";
-import { getDb } from "../orgs/service.js";
+import { tenantCookieOpts } from "../../lib/cookies.js";
+import { getDb } from "../../lib/db.js";
+import { resolvePublicOrigin } from "../../lib/origin.js";
 import {
   acceptStaffInvite,
   createStaffInvite,
@@ -54,9 +56,7 @@ membershipRoutes.post("/invites", async (c) => {
     input: parsed.data,
   });
 
-  const base =
-    c.env.BETTER_AUTH_URL?.replace(/\/$/, "") ??
-    new URL(c.req.url).origin;
+  const base = resolvePublicOrigin(c.env, c.req.url);
   const acceptUrl = `${base}/accept-invite?token=${invite.rawToken}`;
 
   await sendTransactionalEmail(c.env, {
@@ -104,13 +104,7 @@ membershipRoutes.post("/invites/accept", async (c) => {
     return c.json({ error: result.error }, status);
   }
 
-  setCookie(c, ACTIVE_ORG_COOKIE, result.orgId, {
-    httpOnly: true,
-    sameSite: "Lax",
-    path: "/",
-    secure: (c.env.ENVIRONMENT ?? "") !== "development",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  setCookie(c, ACTIVE_ORG_COOKIE, result.orgId, tenantCookieOpts(c.env));
 
   return c.json({
     orgId: result.orgId,

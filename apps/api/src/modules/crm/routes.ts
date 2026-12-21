@@ -9,6 +9,7 @@ import {
   CustomerActivityItemSchema,
   CustomerSchema,
   CustomersCreateInputSchema,
+  CustomersImportInputSchema,
   CustomersUpdateInputSchema,
 } from "@tavelle/contracts";
 import type { AppVariables, Env } from "../../env.js";
@@ -16,7 +17,7 @@ import { requireSessionUser } from "../../middleware/session.js";
 import { createMiddleware } from "hono/factory";
 import { hasModule, requireBusinessTenant } from "../../middleware/tenant.js";
 import { can } from "../permissions/can.js";
-import { getDb } from "../orgs/service.js";
+import { getDb } from "../../lib/db.js";
 import {
   createClientNote,
   createContact,
@@ -35,7 +36,7 @@ import {
 
 export const crmRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
-function parseTags(raw: string): string[] {
+function parseStringArray(raw: string): string[] {
   try {
     const value: unknown = JSON.parse(raw);
     return Array.isArray(value) ? value.filter((t): t is string => typeof t === "string") : [];
@@ -55,6 +56,12 @@ function serializeCustomer(row: {
   abn: string | null;
   industry: string | null;
   website: string | null;
+  websiteStatus: string | null;
+  priority: string | null;
+  instagram: string;
+  linkedin: string;
+  otherLinks: string;
+  externalId: string | null;
   source: string | null;
   ownerUserId: string | null;
   billingAddress: string | null;
@@ -74,11 +81,17 @@ function serializeCustomer(row: {
     abn: row.abn,
     industry: row.industry,
     website: row.website,
+    websiteStatus: row.websiteStatus,
+    priority: row.priority,
+    instagram: parseStringArray(row.instagram),
+    linkedin: parseStringArray(row.linkedin),
+    otherLinks: parseStringArray(row.otherLinks),
+    externalId: row.externalId,
     source: row.source,
     ownerUserId: row.ownerUserId,
     billingAddress: row.billingAddress,
     businessAddress: row.businessAddress,
-    tags: parseTags(row.tags),
+    tags: parseStringArray(row.tags),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
@@ -212,6 +225,58 @@ crmRoutes.post("/customers", async (c) => {
     { op: "customers.create", customer: serializeCustomer(result.customer) },
     201,
   );
+});
+
+/** Domain op: customers.import — bulk import customers (+ primary contact & note) from CSV. */
+crmRoutes.post("/customers/import", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireBusinessTenant(c);
+  if (!tenant) return c.json(noBusiness(), 400);
+  if (!can(tenant.role, "client:write")) return c.json({ error: "forbidden" }, 403);
+
+  const parsed = CustomersImportInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the CSV rows." },
+      400,
+    );
+  }
+
+  const db = getDb(c.env);
+  const customerIds: string[] = [];
+  for (const row of parsed.data.rows) {
+    const made = await createCustomer(
+      db,
+      tenant,
+      CustomersCreateInputSchema.parse({
+        name: row.name,
+        status: row.status,
+        source: row.source,
+      }),
+    );
+    if ("error" in made) continue;
+    const customerId = made.customer.id;
+    customerIds.push(customerId);
+    if (row.contactName || row.email || row.phone) {
+      await createContact(db, tenant, {
+        clientId: customerId,
+        name: row.contactName ?? row.name,
+        email: row.email ?? null,
+        phone: row.phone ?? null,
+        isPrimary: true,
+      });
+    }
+    if (row.note) {
+      await createClientNote(db, tenant, {
+        clientId: customerId,
+        body: row.note,
+        visibility: "internal",
+      });
+    }
+  }
+
+  return c.json({ op: "customers.import", imported: customerIds.length, customerIds }, 201);
 });
 
 /** Domain op: customers.get */

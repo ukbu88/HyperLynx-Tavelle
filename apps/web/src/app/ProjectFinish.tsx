@@ -12,8 +12,7 @@ import {
 } from "@tavelle/contracts";
 import { finishProject, listCustomerFiles, staffFileUrl, uploadCustomerFile } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { linkHost } from "./CustomerSignoffs";
-import { todayIso } from "./SalesPages";
+import { linkHost, todayIso } from "../lib/dates";
 import { Field, Icon, formatBytes, formatDate } from "./ui";
 
 const FREQUENCIES: Frequency[] = ["weekly", "fortnightly", "monthly", "quarterly", "yearly"];

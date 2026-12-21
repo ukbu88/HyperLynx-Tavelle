@@ -194,11 +194,14 @@ export async function updatePipeline(
 
 /* ——— Opportunities ——— */
 
-export function serializeOpportunity(row: OpportunityRow & { customerName: string }) {
+export function serializeOpportunity(
+  row: OpportunityRow & { customerName: string; customerPriority?: string | null },
+) {
   return {
     id: row.id,
     clientId: row.clientId,
     customerName: row.customerName,
+    customerPriority: row.customerPriority ?? null,
     pipelineId: row.pipelineId,
     stageId: row.stageId,
     title: row.title,
@@ -216,7 +219,11 @@ export function serializeOpportunity(row: OpportunityRow & { customerName: strin
 
 function opportunitySelect(db: TavelleDb) {
   return db
-    .select({ opportunity: opportunities, customerName: clients.name })
+    .select({
+      opportunity: opportunities,
+      customerName: clients.name,
+      customerPriority: clients.priority,
+    })
     .from(opportunities)
     .innerJoin(clients, eq(clients.id, opportunities.clientId));
 }
@@ -239,7 +246,11 @@ export async function listOpportunities(
     .orderBy(desc(opportunities.updatedAt))
     .limit(1000)
     .all();
-  return rows.map((r) => ({ ...r.opportunity, customerName: r.customerName }));
+  return rows.map((r) => ({
+    ...r.opportunity,
+    customerName: r.customerName,
+    customerPriority: r.customerPriority,
+  }));
 }
 
 export async function getOpportunity(db: TavelleDb, where: Where, id: string) {
@@ -252,7 +263,13 @@ export async function getOpportunity(db: TavelleDb, where: Where, id: string) {
       ),
     )
     .get();
-  return row ? { ...row.opportunity, customerName: row.customerName } : null;
+  return row
+    ? {
+        ...row.opportunity,
+        customerName: row.customerName,
+        customerPriority: row.customerPriority,
+      }
+    : null;
 }
 
 export async function createOpportunity(
@@ -366,6 +383,25 @@ export async function updateOpportunity(
   };
   await db.update(opportunities).set(patch).where(eq(opportunities.id, existing.id));
 
+  // Winning a deal automatically promotes a prospect to an active customer.
+  let promotedToActive = false;
+  if (statusChanged && nextStatus === "won") {
+    const updatedClient = await db
+      .update(clients)
+      .set({ status: "active", updatedAt: now })
+      .where(
+        and(
+          eq(clients.id, existing.clientId),
+          eq(clients.orgId, tenant.orgId),
+          eq(clients.businessId, tenant.businessId),
+          eq(clients.status, "prospect"),
+        ),
+      )
+      .returning({ id: clients.id })
+      .get();
+    promotedToActive = Boolean(updatedClient);
+  }
+
   const op = opportunityOpFor(existing, input);
   await recordActivity(db, tenant, {
     action: op,
@@ -378,7 +414,10 @@ export async function updateOpportunity(
         ? { from: stageName(existing.stageId), to: stageName(input.stageId!) }
         : {}),
       ...(op === "opportunities.markWon"
-        ? { valueCents: input.valueCents ?? existing.valueCents }
+        ? {
+            valueCents: input.valueCents ?? existing.valueCents,
+            ...(promotedToActive ? { promotedToActive: true } : {}),
+          }
         : {}),
       ...(op === "opportunities.markLost" && input.lostReason
         ? { reason: input.lostReason }

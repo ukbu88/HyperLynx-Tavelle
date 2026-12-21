@@ -11,6 +11,7 @@ import type { Customer, CustomerStatus } from "@tavelle/contracts";
 import { createContact, createCustomer, listCustomers } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
 import { LeadForm } from "./CustomerJourney";
+import { CustomersImportForm } from "./CustomersImport";
 import {
   Field,
   Icon,
@@ -55,6 +56,7 @@ export function CustomersPage() {
   const searchRef = useRef<HTMLInputElement>(null);
   const creating = params.get("new") === "1";
   const addingLead = params.get("new") === "lead";
+  const [importing, setImporting] = useState(false);
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
@@ -89,6 +91,9 @@ export function CustomersPage() {
         inView(c.status, view) &&
         (q === "" ||
           c.name.toLowerCase().includes(q) ||
+          (c.priority ?? "").toLowerCase().includes(q) ||
+          (c.website ?? "").toLowerCase().includes(q) ||
+          c.instagram.some((h) => h.toLowerCase().includes(q)) ||
           c.tags.some((t) => t.toLowerCase().includes(q)) ||
           (c.industry ?? "").toLowerCase().includes(q)),
     );
@@ -146,12 +151,16 @@ export function CustomersPage() {
     <>
       <PageHeader
         title="Customers"
-        description={`The businesses and people ${activeBusiness.name} works with.`}
         actions={
-          <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" />
-            New customer
-          </button>
+          <div className="section-bar__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setImporting(true)}>
+              Import CSV
+            </button>
+            <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
+              <Icon name="plus" />
+              New customer
+            </button>
+          </div>
         }
       />
 
@@ -238,16 +247,19 @@ export function CustomersPage() {
                     <StatusBadge status={c.status} />
                   </td>
                   <td className="col-wide">
-                    {c.tags.length === 0 ? (
+                    {!c.priority && c.tags.length === 0 ? (
                       <span className="muted">–</span>
                     ) : (
                       <span className="taglist">
-                        {c.tags.slice(0, 3).map((t) => (
+                        {c.priority && <span className="tag tag--priority">{c.priority}</span>}
+                        {c.tags.slice(0, c.priority ? 2 : 3).map((t) => (
                           <span key={t} className="tag">
                             {t}
                           </span>
                         ))}
-                        {c.tags.length > 3 && <span className="muted">+{c.tags.length - 3}</span>}
+                        {c.tags.length > (c.priority ? 2 : 3) && (
+                          <span className="muted">+{c.tags.length - (c.priority ? 2 : 3)}</span>
+                        )}
                       </span>
                     )}
                   </td>
@@ -313,6 +325,19 @@ export function CustomersPage() {
 
       <SlideOver open={creating} title="New customer" onClose={() => setCreating(false)}>
         <NewCustomerForm businessName={activeBusiness.name} onCancel={() => setCreating(false)} />
+      </SlideOver>
+
+      <SlideOver open={importing} title="Import customers from CSV" onClose={() => setImporting(false)}>
+        {importing && (
+          <CustomersImportForm
+            onCancel={() => setImporting(false)}
+            onImported={async (count) => {
+              setImporting(false);
+              notify(`Imported ${count} ${count === 1 ? "customer" : "customers"}`);
+              await load();
+            }}
+          />
+        )}
       </SlideOver>
     </>
   );

@@ -24,8 +24,11 @@ import {
   uploadCustomerFile,
   uploadLibraryFile,
 } from "../lib/api";
+import { FileChip, FileViewer, type Viewing } from "../components/FilePreview";
 import { useWorkspace } from "./AppLayout";
 import { ConfirmDialog, Field, Icon, PageHeader, SlideOver, formatBytes } from "./ui";
+
+export { FileChip, FileViewer, type Viewing };
 
 const DAY = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short" });
 const DAY_YEAR = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
@@ -40,84 +43,11 @@ function possessive(name: string) {
   return /s$/i.test(name) ? `${name}’` : `${name}’s`;
 }
 
-/** The short type on a file's chip: PDF, JPG, DOCX. */
-function chipText(name: string) {
-  const ext = fileExtension(name);
-  return ext ? ext.slice(0, 4).toUpperCase() : "FILE";
-}
-
-function FileChip({ name, kind }: { name: string; kind: FileKind }) {
-  return (
-    <span className={`fchip fchip--${kind}`} aria-hidden="true">
-      {chipText(name)}
-    </span>
-  );
-}
-
 /** Where a file sits and who can see it, said once. */
 function stateOf(doc: DocumentItem): { label: string; tone: "shared" | "private" | "theirs" | "library" } {
   if (doc.source === "library") return { label: "Library", tone: "library" };
   if (doc.from === "customer") return { label: "From them", tone: "theirs" };
   return doc.shared ? { label: "Shared", tone: "shared" } : { label: "Private", tone: "private" };
-}
-
-/* ——— Looking at a file ——— */
-
-export type Viewing = { name: string; kind: FileKind; view: string; download: string };
-
-/** Images and PDFs open here; Tavelle serves them locked down, so they can only be looked at. */
-export function FileViewer({ file, onClose }: { file: Viewing | null; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const [broken, setBroken] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (file && !el.open) el.showModal();
-    if (!file && el.open) el.close();
-    setBroken(false);
-  }, [file]);
-
-  return (
-    <dialog
-      ref={ref}
-      className="viewer"
-      aria-labelledby={titleId}
-      onClose={onClose}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
-      }}
-    >
-      {file && (
-        <div className="viewer__panel">
-          <div className="viewer__head">
-            <h2 id={titleId} className="viewer__title">
-              {file.name}
-            </h2>
-            <a className="btn btn--ghost btn--sm" href={file.download}>
-              <Icon name="download" />
-              Download
-            </a>
-            <button type="button" className="icon-btn" onClick={onClose} aria-label="Close" autoFocus>
-              <Icon name="close" />
-            </button>
-          </div>
-          <div className={file.kind === "pdf" ? "viewer__body viewer__body--pdf" : "viewer__body"}>
-            {broken ? (
-              <p className="viewer__broken">
-                This file can’t be shown here. <a href={file.download}>Download it</a> to open it.
-              </p>
-            ) : file.kind === "pdf" ? (
-              <iframe className="viewer__pdf" title={file.name} src={file.view} />
-            ) : (
-              <img className="viewer__img" src={file.view} alt={file.name} onError={() => setBroken(true)} />
-            )}
-          </div>
-        </div>
-      )}
-    </dialog>
-  );
 }
 
 /* ——— One file in a list ——— */
@@ -230,7 +160,17 @@ export function DocRow({
       </div>
       <span className={`drow__state drow__state--${state.tone}`}>{state.label}</span>
       <span className="drow__when num">{addedLabel(doc.createdAt)}</span>
-      <RowMenu name={doc.name} actions={actions} />
+      <div className="drow__actions">
+        <a
+          className="icon-btn drow__dl"
+          href={urls.download}
+          aria-label={`Download ${doc.name}`}
+          title="Download"
+        >
+          <Icon name="download" />
+        </a>
+        <RowMenu name={doc.name} actions={actions} />
+      </div>
     </li>
   );
 }
@@ -765,7 +705,6 @@ export function DocumentsPage() {
     <>
       <PageHeader
         title="Documents"
-        description="Every file across your customers, and your own library. Customers only see what you show in their portal."
         actions={
           <button
             type="button"
@@ -781,12 +720,12 @@ export function DocumentsPage() {
       <div className="toolbar docs-toolbar">
         <label className="search">
           <Icon name="search" />
-          <span className="search__label">Search</span>
+          <span className="visually-hidden">Search documents</span>
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="File names"
+            placeholder="Search files…"
             aria-label="Search documents"
           />
         </label>

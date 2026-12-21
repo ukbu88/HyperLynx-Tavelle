@@ -18,7 +18,9 @@
     "db:generate": "pnpm --filter @tavelle/db generate",
     "db:migrate:local": "pnpm --filter @tavelle/api db:migrate:local",
     "db:migrate:remote": "pnpm --filter @tavelle/api db:migrate:remote",
-    "deploy:staging": "pnpm --filter @tavelle/web build && pnpm --filter @tavelle/api deploy:staging"
+    "db:migrate:production": "pnpm --filter @tavelle/api db:migrate:production",
+    "deploy:staging": "pnpm --filter @tavelle/web build && pnpm --filter @tavelle/api deploy:staging",
+    "deploy:production": "pnpm --filter @tavelle/web build && pnpm --filter @tavelle/api deploy:production"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

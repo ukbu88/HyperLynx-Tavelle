@@ -205,6 +205,38 @@ export const onboardingTemplates = sqliteTable(
 );
 
 /**
+ * Reusable signable agreement templates per business (e.g. Master Services Agreement,
+ * Statement of Work, Ongoing Services Agreement). Clauses and summary rows live as JSON
+ * so templates can be revised cleanly and stamped with client + issuer details on signing.
+ */
+export const agreementTemplates = sqliteTable(
+  "agreement_templates",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    version: text("version").notNull().default("1.0"),
+    name: text("name").notNull(),
+    subtitle: text("subtitle").notNull().default(""),
+    summaryRows: text("summary_rows").notNull().default("[]"),
+    sections: text("sections").notNull().default("[]"),
+    footerNote: text("footer_note").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [index("agreement_templates_business_idx").on(table.businessId)],
+);
+
+/**
  * Something sent to a customer to approve, to sign, or (a quote) to accept.
  * kind: approval | signature | quote. status: pending | approved | changes_requested | withdrawn.
  * A signature or an accepted quote records who agreed, when, from where, and
@@ -259,6 +291,12 @@ export const customerSignoffs = sqliteTable(
     /** A new version of something sent before: which one it replaces, and its number. */
     previousId: text("previous_id"),
     version: integer("version").notNull().default(1),
+    /** Unguessable share token for viewing/accepting a quote or signing an agreement without portal login. */
+    publicToken: text("public_token"),
+    /** Structured agreement reference (e.g. DS-MSA-001-7F3A) when sent from an agreement template. */
+    agreementRef: text("agreement_ref"),
+    /** Structured agreement JSON snapshot (template clauses + issuer/client details + signatures). */
+    agreementData: text("agreement_data"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -269,6 +307,7 @@ export const customerSignoffs = sqliteTable(
   (table) => [
     index("customer_signoffs_client_idx").on(table.businessId, table.clientId, table.createdAt),
     index("customer_signoffs_status_idx").on(table.businessId, table.status),
+    uniqueIndex("customer_signoffs_public_token_uidx").on(table.publicToken),
   ],
 );
 
@@ -304,6 +343,10 @@ export const customerMessages = sqliteTable(
     requestStatus: text("request_status"),
     linkedKind: text("linked_kind"),
     linkedId: text("linked_id"),
+    /** When the other side first viewed this message (cancels the 30-min unseen SMS/email nudge). */
+    seenAt: integer("seen_at", { mode: "timestamp_ms" }),
+    /** When the 30-min unseen SMS/email nudge was dispatched (prevents duplicate alerts). */
+    nudgedAt: integer("nudged_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -311,6 +354,7 @@ export const customerMessages = sqliteTable(
   (table) => [
     index("customer_messages_client_idx").on(table.businessId, table.clientId, table.createdAt),
     index("customer_messages_request_idx").on(table.businessId, table.requestStatus),
+    index("customer_messages_unseen_idx").on(table.seenAt, table.nudgedAt, table.createdAt),
   ],
 );
 

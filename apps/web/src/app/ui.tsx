@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactNode,
   type SVGProps,
@@ -53,6 +54,9 @@ const PATHS = {
   documents: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13zM1.5 7h13",
   download: "M8 2.5v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11",
   more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
+  spark: "M8 1.5l1.7 4.8L14.5 8l-4.8 1.7L8 14.5l-1.7-4.8L1.5 8l4.8-1.7z",
+  history: "M8 14A6 6 0 1 0 2 8M2 8l-1.5-1.5M2 8l2-1.5M8 4.8V8l2.2 1.5",
+  trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -177,6 +181,76 @@ export function PageHeader({
   );
 }
 
+/* ——— Animated native dialog hook (smooth enter + exit without snapping shut) ——— */
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+export function useAnimatedDialog(
+  ref: React.RefObject<HTMLDialogElement | null>,
+  open: boolean,
+  exitMs: number,
+  onAfterOpen?: (el: HTMLDialogElement) => void,
+) {
+  const [rendered, setRendered] = useState(open);
+  const [state, setState] = useState<"opening" | "open" | "closing">(
+    open && !prefersReducedMotion() ? "opening" : open ? "open" : "closing",
+  );
+  const afterOpenRef = useRef(onAfterOpen);
+  afterOpenRef.current = onAfterOpen;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    if (open) {
+      setRendered(true);
+      if (!el.open) {
+        el.showModal();
+        afterOpenRef.current?.(el);
+      }
+      if (prefersReducedMotion()) {
+        setState("open");
+        return;
+      }
+      setState("opening");
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setState("open"));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+
+    if (!el.open) {
+      setRendered(false);
+      return;
+    }
+
+    if (prefersReducedMotion()) {
+      el.close();
+      setRendered(false);
+      setState("closing");
+      return;
+    }
+
+    setState("closing");
+    const timer = window.setTimeout(() => {
+      if (el.open) el.close();
+      setRendered(false);
+    }, exitMs);
+    return () => window.clearTimeout(timer);
+  }, [open, exitMs, ref]);
+
+  return { rendered, state };
+}
+
 /* ——— Slide-over (native dialog: focus trap, Esc, inert background) ——— */
 
 export function SlideOver({
@@ -192,36 +266,40 @@ export function SlideOver({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const cachedTitle = useRef(title);
+  const cachedChildren = useRef(children);
+  if (open) {
+    cachedTitle.current = title;
+    cachedChildren.current = children;
+  }
 
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) {
-      el.showModal();
-      // showModal focuses the first focusable (the close button); start in the form instead.
-      el.querySelector<HTMLElement>(
-        ".slideover__body input, .slideover__body select, .slideover__body textarea",
-      )?.focus();
-    }
-    if (!open && el.open) el.close();
-  }, [open]);
+  const { rendered, state } = useAnimatedDialog(ref, open, 260, (el) => {
+    // showModal focuses the first focusable (the close button); start in the form instead.
+    el.querySelector<HTMLElement>(
+      ".slideover__body input, .slideover__body select, .slideover__body textarea",
+    )?.focus();
+  });
 
   return (
     <dialog
       ref={ref}
       className="slideover"
+      data-state={state}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
       onClick={(e) => {
         // Click on the backdrop (the dialog element itself) closes.
         if (e.target === ref.current) onClose();
       }}
     >
-      {open && (
+      {rendered && (
         <div className="slideover__panel">
           <div className="slideover__head">
             <h2 id={titleId} className="slideover__title">
-              {title}
+              {open ? title : cachedTitle.current}
             </h2>
             <button
               type="button"
@@ -232,7 +310,7 @@ export function SlideOver({
               <Icon name="close" />
             </button>
           </div>
-          <div className="slideover__body">{children}</div>
+          <div className="slideover__body">{open ? children : cachedChildren.current}</div>
         </div>
       )}
     </dialog>
@@ -388,22 +466,31 @@ export function ConfirmDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
-  }, [open]);
+  const cached = useRef({ title, body, confirmLabel });
+  if (open) cached.current = { title, body, confirmLabel };
+  const { rendered, state } = useAnimatedDialog(ref, open, 200);
+  const shown = open ? { title, body, confirmLabel } : cached.current;
 
   return (
-    <dialog ref={ref} className="confirm" aria-labelledby={titleId} onClose={onCancel}>
-      {open && (
+    <dialog
+      ref={ref}
+      className="confirm"
+      data-state={state}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        onCancel();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) onCancel();
+      }}
+    >
+      {rendered && (
         <div className="confirm__panel">
           <h2 id={titleId} className="confirm__title">
-            {title}
+            {shown.title}
           </h2>
-          <div className="confirm__body">{body}</div>
+          <div className="confirm__body">{shown.body}</div>
           <div className="confirm__actions">
             <button type="button" className="btn btn--ghost" onClick={onCancel} autoFocus>
               Cancel
@@ -414,7 +501,7 @@ export function ConfirmDialog({
               disabled={busy}
               onClick={onConfirm}
             >
-              {confirmLabel}
+              {shown.confirmLabel}
             </button>
           </div>
         </div>

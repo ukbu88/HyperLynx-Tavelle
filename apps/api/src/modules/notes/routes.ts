@@ -4,7 +4,7 @@ import type { AppVariables, Env } from "../../env.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { requireTenant } from "../../middleware/tenant.js";
 import { can } from "../permissions/can.js";
-import { getDb } from "../orgs/service.js";
+import { getDb } from "../../lib/db.js";
 import { createNote, getNoteInTenant, listNotes } from "./service.js";
 
 export const noteRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();

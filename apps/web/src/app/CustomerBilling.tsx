@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   DEFAULT_CATEGORIES,
+  FREQUENCY_LABEL,
   addDays,
   formatAud,
   invoiceOverdue,
+  nextDueAfter,
   parseAudInput,
   type CustomerJourney,
   type Invoice,
+  type PaymentDetails,
+  type Recurring,
 } from "@tavelle/contracts";
 import {
   addInvoice,
   getJourney,
+  getPortalSettings,
   listInvoices,
+  listRecurring,
   markDepositDone,
   markFinalInvoiceDone,
   removeInvoice,
   setInvoiceStatus,
   staffFileUrl,
+  updateRecurring,
   uploadCustomerFile,
 } from "../lib/api";
+import { printInvoicePdf } from "../lib/print-invoice";
 import { useWorkspace } from "./AppLayout";
-import { formatDay, todayIso } from "./SalesPages";
+import { formatDay, todayIso } from "../lib/dates";
 import { ConfirmDialog, Field, SlideOver, formatDate } from "./ui";
 
 /**
@@ -35,12 +43,23 @@ export function BillingSection({
   customerId: string;
   customerName: string;
 }) {
-  const { notify } = useWorkspace();
+  const { activeBusiness, notify } = useWorkspace();
   const today = todayIso();
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
+  const [plans, setPlans] = useState<Recurring[]>([]);
+  const [payment, setPayment] = useState<PaymentDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<
-    false | { title: string; amount: string; finalFor?: string; deposit?: boolean }
+    | false
+    | {
+        title: string;
+        amount: string;
+        gstIncluded?: boolean;
+        dueOn?: string;
+        finalFor?: string;
+        deposit?: boolean;
+        recurringPlan?: Recurring;
+      }
   >(false);
   const [depositCents, setDepositCents] = useState<number | null>(null);
   const [finals, setFinals] = useState<CustomerJourney["finalInvoices"]>([]);
@@ -50,15 +69,27 @@ export function BillingSection({
 
   const load = useCallback(async () => {
     setError(null);
-    const res = await listInvoices(customerId);
-    if (res.ok) setInvoices(res.data.invoices);
-    else setError(res.error);
+    const [invRes, journey, recRes, settingsRes] = await Promise.all([
+      listInvoices(customerId),
+      getJourney(customerId),
+      listRecurring(),
+      getPortalSettings(activeBusiness.id),
+    ]);
+    if (invRes.ok) setInvoices(invRes.data.invoices);
+    else setError(invRes.error);
     // A deposit owed from lock-in that hasn't been invoiced yet.
-    const journey = await getJourney(customerId);
     const deposit = journey.ok ? journey.data.journey.deposit : null;
     setDepositCents(deposit && !deposit.handled ? deposit.cents : null);
     setFinals(journey.ok ? journey.data.journey.finalInvoices : []);
-  }, [customerId]);
+    if (recRes.ok) {
+      setPlans(
+        recRes.data.recurring.filter(
+          (r) => r.active && r.direction === "in" && r.clientId === customerId,
+        ),
+      );
+    }
+    if (settingsRes.ok) setPayment(settingsRes.data.settings.payment);
+  }, [activeBusiness.id, customerId]);
 
   async function skipFinal(projectId: string) {
     const res = await markFinalInvoiceDone(projectId);
@@ -105,16 +136,11 @@ export function BillingSection({
   return (
     <div className="stack">
       <div className="section-bar">
-        <p className="section-bar__text">
-          Invoices {customerName} can see and pay in their portal. Make the invoice in your
-          accounting tool, then add it here.
-          {owing.length > 0 && (
-            <>
-              {" "}
-              <strong className="num">{formatAud(owingCents)}</strong> is unpaid.
-            </>
-          )}
-        </p>
+        {owing.length > 0 && (
+          <p className="section-bar__text">
+            <strong className="num">{formatAud(owingCents)}</strong> unpaid
+          </p>
+        )}
         <div className="section-bar__actions">
           <button
             type="button"
@@ -152,6 +178,46 @@ export function BillingSection({
         </div>
       )}
 
+      {plans.length > 0 && (
+        <section className="frame" aria-label="Recurring plans">
+          <div className="frame__head">
+            <h3 className="frame__title">Recurring plans</h3>
+          </div>
+          <ul className="requests">
+            {plans.map((plan) => (
+              <li key={plan.id} className="request">
+                <div className="request__head">
+                  <span className="request__who">{plan.name}</span>
+                  <span className="invoice__amount num">{formatAud(plan.amountCents)}</span>
+                  <span className="tag">{FREQUENCY_LABEL[plan.frequency]}</span>
+                </div>
+                <p className="invoice__meta num">
+                  Next due {formatDay(plan.nextDue)}
+                  {plan.gstIncluded ? " · includes GST" : " · no GST"}
+                </p>
+                <div className="request__actions">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() =>
+                      setAdding({
+                        title: `${plan.name} (${formatDay(plan.nextDue)})`.slice(0, 200),
+                        amount: String(plan.amountCents / 100),
+                        gstIncluded: plan.gstIncluded,
+                        dueOn: plan.nextDue >= today ? plan.nextDue : addDays(today, 14),
+                        recurringPlan: plan,
+                      })
+                    }
+                  >
+                    Issue invoice
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="frame" aria-label="Invoices">
         {error && (
           <div className="frame__state">
@@ -181,7 +247,7 @@ export function BillingSection({
               const overdue = invoiceOverdue(inv, today);
               const busy = busyId === inv.id;
               return (
-                <li key={inv.id} className="request">
+                <li key={inv.id} className="request" data-intel-focus={`invoice:${inv.id}`}>
                   <div className="request__head">
                     <span className="request__who">Invoice {inv.number}</span>
                     <span className="invoice__amount num">{formatAud(inv.amountCents)}</span>
@@ -223,6 +289,20 @@ export function BillingSection({
                     </p>
                   )}
                   <div className="request__actions">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() =>
+                        printInvoicePdf({
+                          businessName: activeBusiness.name,
+                          customerName,
+                          invoice: inv,
+                          payment,
+                        })
+                      }
+                    >
+                      Print / PDF
+                    </button>
                     {inv.status === "due" && (
                       <>
                         <button
@@ -332,6 +412,10 @@ export function BillingSection({
               // An invoice added from a reminder settles that reminder, and only that one.
               if (adding.finalFor) await markFinalInvoiceDone(adding.finalFor);
               if (adding.deposit) await markDepositDone(customerId);
+              if (adding.recurringPlan) {
+                const nextDue = nextDueAfter(adding.recurringPlan.nextDue, adding.recurringPlan.frequency);
+                await updateRecurring(adding.recurringPlan.id, { nextDue });
+              }
               setAdding(false);
               notify(`Invoice ${inv.number} is now in ${customerName}’s portal`);
               await load();
@@ -391,7 +475,7 @@ function InvoiceForm({
   onAdded,
 }: {
   /** What it's for and how much, when the form is opened for something specific. */
-  initial: { title: string; amount: string };
+  initial: { title: string; amount: string; gstIncluded?: boolean; dueOn?: string };
   customerId: string;
   customerName: string;
   today: string;
@@ -401,9 +485,9 @@ function InvoiceForm({
   const [number, setNumber] = useState("");
   const [title, setTitle] = useState(initial.title);
   const [amount, setAmount] = useState(initial.amount);
-  const [gstIncluded, setGstIncluded] = useState(true);
+  const [gstIncluded, setGstIncluded] = useState(initial.gstIncluded ?? true);
   const [issuedOn, setIssuedOn] = useState(today);
-  const [dueOn, setDueOn] = useState(addDays(today, 14));
+  const [dueOn, setDueOn] = useState(initial.dueOn ?? addDays(today, 14));
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

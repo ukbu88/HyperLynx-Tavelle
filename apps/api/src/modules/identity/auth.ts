@@ -4,15 +4,20 @@ import { magicLink } from "better-auth/plugins";
 import { createDb } from "@tavelle/db";
 import * as schema from "@tavelle/db/schema";
 import type { Env } from "../../env.js";
+import { resolveTrustedOrigins } from "../../lib/origin.js";
 import { runtimeOf } from "../../lib/runtime.js";
 import { sendTransactionalEmail } from "./email.js";
 
+export { resolveTrustedOrigins };
 export type AuthInstance = ReturnType<typeof createAuth>;
 
 function resolveBaseURL(env: Env): string {
   if (env.BETTER_AUTH_URL) return env.BETTER_AUTH_URL.replace(/\/$/, "");
-  if (env.ENVIRONMENT === "staging") {
+  if (runtimeOf(env) === "staging") {
     return "https://tavelle-api-staging.ukbu88.workers.dev";
+  }
+  if (runtimeOf(env) === "production") {
+    return "https://tavelle.ukbu88.workers.dev";
   }
   // Local Vite proxy origin (cookies + magic links).
   return "http://127.0.0.1:5173";
@@ -51,15 +56,13 @@ export function createAuth(env: Env) {
       minPasswordLength: 8,
       autoSignIn: true,
     },
-    trustedOrigins: [
-      baseURL,
-      "http://127.0.0.1:5173",
-      "http://localhost:5173",
-      "http://127.0.0.1:8787",
-      "http://localhost:8787",
-      "https://tavelle-api-staging.ukbu88.workers.dev",
-    ],
+    session: {
+      expiresIn: 60 * 60 * 24 * 14,
+      updateAge: 60 * 60 * 24,
+    },
+    trustedOrigins: resolveTrustedOrigins(env),
     advanced: {
+      useSecureCookies: runtimeOf(env) !== "development",
       ipAddress: {
         ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
       },

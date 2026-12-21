@@ -1,6 +1,5 @@
 import { and, eq } from "drizzle-orm";
 import {
-  createDb,
   memberships,
   organisations,
   orgBranding,
@@ -9,15 +8,11 @@ import {
 } from "@tavelle/db";
 import type { CreateOrganisationInput } from "@tavelle/contracts";
 import { newId } from "../../lib/ids.js";
-import type { Env } from "../../env.js";
+export { getDb } from "../../lib/db.js";
 import {
   ensureBusiness,
   ensureModuleEnabled,
 } from "../businesses/service.js";
-
-export function getDb(env: Env): TavelleDb {
-  return createDb(env.DB);
-}
 
 export async function listMembershipsForUser(db: TavelleDb, userId: string) {
   const rows = await db
