@@ -28,7 +28,7 @@ import {
   deleteClientNote,
   deleteContact,
   listCustomerActivity,
-  listCustomers,
+  listCustomersWithSummary,
   updateClientNote,
   updateContact,
   updateCustomer,
@@ -67,6 +67,11 @@ function serializeCustomer(row: {
   billingAddress: string | null;
   businessAddress: string | null;
   tags: string;
+  primaryPhone?: string | null;
+  primaryEmail?: string | null;
+  openJobTitle?: string | null;
+  openJobStage?: string | null;
+  openJobCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -92,6 +97,11 @@ function serializeCustomer(row: {
     billingAddress: row.billingAddress,
     businessAddress: row.businessAddress,
     tags: parseStringArray(row.tags),
+    primaryPhone: row.primaryPhone ?? null,
+    primaryEmail: row.primaryEmail ?? null,
+    openJobTitle: row.openJobTitle ?? null,
+    openJobStage: row.openJobStage ?? null,
+    openJobCount: row.openJobCount ?? 0,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
@@ -192,7 +202,7 @@ crmRoutes.get("/customers", async (c) => {
   if (!can(tenant.role, "client:read")) return c.json({ error: "forbidden" }, 403);
 
   const db = getDb(c.env);
-  const rows = await listCustomers(db, tenant);
+  const rows = await listCustomersWithSummary(db, tenant);
   return c.json({
     op: "customers.list",
     customers: rows.map(serializeCustomer),

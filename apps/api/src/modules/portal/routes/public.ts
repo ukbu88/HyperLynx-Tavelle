@@ -17,6 +17,7 @@ import { notifyStaffInstant } from "../message-nudges.js";
 import { addLead } from "../journey.js";
 import { downloadResponse, previewResponse } from "../onboarding.js";
 import { moduleEnabled } from "../service.js";
+import { recordLeadAttribution } from "../../../ocp/observability/attribution.js";
 import {
   applyQuoteAcceptance,
   getPublicAgreementByToken,
@@ -360,6 +361,22 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
       WEBHOOK_CORS,
     );
   }
+
+  // Record explicit OCP attribution & server-confirmed conversion (non-blocking).
+  await recordLeadAttribution(db, {
+    orgId: business.orgId,
+    businessId: business.id,
+    clientId: made.customer.id,
+    opportunityId: made.opportunityId,
+    externalReference: parsed.data.externalId,
+    leadKind: parsed.data.leadKind,
+    referrer: parsed.data.referrer,
+    landingPage: parsed.data.landingPage,
+    submittedAt: parsed.data.submittedAt,
+    ocpAttribution: parsed.data.ocpAttribution,
+  }).catch((err) => {
+    console.error("[ocp] attribution recording failed:", err);
+  });
 
   const origin = resolvePublicOrigin(c.env, c.req.url);
   const subject =

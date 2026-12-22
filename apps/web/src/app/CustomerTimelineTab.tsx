@@ -9,7 +9,97 @@ import {
   updateClientNote,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { ConfirmDialog, formatDateTime } from "./ui";
+import { getViewCache, setViewCache } from "../lib/view-cache";
+import { ConfirmDialog, SegmentedControl, formatDateTime } from "./ui";
+
+type ParsedNote = {
+  kind: "booking" | "enquiry" | "repair" | "other";
+  badge: string;
+  reference: string | null;
+  submittedLabel: string | null;
+  fields: Array<{ label: string; value: string }>;
+  body: string;
+};
+
+const STRUCTURED_KEYS = new Map<string, string>([
+  ["reference", "Reference"],
+  ["type", "Type"],
+  ["device", "Device"],
+  ["submitted", "Submitted"],
+  ["symptoms", "Fault / issue"],
+  ["logistics", "Logistics"],
+  ["suburb", "Suburb"],
+  ["outcome", "Outcome"],
+  ["repair id", "Repair ID"],
+  ["landing page", "Page"],
+  ["referrer", "Referrer"],
+]);
+
+/** Parses inbound webhook booking/enquiry notes and logged repair notes into crisp cards. */
+function parseStructuredNote(raw: string): ParsedNote | null {
+  const lines = raw.split(/\r?\n/);
+  const kv: Array<{ key: string; label: string; value: string }> = [];
+  const rest: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const colon = trimmed.indexOf(":");
+    if (colon > 0) {
+      const k = trimmed.slice(0, colon).trim().toLowerCase();
+      const label = STRUCTURED_KEYS.get(k);
+      if (label) {
+        const value = trimmed.slice(colon + 1).trim();
+        if (value) kv.push({ key: k, label, value });
+        continue;
+      }
+    }
+    rest.push(trimmed);
+  }
+
+  const hasTypeOrRef = kv.some((x) => x.key === "type" || x.key === "reference");
+  if (!hasTypeOrRef || kv.length < 2) return null;
+
+  const typeVal = kv.find((x) => x.key === "type")?.value.toLowerCase() ?? "";
+  let kind: ParsedNote["kind"] = "other";
+  let badge = "Submission";
+  if (typeVal.includes("booking")) {
+    kind = "booking";
+    badge = typeVal.includes("confirmed") ? "Confirmed booking" : "Booking request";
+  } else if (typeVal.includes("repair")) {
+    kind = "repair";
+    badge = "Repair logged";
+  } else if (typeVal.includes("enquiry") || kv.some((x) => x.key === "device")) {
+    kind = "enquiry";
+    badge = "Enquiry";
+  }
+
+  const reference = kv.find((x) => x.key === "reference")?.value ?? null;
+  const rawSubmitted = kv.find((x) => x.key === "submitted")?.value ?? null;
+  let submittedLabel: string | null = null;
+  if (rawSubmitted) {
+    const parsedDate = new Date(rawSubmitted);
+    submittedLabel = Number.isNaN(parsedDate.getTime())
+      ? rawSubmitted
+      : formatDateTime(parsedDate.toISOString());
+  }
+
+  const fields = kv
+    .filter((x) => !["reference", "type", "submitted", "landing page", "referrer", "repair id"].includes(x.key))
+    .map((x) => ({
+      label: x.label,
+      value: x.key === "logistics" ? x.value.charAt(0).toUpperCase() + x.value.slice(1) : x.value,
+    }));
+
+  return {
+    kind,
+    badge,
+    reference,
+    submittedLabel,
+    fields,
+    body: rest.join("\n"),
+  };
+}
 
 /**
  * A readable sentence for one recorded event. Notes are a different kind of
@@ -215,25 +305,46 @@ export function TimelineTab({
   customerName,
   canShare,
   onCount,
+  initialNotes,
+  initialEvents,
 }: {
   customerId: string;
   customerName: string;
   /** Client portal is on for this business, so notes can be shared with the customer. */
   canShare: boolean;
   onCount: (n: number) => void;
+  initialNotes?: ClientNote[] | null;
+  initialEvents?: CustomerActivityItem[];
 }) {
-  const { notify } = useWorkspace();
-  const [notes, setNotes] = useState<ClientNote[] | null>(null);
-  const [events, setEvents] = useState<CustomerActivityItem[]>([]);
+  const { activeBusiness, notify } = useWorkspace();
+  const cachedTimeline = getViewCache<{ notes: ClientNote[]; activity: CustomerActivityItem[] }>(
+    activeBusiness.id,
+    `customer:${customerId}:timeline`,
+  );
+  const [notes, setNotes] = useState<ClientNote[] | null>(
+    () => initialNotes ?? cachedTimeline?.notes ?? null,
+  );
+  const [events, setEvents] = useState<CustomerActivityItem[]>(
+    () => initialEvents ?? cachedTimeline?.activity ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<"all" | "notes">("all");
   const [body, setBody] = useState("");
+  const [composerOpen, setComposerOpen] = useState(false);
   const [share, setShare] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [removing, setRemoving] = useState<ClientNote | null>(null);
+
+  useEffect(() => {
+    if (initialNotes) setNotes(initialNotes);
+  }, [initialNotes]);
+
+  useEffect(() => {
+    if (initialEvents) setEvents(initialEvents);
+  }, [initialEvents]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -246,9 +357,13 @@ export function TimelineTab({
     const loadedEvents = activityRes.ok ? activityRes.data.activity : [];
     setNotes(loadedNotes);
     setEvents(loadedEvents);
+    setViewCache(activeBusiness.id, `customer:${customerId}:timeline`, {
+      notes: loadedNotes,
+      activity: loadedEvents,
+    });
     const visibleEvents = loadedEvents.filter((e) => describeActivity(e) !== null).length;
     onCount(loadedNotes.length + visibleEvents);
-  }, [customerId, onCount]);
+  }, [activeBusiness.id, customerId, onCount]);
 
   useEffect(() => {
     void load();
@@ -279,6 +394,7 @@ export function TimelineTab({
     if (!res.ok) return setSaveError(`The note wasn’t saved. ${res.error}`);
     setBody("");
     setShare(false);
+    setComposerOpen(false);
     await load();
   }
 
@@ -319,15 +435,19 @@ export function TimelineTab({
 
   return (
     <div className="stack">
-      <form className="composer" onSubmit={(e) => void onSubmit(e)}>
+      <form
+        className={composerOpen || body ? "composer composer--open" : "composer composer--compact"}
+        onSubmit={(e) => void onSubmit(e)}
+      >
         <label className="field">
-          <span className="field__label">Add a note</span>
+          <span className="visually-hidden">Add a note</span>
           <textarea
-            rows={3}
+            rows={composerOpen || body ? 3 : 1}
             maxLength={4000}
             value={body}
+            onFocus={() => setComposerOpen(true)}
             onChange={(e) => setBody(e.target.value)}
-            placeholder="Call summary, next step, anything worth remembering"
+            placeholder="Add a note…"
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.currentTarget.form?.requestSubmit();
@@ -340,40 +460,45 @@ export function TimelineTab({
             {saveError}
           </p>
         )}
-        <div className="composer__actions">
-          {canShare && (
-            <label className="check composer__share">
-              <input
-                type="checkbox"
-                checked={share}
-                onChange={(e) => setShare(e.target.checked)}
-              />
-              <span>Share with {customerName} in their portal</span>
-            </label>
-          )}
-          <button type="submit" className="btn btn--primary" disabled={saving || !body.trim()}>
-            {saving ? "Saving…" : "Save note"}
-          </button>
-        </div>
+        {(composerOpen || body) && (
+          <div className="composer__actions">
+            {canShare && (
+              <label className="check composer__share">
+                <input
+                  type="checkbox"
+                  checked={share}
+                  onChange={(e) => setShare(e.target.checked)}
+                />
+                <span>Share with {customerName} in their portal</span>
+              </label>
+            )}
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                setBody("");
+                setComposerOpen(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn--primary btn--sm" disabled={saving || !body.trim()}>
+              {saving ? "Saving…" : "Save note"}
+            </button>
+          </div>
+        )}
       </form>
 
-      <div className="views views--inline" role="group" aria-label="Show in timeline">
-        <button
-          type="button"
-          aria-pressed={show === "all"}
-          className={show === "all" ? "view view--active" : "view"}
-          onClick={() => setShow("all")}
-        >
-          Everything
-        </button>
-        <button
-          type="button"
-          aria-pressed={show === "notes"}
-          className={show === "notes" ? "view view--active" : "view"}
-          onClick={() => setShow("notes")}
-        >
-          Notes only
-        </button>
+      <div className="activity-toolbar">
+        <SegmentedControl
+          label="Show in activity"
+          value={show}
+          options={[
+            { value: "all", label: "Everything" },
+            { value: "notes", label: "Notes only" },
+          ]}
+          onChange={setShow}
+        />
       </div>
 
       <section className="frame" aria-label="Timeline">
@@ -447,52 +572,84 @@ export function TimelineTab({
                           </button>
                         </div>
                       </div>
-                    ) : (
-                      <>
-                        <p className="timeline__body">{entry.note.body}</p>
-                        <div className="timeline__meta">
-                          {canShare && (
-                            <span
-                              className={
-                                entry.note.visibility === "customer"
-                                  ? "tag tag--shared"
-                                  : "tag tag--internal"
-                              }
-                            >
-                              {entry.note.visibility === "customer"
-                                ? "Shared with customer"
-                                : "Internal only"}
-                            </span>
+                    ) : (() => {
+                      const structured = parseStructuredNote(entry.note.body);
+                      return (
+                        <>
+                          {structured ? (
+                            <div className={`booking-card booking-card--${structured.kind}`}>
+                              <div className="booking-card__head">
+                                <span className={`booking-card__badge booking-card__badge--${structured.kind}`}>
+                                  {structured.badge}
+                                </span>
+                                {structured.reference && (
+                                  <span className="booking-card__ref num">{structured.reference}</span>
+                                )}
+                                {structured.submittedLabel && (
+                                  <span className="booking-card__when num">{structured.submittedLabel}</span>
+                                )}
+                              </div>
+                              {structured.fields.length > 0 && (
+                                <dl className="booking-card__grid">
+                                  {structured.fields.map((f) => (
+                                    <div key={f.label} className="booking-card__field">
+                                      <dt>{f.label}</dt>
+                                      <dd>{f.value}</dd>
+                                    </div>
+                                  ))}
+                                </dl>
+                              )}
+                              {structured.body && (
+                                <p className="booking-card__body">{structured.body}</p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="timeline__body">{entry.note.body}</p>
                           )}
-                          {canShare && (
+                          <div className="timeline__meta">
+                            {canShare && (
+                              <span
+                                className={
+                                  entry.note.visibility === "customer"
+                                    ? "tag tag--shared"
+                                    : "tag tag--internal"
+                                }
+                              >
+                                {entry.note.visibility === "customer"
+                                  ? "Shared with customer"
+                                  : "Internal only"}
+                              </span>
+                            )}
+                            {canShare && (
+                              <button
+                                type="button"
+                                className="link-btn link-btn--sm"
+                                disabled={busyId === entry.note.id}
+                                onClick={() => void toggleShared(entry.note)}
+                              >
+                                {entry.note.visibility === "customer"
+                                  ? "Stop sharing"
+                                  : "Share with customer"}
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="link-btn link-btn--sm"
-                              disabled={busyId === entry.note.id}
-                              onClick={() => void toggleShared(entry.note)}
+                              onClick={() => setEditing({ id: entry.note.id, body: entry.note.body })}
                             >
-                              {entry.note.visibility === "customer"
-                                ? "Stop sharing"
-                                : "Share with customer"}
+                              Edit
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="link-btn link-btn--sm"
-                            onClick={() => setEditing({ id: entry.note.id, body: entry.note.body })}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            className="link-btn link-btn--sm link-btn--danger"
-                            onClick={() => setRemoving(entry.note)}
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </>
-                    )}
+                            <button
+                              type="button"
+                              className="link-btn link-btn--sm link-btn--danger"
+                              onClick={() => setRemoving(entry.note)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </li>
               ),

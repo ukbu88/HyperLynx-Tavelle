@@ -8,46 +8,61 @@ import {
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Customer, CustomerStatus } from "@tavelle/contracts";
-import { createContact, createCustomer, listCustomers } from "../lib/api";
+import { createClientNote, createContact, createCustomer, listCustomers } from "../lib/api";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { useWorkspace } from "./AppLayout";
 import { LeadForm } from "./CustomerJourney";
 import { CustomersImportForm } from "./CustomersImport";
+import { PageGate } from "./PageGate";
 import {
   Field,
   Icon,
   PAGE_SIZE,
   PageHeader,
   Pager,
+  SegmentedControl,
   SlideOver,
   StatusBadge,
   formatDate,
+  splitJobTitle,
 } from "./ui";
 
-type View = "current" | "prospect" | "active" | "archived" | "all";
+type View = "all" | "prospect" | "active" | "archived";
 const VIEWS: Array<{ key: View; label: string }> = [
-  { key: "current", label: "Current" },
-  { key: "prospect", label: "Prospects" },
+  { key: "all", label: "All" },
+  { key: "prospect", label: "New" },
   { key: "active", label: "Active" },
   { key: "archived", label: "Archived" },
-  { key: "all", label: "All" },
 ];
 
+function normalizeView(raw: string | null): View {
+  if (raw === "current" || !raw) return "all";
+  return VIEWS.some((v) => v.key === raw) ? (raw as View) : "all";
+}
+
 function inView(status: CustomerStatus, view: View) {
-  if (view === "all") return true;
-  if (view === "current") return status !== "archived";
+  if (view === "all") return status !== "archived";
   return status === view;
 }
+
+const NOISE_TAGS = new Set(["website", "enquiry", "booking-request", "confirmed-booking"]);
+
+function pickTags(tags: string[]): string[] {
+  const clean = tags.filter((t) => !NOISE_TAGS.has(t.toLowerCase()));
+  return (clean.length > 0 ? clean : tags).slice(0, 2);
+}
+
 type SortKey = "name" | "updatedAt";
 
 export function CustomersPage() {
   const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
-  const [customers, setCustomers] = useState<Customer[] | null>(null);
+  const [customers, setCustomers] = useState<Customer[] | null>(
+    () => getViewCache<Customer[]>(activeBusiness.id, "customers") ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const view: View = VIEWS.some((v) => v.key === params.get("view"))
-    ? (params.get("view") as View)
-    : "current";
+  const view = normalizeView(params.get("view"));
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({
     key: "updatedAt",
     dir: "desc",
@@ -59,12 +74,20 @@ export function CustomersPage() {
   const [importing, setImporting] = useState(false);
   const navigate = useNavigate();
 
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listCustomers();
-    if (res.ok) setCustomers(res.data.customers);
-    else setError(res.error);
-  }, []);
+  const load = useCallback(
+    async (force = false) => {
+      setError(null);
+      const res = await fetchApiCached(activeBusiness.id, "customers", listCustomers, {
+        force,
+        map: (d) => d.customers,
+      });
+      if (res.ok) {
+        setCustomers(res.data.customers);
+        setViewCache(activeBusiness.id, "customers", res.data.customers);
+      } else setError(res.error);
+    },
+    [activeBusiness.id],
+  );
 
   useEffect(() => {
     void load();
@@ -83,20 +106,23 @@ export function CustomersPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const rows = (customers ?? []).filter(
-      (c) =>
-        inView(c.status, view) &&
-        (q === "" ||
-          c.name.toLowerCase().includes(q) ||
-          (c.priority ?? "").toLowerCase().includes(q) ||
-          (c.website ?? "").toLowerCase().includes(q) ||
-          c.instagram.some((h) => h.toLowerCase().includes(q)) ||
-          c.tags.some((t) => t.toLowerCase().includes(q)) ||
-          (c.industry ?? "").toLowerCase().includes(q)),
-    );
+    const rows = (customers ?? []).filter((c) => {
+      if (!inView(c.status, view)) return false;
+      if (q === "") return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.primaryPhone ?? "").toLowerCase().includes(q) ||
+        (c.primaryEmail ?? "").toLowerCase().includes(q) ||
+        (c.openJobTitle ?? "").toLowerCase().includes(q) ||
+        (c.openJobStage ?? "").toLowerCase().includes(q) ||
+        (c.externalId ?? "").toLowerCase().includes(q) ||
+        (c.source ?? "").toLowerCase().includes(q) ||
+        (c.industry ?? "").toLowerCase().includes(q) ||
+        c.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
     const dir = sort.dir === "asc" ? 1 : -1;
     return rows.sort((a, b) =>
       sort.key === "name"
@@ -120,7 +146,7 @@ export function CustomersPage() {
   }, [query, view]);
 
   function setView(next: View) {
-    setParams(next === "current" ? {} : { view: next }, { replace: true });
+    setParams(next === "all" ? {} : { view: next }, { replace: true });
   }
 
   function toggleSort(key: SortKey) {
@@ -137,7 +163,7 @@ export function CustomersPage() {
   }
 
   function setCreating(open: boolean) {
-    const next: Record<string, string> = view === "current" ? {} : { view };
+    const next: Record<string, string> = view === "all" ? {} : { view };
     if (open) next.new = "1";
     setParams(next, { replace: true });
   }
@@ -148,17 +174,21 @@ export function CustomersPage() {
   }
 
   return (
-    <>
+    <PageGate ready={customers !== null || error !== null}>
       <PageHeader
         title="Customers"
         actions={
           <div className="section-bar__actions">
-            <button type="button" className="btn btn--ghost" onClick={() => setImporting(true)}>
+            <button
+              type="button"
+              className="btn btn--ghost hide-xs"
+              onClick={() => setImporting(true)}
+            >
               Import CSV
             </button>
             <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
               <Icon name="plus" />
-              New customer
+              New<span className="hide-xs"> customer</span>
             </button>
           </div>
         }
@@ -173,7 +203,7 @@ export function CustomersPage() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Name, tag or industry"
+            placeholder="Name, phone, device or ref"
             aria-label="Search customers"
           />
           <kbd className="search__kbd" aria-hidden="true">
@@ -182,7 +212,7 @@ export function CustomersPage() {
         </label>
       </div>
 
-      <div className="views" role="tablist" aria-label="Customer views">
+      <div className="views views--fit" role="tablist" aria-label="Customer views">
         {VIEWS.map((v) => (
           <button
             key={v.key}
@@ -200,19 +230,19 @@ export function CustomersPage() {
 
       <section className="frame" aria-label="Customer list">
         <div className="frame__scroll">
-          <table className="table">
+          <table className="table table--cards cust-table">
             <thead>
               <tr>
                 <th scope="col" aria-sort={sortAria("name")}>
                   <button type="button" className="th-btn" onClick={() => toggleSort("name")}>
-                    Name
+                    Customer
                     <SortMark active={sort.key === "name"} dir={sort.dir} />
                   </button>
                 </th>
-                <th scope="col">Status</th>
                 <th scope="col" className="col-wide">
-                  Tags
+                  Contact
                 </th>
+                <th scope="col">Status</th>
                 <th scope="col" aria-sort={sortAria("updatedAt")}>
                   <button
                     type="button"
@@ -235,37 +265,77 @@ export function CustomersPage() {
                     </td>
                   </tr>
                 ))}
-              {rows.map((c) => (
-                <tr key={c.id} className="table__row">
-                  <th scope="row">
-                    <Link className="row-link" to={`/app/customers/${c.id}`}>
-                      {c.name}
-                      <Icon name="chevronRight" className="row-link__chev" />
-                    </Link>
-                  </th>
-                  <td>
-                    <StatusBadge status={c.status} />
-                  </td>
-                  <td className="col-wide">
-                    {!c.priority && c.tags.length === 0 ? (
-                      <span className="muted">–</span>
-                    ) : (
-                      <span className="taglist">
-                        {c.priority && <span className="tag tag--priority">{c.priority}</span>}
-                        {c.tags.slice(0, c.priority ? 2 : 3).map((t) => (
-                          <span key={t} className="tag">
-                            {t}
+              {rows.map((c) => {
+                const job = c.openJobTitle ? splitJobTitle(c.openJobTitle) : null;
+                const displayTags = pickTags(c.tags);
+                return (
+                  <tr key={c.id} className="table__row cust-row">
+                    <th scope="row">
+                      <Link className="cust-row__main" to={`/app/customers/${c.id}`}>
+                        <span className="cust-row__title">
+                          <span className="cust-row__name">{c.name}</span>
+                          <Icon name="chevronRight" className="row-link__chev" />
+                        </span>
+                        {job ? (
+                          <span className="cust-row__sub">
+                            <span className="cust-row__job">{job.title}</span>
+                            {c.openJobStage && (
+                              <span className="cust-row__stage">{c.openJobStage}</span>
+                            )}
+                            {c.openJobCount > 1 && (
+                              <span className="muted">+{c.openJobCount - 1}</span>
+                            )}
                           </span>
-                        ))}
-                        {c.tags.length > (c.priority ? 2 : 3) && (
-                          <span className="muted">+{c.tags.length - (c.priority ? 2 : 3)}</span>
+                        ) : c.primaryPhone || c.primaryEmail ? (
+                          <span className="cust-row__sub">
+                            <span>{c.primaryPhone ?? c.primaryEmail}</span>
+                          </span>
+                        ) : null}
+                      </Link>
+                    </th>
+                    <td className="col-wide">
+                      <div className="cust-row__contact">
+                        {c.primaryPhone && (
+                          <a
+                            className="cust-row__phone num"
+                            href={`tel:${c.primaryPhone}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Icon name="phone" />
+                            {c.primaryPhone}
+                          </a>
                         )}
-                      </span>
-                    )}
-                  </td>
-                  <td className="num">{formatDate(c.updatedAt)}</td>
-                </tr>
-              ))}
+                        {!c.primaryPhone && c.primaryEmail && (
+                          <span className="cust-row__email">{c.primaryEmail}</span>
+                        )}
+                        {displayTags.length > 0 && (
+                          <span className="taglist">
+                            {displayTags.map((t) => (
+                              <span key={t} className="tag">
+                                {t}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="cust-row__status">
+                      <StatusBadge status={c.status} />
+                      {c.primaryPhone && (
+                        <a
+                          className="cust-call-btn"
+                          href={`tel:${c.primaryPhone}`}
+                          aria-label={`Call ${c.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <Icon name="phone" />
+                        </a>
+                      )}
+                    </td>
+                    <td className="num table__meta-cell">{formatDate(c.updatedAt)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -281,7 +351,7 @@ export function CustomersPage() {
         {customers !== null && !error && customers.length === 0 && (
           <div className="frame__state">
             <p className="frame__state-title">No customers in {activeBusiness.name} yet</p>
-            <p>Add the first one to start a record of contacts and notes.</p>
+            <p>Add the first customer to track enquiries, messages and repairs.</p>
             <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
               <Icon name="plus" />
               New customer
@@ -316,6 +386,8 @@ export function CustomersPage() {
           <LeadForm
             onCancel={() => setCreating(false)}
             onAdded={(customerId) => {
+              invalidateViewCache(activeBusiness.id, "customers");
+              invalidateViewCache(activeBusiness.id, "overview:");
               notify("Lead added");
               navigate(`/app/customers/${customerId}`);
             }}
@@ -333,13 +405,14 @@ export function CustomersPage() {
             onCancel={() => setImporting(false)}
             onImported={async (count) => {
               setImporting(false);
+              invalidateViewCache(activeBusiness.id, "overview:");
               notify(`Imported ${count} ${count === 1 ? "customer" : "customers"}`);
-              await load();
+              await load(true);
             }}
           />
         )}
       </SlideOver>
-    </>
+    </PageGate>
   );
 }
 
@@ -361,37 +434,48 @@ function NewCustomerForm({
   const { notify } = useWorkspace();
   const navigate = useNavigate();
   const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [status, setStatus] = useState<CustomerStatus>("prospect");
-  const [contactName, setContactName] = useState("");
-  const [contactEmail, setContactEmail] = useState("");
-  const [contactPhone, setContactPhone] = useState("");
+  const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    const cleanName = name.trim();
+    if (!cleanName) return;
     setSaving(true);
     setError(null);
-    const res = await createCustomer({ name: name.trim(), status });
+    const res = await createCustomer({
+      name: cleanName,
+      status,
+      customerType: "individual",
+    });
     if (!res.ok) {
       setSaving(false);
       setError(`The customer wasn’t added. ${res.error}`);
       return;
     }
     const customer = res.data.customer;
-    if (contactName.trim()) {
+    if (phone.trim() || email.trim()) {
       const contactRes = await createContact({
         clientId: customer.id,
-        name: contactName.trim(),
-        email: contactEmail.trim() || null,
-        phone: contactPhone.trim() || null,
+        name: cleanName,
+        email: email.trim() || null,
+        phone: phone.trim() || null,
         isPrimary: true,
       });
       if (!contactRes.ok) {
-        notify(`${customer.name} was added, but the contact wasn’t saved. Add it from the record.`, "error");
-        navigate(`/app/customers/${customer.id}?tab=contacts`);
-        return;
+        notify(`${customer.name} was added, but contact details weren’t saved.`, "error");
       }
+    }
+    if (note.trim()) {
+      await createClientNote({
+        clientId: customer.id,
+        body: note.trim(),
+        visibility: "internal",
+      });
     }
     notify(`${customer.name} added to ${businessName}`);
     navigate(`/app/customers/${customer.id}`);
@@ -399,7 +483,7 @@ function NewCustomerForm({
 
   return (
     <form className="form" onSubmit={(e) => void onSubmit(e)}>
-      <Field label="Customer name" hint="The company or person you do business with.">
+      <Field label="Name">
         <input
           type="text"
           required
@@ -407,66 +491,56 @@ function NewCustomerForm({
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
+          placeholder="Jordan Lee"
         />
       </Field>
 
-      <fieldset className="form__group">
-        <legend>Where the relationship stands</legend>
-        <label className="choice">
+      <div className="form__pair">
+        <Field label="Phone">
           <input
-            type="radio"
-            name="status"
-            checked={status === "prospect"}
-            onChange={() => setStatus("prospect")}
-          />
-          <span className="choice__text">
-            <span className="choice__label">Prospect</span>
-            <span className="choice__hint">Someone you’re talking to who isn’t a customer yet.</span>
-          </span>
-        </label>
-        <label className="choice">
-          <input
-            type="radio"
-            name="status"
-            checked={status === "active"}
-            onChange={() => setStatus("active")}
-          />
-          <span className="choice__text">
-            <span className="choice__label">Customer</span>
-            <span className="choice__hint">Already working with {businessName}.</span>
-          </span>
-        </label>
-      </fieldset>
-
-      <fieldset className="form__group">
-        <legend>Primary contact (optional)</legend>
-        <Field label="Contact name">
-          <input
-            type="text"
-            maxLength={200}
+            type="tel"
+            inputMode="tel"
+            maxLength={40}
             autoComplete="off"
-            value={contactName}
-            onChange={(e) => setContactName(e.target.value)}
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="0412 345 678"
           />
         </Field>
         <Field label="Email">
           <input
             type="email"
+            inputMode="email"
             autoComplete="off"
-            value={contactEmail}
-            onChange={(e) => setContactEmail(e.target.value)}
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="jordan@email.com"
           />
         </Field>
-        <Field label="Phone">
-          <input
-            type="tel"
-            maxLength={40}
-            autoComplete="off"
-            value={contactPhone}
-            onChange={(e) => setContactPhone(e.target.value)}
-          />
-        </Field>
-      </fieldset>
+      </div>
+
+      <div className="field">
+        <span className="field__label">Status</span>
+        <SegmentedControl
+          label="Customer status"
+          value={status}
+          options={[
+            { value: "prospect", label: "New" },
+            { value: "active", label: "Active" },
+          ]}
+          onChange={(v) => setStatus(v)}
+        />
+      </div>
+
+      <Field label="Device or note (optional)">
+        <textarea
+          rows={3}
+          maxLength={4000}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="iPhone 15 — cracked screen, wants pickup"
+        />
+      </Field>
 
       {error && (
         <p className="form__error" role="alert">
@@ -475,7 +549,7 @@ function NewCustomerForm({
       )}
 
       <div className="form__actions">
-        <button type="submit" className="btn btn--primary" disabled={saving}>
+        <button type="submit" className="btn btn--primary" disabled={saving || !name.trim()}>
           {saving ? "Adding…" : "Add customer"}
         </button>
         <button type="button" className="btn btn--ghost" onClick={onCancel}>

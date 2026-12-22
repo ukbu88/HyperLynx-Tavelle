@@ -1,8 +1,9 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   businessModuleConfig,
   businesses,
   clients,
+  membershipBusinessAccess,
   type TavelleDb,
 } from "@tavelle/db";
 import {
@@ -21,6 +22,102 @@ export async function listBusinessesForOrg(db: TavelleDb, orgId: string) {
     .where(and(eq(businesses.orgId, orgId), eq(businesses.status, "active")))
     .orderBy(asc(businesses.name))
     .all();
+}
+
+/**
+ * Active businesses a specific org member is allowed to access.
+ * Owners always see all businesses; non-owners with 0 allowlist rows also see
+ * all (backward-compatible). 1+ allowlist rows strictly restrict access.
+ */
+export async function listAllowedBusinessesForUser(
+  db: TavelleDb,
+  orgId: string,
+  membershipId: string | undefined,
+  role: string,
+) {
+  const all = await listBusinessesForOrg(db, orgId);
+  if (role === "owner" || !membershipId) return all;
+  const rows = await db
+    .select({ businessId: membershipBusinessAccess.businessId })
+    .from(membershipBusinessAccess)
+    .where(
+      and(
+        eq(membershipBusinessAccess.orgId, orgId),
+        eq(membershipBusinessAccess.membershipId, membershipId),
+      ),
+    )
+    .all();
+  if (rows.length === 0) return all;
+  const allowed = new Set(rows.map((r) => r.businessId));
+  return all.filter((b) => allowed.has(b.id));
+}
+
+export async function isBusinessAllowedForUser(
+  db: TavelleDb,
+  orgId: string,
+  membershipId: string | undefined,
+  role: string,
+  businessId: string,
+): Promise<boolean> {
+  const allowed = await listAllowedBusinessesForUser(db, orgId, membershipId, role);
+  return allowed.some((b) => b.id === businessId);
+}
+
+/** Business ID allowlists keyed by membershipId for an org. */
+export async function businessAccessByMembership(db: TavelleDb, orgId: string) {
+  const rows = await db
+    .select({
+      membershipId: membershipBusinessAccess.membershipId,
+      businessId: membershipBusinessAccess.businessId,
+    })
+    .from(membershipBusinessAccess)
+    .where(eq(membershipBusinessAccess.orgId, orgId))
+    .all();
+  const map = new Map<string, string[]>();
+  for (const r of rows) {
+    const list = map.get(r.membershipId) ?? [];
+    list.push(r.businessId);
+    map.set(r.membershipId, list);
+  }
+  return map;
+}
+
+export async function replaceMemberBusinessAccess(
+  db: TavelleDb,
+  orgId: string,
+  membershipId: string,
+  businessIds: string[],
+): Promise<{ ok: true; businessIds: string[] } | { ok: false; error: "invalid_business" }> {
+  const uniqueIds = [...new Set(businessIds)];
+  if (uniqueIds.length > 0) {
+    const valid = await db
+      .select({ id: businesses.id })
+      .from(businesses)
+      .where(and(eq(businesses.orgId, orgId), inArray(businesses.id, uniqueIds)))
+      .all();
+    if (valid.length !== uniqueIds.length) {
+      return { ok: false, error: "invalid_business" };
+    }
+  }
+  await db
+    .delete(membershipBusinessAccess)
+    .where(
+      and(
+        eq(membershipBusinessAccess.orgId, orgId),
+        eq(membershipBusinessAccess.membershipId, membershipId),
+      ),
+    );
+  const now = new Date();
+  for (const businessId of uniqueIds) {
+    await db.insert(membershipBusinessAccess).values({
+      id: newId(),
+      orgId,
+      membershipId,
+      businessId,
+      createdAt: now,
+    });
+  }
+  return { ok: true, businessIds: uniqueIds };
 }
 
 export async function getBusinessInOrg(

@@ -29,16 +29,21 @@ import {
   updateOpportunity,
 } from "../lib/api";
 import { formatDay, todayIso } from "../lib/dates";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { useWorkspace } from "./AppLayout";
 import { ClientLaunchWizard } from "./ClientLaunchWizard";
+import { PageGate } from "./PageGate";
 import {
   Field,
   Icon,
   PAGE_SIZE,
   PageHeader,
   Pager,
+  SegmentedControl,
   SlideOver,
   formatDateTime,
+  splitJobTitle,
+  useMediaQuery,
 } from "./ui";
 
 /* ——— Small helpers ——— */
@@ -118,6 +123,9 @@ export function OpportunityPanel({
   onLaunchPortal?: (opportunity: Opportunity) => void;
   onClose: () => void;
 }) {
+  const { activeBusiness } = useWorkspace();
+  const hasPortal = activeBusiness.modules.includes("portal");
+  const isAgency = hasPortal || activeBusiness.modules.includes("projects");
   const existing = target.mode === "edit" ? target.opportunity : null;
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
@@ -218,7 +226,7 @@ export function OpportunityPanel({
     }
 
     const fields = {
-      title: title.trim() || (customerMode === "new" && leadBusiness.trim() ? `${leadBusiness.trim()} website` : ""),
+      title: title.trim() || (customerMode === "new" && leadBusiness.trim() ? `${leadBusiness.trim()} job` : ""),
       valueCents: cents,
       ownerUserId: ownerUserId || null,
       nextFollowUp: nextFollowUp || null,
@@ -240,7 +248,7 @@ export function OpportunityPanel({
       setError(`The opportunity wasn’t ${existing ? "saved" : "added"}. ${res.error}`);
       return;
     }
-    await onChanged(res.data.opportunity, existing ? "Opportunity saved" : "Lead added to pipeline");
+    await onChanged(res.data.opportunity, existing ? (isAgency ? "Opportunity saved" : "Job saved") : isAgency ? "Lead added to pipeline" : "Job added");
   }
 
   async function setOutcome(status: "open" | "won" | "lost") {
@@ -283,26 +291,19 @@ export function OpportunityPanel({
       <form className="form" onSubmit={(e) => void onSubmit(e)}>
         {!existing && !fixedClientId && (
           <>
-            <div className="views views--inline" role="group" aria-label="Lead or existing customer">
-              <button
-                type="button"
-                className={customerMode === "new" ? "view view--active" : "view"}
-                onClick={() => setCustomerMode("new")}
-              >
-                New lead
-              </button>
-              <button
-                type="button"
-                className={customerMode === "existing" ? "view view--active" : "view"}
-                onClick={() => setCustomerMode("existing")}
-              >
-                Existing customer
-              </button>
-            </div>
+            <SegmentedControl
+              label="Customer type"
+              value={customerMode}
+              options={[
+                { value: "new", label: "New customer" },
+                { value: "existing", label: "Existing" },
+              ]}
+              onChange={setCustomerMode}
+            />
 
             {customerMode === "new" ? (
               <>
-                <Field label="Business / Lead name">
+                <Field label="Customer name">
                   <input
                     type="text"
                     required
@@ -310,28 +311,21 @@ export function OpportunityPanel({
                     autoFocus
                     value={leadBusiness}
                     onChange={(e) => setLeadBusiness(e.target.value)}
-                    placeholder="Bayside Plumbing"
+                    placeholder="Jordan Lee"
                   />
                 </Field>
-                <Field label="Contact name" hint="Optional — added as their primary contact for portal invites later.">
-                  <input
-                    type="text"
-                    maxLength={120}
-                    value={leadContactName}
-                    onChange={(e) => setLeadContactName(e.target.value)}
-                    placeholder="Jake Mitchell"
-                  />
-                </Field>
-                <div className="form__pair">
-                  <Field label="Email">
+                {isAgency && (
+                  <Field label="Contact name" hint="Optional — added as their primary contact for portal invites later.">
                     <input
-                      type="email"
-                      maxLength={160}
-                      value={leadEmail}
-                      onChange={(e) => setLeadEmail(e.target.value)}
-                      placeholder="jake@bayside.com.au"
+                      type="text"
+                      maxLength={120}
+                      value={leadContactName}
+                      onChange={(e) => setLeadContactName(e.target.value)}
+                      placeholder="Jake Mitchell"
                     />
                   </Field>
+                )}
+                <div className="form__pair">
                   <Field label="Phone">
                     <input
                       type="tel"
@@ -339,6 +333,15 @@ export function OpportunityPanel({
                       value={leadPhone}
                       onChange={(e) => setLeadPhone(e.target.value)}
                       placeholder="0412 345 678"
+                    />
+                  </Field>
+                  <Field label="Email">
+                    <input
+                      type="email"
+                      maxLength={160}
+                      value={leadEmail}
+                      onChange={(e) => setLeadEmail(e.target.value)}
+                      placeholder="jordan@email.com"
                     />
                   </Field>
                 </div>
@@ -358,14 +361,14 @@ export function OpportunityPanel({
           </>
         )}
 
-        <Field label="Opportunity / Project">
+        <Field label={isAgency ? "Opportunity / Project" : "Device / Job"}>
           <input
             type="text"
             required={existing !== null || customerMode === "existing"}
             maxLength={160}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={leadBusiness.trim() ? `${leadBusiness.trim()} website` : "Website rebuild"}
+            placeholder={isAgency ? "Website rebuild" : "iPhone 15 screen repair"}
           />
         </Field>
 
@@ -449,7 +452,7 @@ export function OpportunityPanel({
         )}
         <div className="form__actions">
           <button type="submit" className="btn btn--primary" disabled={saving}>
-            {saving ? "Saving…" : existing ? "Save opportunity" : "Add opportunity"}
+            {saving ? "Saving…" : existing ? (isAgency ? "Save opportunity" : "Save job") : isAgency ? "Add opportunity" : "Add job"}
           </button>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             Cancel
@@ -462,7 +465,7 @@ export function OpportunityPanel({
           <h3 className="settings__subtitle">Outcome</h3>
           {closed ? (
             <div className="form__actions">
-              {existing.status === "won" && onLaunchPortal && (
+              {existing.status === "won" && hasPortal && onLaunchPortal && (
                 <button
                   type="button"
                   className="btn btn--primary"
@@ -477,7 +480,7 @@ export function OpportunityPanel({
                 disabled={saving}
                 onClick={() => void setOutcome("open")}
               >
-                Reopen opportunity
+                {isAgency ? "Reopen opportunity" : "Reopen job"}
               </button>
             </div>
           ) : losing ? (
@@ -561,14 +564,34 @@ const TABLE_VIEWS: Array<{ key: TableView; label: string }> = [
 
 export function PipelinePage() {
   const { activeBusiness, notify } = useWorkspace();
+  const hasPortal = activeBusiness.modules.includes("portal");
+  const isAgency = hasPortal || activeBusiness.modules.includes("projects");
+  const phone = useMediaQuery("(max-width: 767.98px)");
   const [params, setParams] = useSearchParams();
-  const [pipelines, setPipelines] = useState<Pipeline[] | null>(null);
-  const [opportunities, setOpportunities] = useState<Opportunity[] | null>(null);
+  const initialPipelineParam = params.get("pipeline") ?? undefined;
+  const cachedPipelines = getViewCache<Pipeline[]>(activeBusiness.id, "jobs:pipelines") ?? null;
+  const cachedInitialPipeline =
+    cachedPipelines?.find((p) => p.id === initialPipelineParam) ?? cachedPipelines?.[0];
+  const cachedInitialOpps = cachedInitialPipeline
+    ? (getViewCache<Opportunity[]>(activeBusiness.id, `jobs:opps:${cachedInitialPipeline.id}`) ??
+      getViewCache<Opportunity[]>(activeBusiness.id, "jobs:allOpps")?.filter(
+        (o) => o.pipelineId === cachedInitialPipeline.id,
+      ) ??
+      null)
+    : null;
+  const [pipelines, setPipelines] = useState<Pipeline[] | null>(cachedPipelines);
+  const [opportunities, setOpportunities] = useState<Opportunity[] | null>(cachedInitialOpps);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState<PanelTarget | null>(null);
   const [launching, setLaunching] = useState<Opportunity | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [mobileStageId, setMobileStageId] = useState<string | null>(() =>
+    cachedInitialPipeline
+      ? (getViewCache<string>(activeBusiness.id, `jobs:mobileStage:${cachedInitialPipeline.id}`) ??
+        null)
+      : null,
+  );
   const [page, setPage] = useState(1);
   const dragId = useRef<string | null>(null);
 
@@ -590,26 +613,89 @@ export function PipelinePage() {
 
   const loadPipelines = useCallback(async () => {
     const res = await listPipelines();
-    if (res.ok) setPipelines(res.data.pipelines);
-    else setError(res.error);
-  }, []);
+    if (res.ok) {
+      setPipelines(res.data.pipelines);
+      setViewCache(activeBusiness.id, "jobs:pipelines", res.data.pipelines);
+    } else setError(res.error);
+  }, [activeBusiness.id]);
 
-  const loadOpportunities = useCallback(async () => {
-    if (!pipelineId) return;
-    setError(null);
-    const res = await listOpportunities({ pipelineId });
-    if (res.ok) setOpportunities(res.data.opportunities);
-    else setError(res.error);
-  }, [pipelineId]);
+  const loadOpportunities = useCallback(
+    async (targetPipelineId?: string, force = false) => {
+      const pid = targetPipelineId ?? pipelineId;
+      if (!pid) return;
+      setError(null);
+      const res = await fetchApiCached(
+        activeBusiness.id,
+        `jobs:opps:${pid}`,
+        () => listOpportunities({ pipelineId: pid }),
+        { force, map: (d) => d.opportunities },
+      );
+      if (res.ok) {
+        setOpportunities(res.data.opportunities);
+        setViewCache(activeBusiness.id, `jobs:opps:${pid}`, res.data.opportunities);
+      } else setError(res.error);
+    },
+    [activeBusiness.id, pipelineId],
+  );
 
+  // Cold load in parallel so pipelines and opportunities arrive in one batch —
+  // never flashing a premature default stage pill before counts resolve.
   useEffect(() => {
-    void loadPipelines();
-  }, [loadPipelines]);
+    let cancelled = false;
+    const bid = activeBusiness.id;
+    const oppsKey = initialPipelineParam ? `jobs:opps:${initialPipelineParam}` : "jobs:allOpps";
+    void Promise.all([
+      fetchApiCached(bid, "jobs:pipelines", listPipelines, { map: (d) => d.pipelines }),
+      fetchApiCached(
+        bid,
+        oppsKey,
+        () => listOpportunities(initialPipelineParam ? { pipelineId: initialPipelineParam } : {}),
+        { map: (d) => d.opportunities },
+      ),
+    ]).then(([pRes, oRes]) => {
+      if (cancelled) return;
+      if (!pRes.ok) {
+        setError(pRes.error);
+        return;
+      }
+      const nextPipelines = pRes.data.pipelines;
+      setViewCache(bid, "jobs:pipelines", nextPipelines);
+      const active =
+        nextPipelines.find((p) => p.id === initialPipelineParam) ?? nextPipelines[0];
+      if (!oRes.ok) {
+        setPipelines(nextPipelines);
+        setError(oRes.error);
+        return;
+      }
+      const filtered = active
+        ? oRes.data.opportunities.filter((o) => o.pipelineId === active.id)
+        : oRes.data.opportunities;
+      if (active) {
+        setViewCache(bid, `jobs:opps:${active.id}`, filtered);
+        const savedStage = getViewCache<string>(bid, `jobs:mobileStage:${active.id}`);
+        if (savedStage && active.stages.some((s) => s.id === savedStage)) {
+          setMobileStageId(savedStage);
+        }
+      }
+      setPipelines(nextPipelines);
+      setOpportunities(filtered);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBusiness.id, initialPipelineParam]);
 
+  // Refresh when the user switches to a different pipeline without blanking to null.
+  const prevPipelineIdRef = useRef<string | undefined>(cachedInitialPipeline?.id);
   useEffect(() => {
-    setOpportunities(null);
-    void loadOpportunities();
-  }, [loadOpportunities]);
+    if (!pipelineId || pipelineId === prevPipelineIdRef.current) return;
+    prevPipelineIdRef.current = pipelineId;
+    const cachedOpps = getViewCache<Opportunity[]>(activeBusiness.id, `jobs:opps:${pipelineId}`);
+    if (cachedOpps) setOpportunities(cachedOpps);
+    const savedStage = getViewCache<string>(activeBusiness.id, `jobs:mobileStage:${pipelineId}`);
+    setMobileStageId(savedStage ?? null);
+    void loadOpportunities(pipelineId);
+  }, [activeBusiness.id, pipelineId, loadOpportunities]);
 
   // The New button in the top bar lands here with ?new=1, and ?customer= when
   // it was pressed on a customer's record.
@@ -649,6 +735,14 @@ export function PipelinePage() {
     () => (opportunities ?? []).filter((o) => o.status === "won"),
     [opportunities],
   );
+  const activeMobileStage = useMemo(() => {
+    if (!pipeline || pipeline.stages.length === 0 || opportunities === null) return null;
+    if (mobileStageId && pipeline.stages.some((s) => s.id === mobileStageId)) return mobileStageId;
+    const saved = getViewCache<string>(activeBusiness.id, `jobs:mobileStage:${pipeline.id}`);
+    if (saved && pipeline.stages.some((s) => s.id === saved)) return saved;
+    const firstWithOpen = pipeline.stages.find((s) => open.some((o) => o.stageId === s.id));
+    return firstWithOpen?.id ?? pipeline.stages[0]!.id;
+  }, [activeBusiness.id, pipeline, opportunities, mobileStageId, open]);
 
   const tableRows = useMemo(
     () =>
@@ -665,15 +759,21 @@ export function PipelinePage() {
     const target = opportunities?.find((o) => o.id === opportunityId);
     if (!target || target.stageId === stageId) return;
     // Show the move straight away; put it back if the server refuses.
-    setOpportunities((list) =>
-      (list ?? []).map((o) => (o.id === opportunityId ? { ...o, stageId } : o)),
-    );
+    setOpportunities((list) => {
+      const next = (list ?? []).map((o) => (o.id === opportunityId ? { ...o, stageId } : o));
+      if (pipelineId) setViewCache(activeBusiness.id, `jobs:opps:${pipelineId}`, next);
+      return next;
+    });
     const res = await updateOpportunity(opportunityId, { stageId });
     if (!res.ok) {
       notify(`${target.title} wasn’t moved. ${res.error}`, "error");
-      await loadOpportunities();
+      await loadOpportunities(undefined, true);
       return;
     }
+    invalidateViewCache(activeBusiness.id, "jobs:allOpps");
+    invalidateViewCache(activeBusiness.id, "overview:");
+    invalidateViewCache(activeBusiness.id, "customers");
+    invalidateViewCache(activeBusiness.id, `customer:${target.clientId}`);
     notify(`${target.title} moved to ${stageNameOf(pipeline, stageId)}`);
   }
 
@@ -688,16 +788,24 @@ export function PipelinePage() {
   async function onPanelChanged(opp: Opportunity, message: string, opts?: { wonNow?: boolean }) {
     setPanel(null);
     notify(message);
-    if (opts?.wonNow) {
+    if (opts?.wonNow && hasPortal) {
       setLaunching(opp);
     }
-    await loadOpportunities();
+    invalidateViewCache(activeBusiness.id, "jobs:allOpps");
+    invalidateViewCache(activeBusiness.id, "overview:");
+    invalidateViewCache(activeBusiness.id, "customers");
+    invalidateViewCache(activeBusiness.id, `customer:${opp.clientId}`);
+    await loadOpportunities(undefined, true);
   }
 
+  const openTotal = sum(open);
+  const wonTotal = sum(won);
+  const ready = (pipelines !== null && opportunities !== null) || error !== null;
+
   return (
-    <>
+    <PageGate ready={ready}>
       <PageHeader
-        title="Pipeline"
+        title={isAgency ? "Pipeline" : "Jobs"}
         actions={
           pipeline && (
             <button
@@ -706,7 +814,7 @@ export function PipelinePage() {
               onClick={() => setPanel({ mode: "create", pipelineId: pipeline.id })}
             >
               <Icon name="plus" />
-              New lead
+              {isAgency ? "New lead" : "New job"}
             </button>
           )
         }
@@ -715,13 +823,13 @@ export function PipelinePage() {
       <div className="toolbar toolbar--spread">
         <label className="search">
           <Icon name="search" />
-          <span className="visually-hidden">Search pipeline</span>
+          <span className="visually-hidden">Search</span>
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pipeline…"
-            aria-label="Search opportunities"
+            placeholder={isAgency ? "Search pipeline…" : "Search jobs or customer…"}
+            aria-label={isAgency ? "Search opportunities" : "Search jobs"}
           />
         </label>
         {pipelines && pipelines.length > 1 && (
@@ -740,35 +848,32 @@ export function PipelinePage() {
             </select>
           </label>
         )}
-        <div className="views views--inline" role="group" aria-label="Layout">
-          <button
-            type="button"
-            aria-pressed={mode === "board"}
-            className={mode === "board" ? "view view--active" : "view"}
-            onClick={() => patchParams({ view: null })}
-          >
-            Board
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "table"}
-            className={mode === "table" ? "view view--active" : "view"}
-            onClick={() => patchParams({ view: "table" })}
-          >
-            Table
-          </button>
-        </div>
+        <SegmentedControl
+          label="Layout"
+          value={mode}
+          options={[
+            { value: "board", label: "Board" },
+            { value: "table", label: "Table" },
+          ]}
+          onChange={(v) => patchParams({ view: v === "board" ? null : "table" })}
+        />
       </div>
 
       <p className="pipeline-summary">
         <span>
-          <strong className="num">{formatAud(sum(open))}</strong> open across{" "}
-          <span className="num">{open.length}</span>{" "}
-          {open.length === 1 ? "opportunity" : "opportunities"}
+          <strong className="num">{open.length}</strong> open
+          {openTotal > 0 ? (
+            <>
+              {" · "}
+              <strong className="num">{formatAud(openTotal)}</strong>
+            </>
+          ) : null}
         </span>
-        <span>
-          <strong className="num">{formatAud(sum(won))}</strong> won
-        </span>
+        {wonTotal > 0 && (
+          <span>
+            <strong className="num">{formatAud(wonTotal)}</strong> won
+          </span>
+        )}
       </p>
 
       {error && (
@@ -786,11 +891,120 @@ export function PipelinePage() {
         </div>
       )}
 
-      {mode === "board" && pipeline && !error && (
+      {mode === "board" && pipeline && !error && phone && opportunities === null && (
+        <section className="frame" aria-label="Loading jobs">
+          <div className="frame__state">
+            <span className="skeleton" style={{ width: "55%" }} />
+          </div>
+        </section>
+      )}
+
+      {mode === "board" && pipeline && !error && phone && opportunities !== null && (
+        <div className="mobile-board">
+          <div className="stage-pills" role="tablist" aria-label="Stages">
+            {pipeline.stages.map((stage) => {
+              const count = open.filter((o) => o.stageId === stage.id).length;
+              const active = stage.id === activeMobileStage;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={active ? "stage-pill stage-pill--active" : "stage-pill"}
+                  onClick={() => {
+                    setMobileStageId(stage.id);
+                    setViewCache(activeBusiness.id, `jobs:mobileStage:${pipeline.id}`, stage.id);
+                  }}
+                >
+                  <span>{stage.name}</span>
+                  <span className="stage-pill__count num">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const stage = pipeline.stages.find((s) => s.id === activeMobileStage);
+            if (!stage) return null;
+            const inStage = open.filter((o) => o.stageId === stage.id).filter(matches);
+            return (
+              <section className="frame mobile-board__list" aria-label={stage.name}>
+                {opportunities === null ? (
+                  <div className="frame__state">
+                    <span className="skeleton" style={{ width: "60%" }} />
+                  </div>
+                ) : inStage.length === 0 ? (
+                  <div className="frame__state">
+                    <p className="frame__state-title">Nothing in {stage.name}</p>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() =>
+                        setPanel({ mode: "create", pipelineId: pipeline.id, stageId: stage.id })
+                      }
+                    >
+                      <Icon name="plus" />
+                      Add to {stage.name}
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="rows">
+                    {inStage.map((o) => {
+                      const parsed = splitJobTitle(o.title);
+                      return (
+                        <li key={o.id} className="mobile-job-card">
+                          <button
+                            type="button"
+                            className="mobile-job-card__main"
+                            onClick={() => setPanel({ mode: "edit", opportunity: o })}
+                          >
+                            <span className="mobile-job-card__top">
+                              {parsed.kind && <span className="job-strip__kind">{parsed.kind}</span>}
+                              <span className="mobile-job-card__title">{parsed.title}</span>
+                            </span>
+                            <span className="mobile-job-card__sub">
+                              <span>{o.customerName}</span>
+                              {o.valueCents > 0 && (
+                                <span className="num"> · {formatAud(o.valueCents)}</span>
+                              )}
+                            </span>
+                            <FollowUp opportunity={o} />
+                          </button>
+                          <div className="mobile-job-card__foot">
+                            <select
+                              className="job-strip__stage"
+                              aria-label={`Stage for ${parsed.title}`}
+                              value={o.stageId}
+                              onChange={(e) => void moveTo(o.id, e.target.value)}
+                            >
+                              {pipeline.stages.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                            <Link className="link-btn link-btn--sm" to={`/app/customers/${o.clientId}`}>
+                              Customer
+                            </Link>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })()}
+        </div>
+      )}
+
+      {mode === "board" && pipeline && !error && !phone && (
         <div className="board" role="list" aria-label={`${pipeline.name} stages`}>
           {pipeline.stages.map((stage) => {
             const inStage = open.filter((o) => o.stageId === stage.id);
             const shown = inStage.filter(matches);
+            const stageTotal = sum(inStage);
             return (
               <section
                 key={stage.id}
@@ -809,45 +1023,47 @@ export function PipelinePage() {
                 <header className="column__head">
                   <h2 className="column__name">{stage.name}</h2>
                   <span className="column__count num">{inStage.length}</span>
-                  <span className="column__sum num">{formatAud(sum(inStage))}</span>
+                  {stageTotal > 0 && <span className="column__sum num">{formatAud(stageTotal)}</span>}
                 </header>
                 <div className="column__cards">
                   {opportunities === null && <span className="skeleton" style={{ width: "70%" }} />}
-                  {shown.map((o) => (
-                    <button
-                      key={o.id}
-                      type="button"
-                      className="card"
-                      data-intel-focus={`opportunity:${o.id}`}
-                      draggable
-                      onDragStart={(e) => {
-                        dragId.current = o.id;
-                        e.dataTransfer.setData("text/plain", o.id);
-                        e.dataTransfer.effectAllowed = "move";
-                      }}
-                      onDragEnd={() => {
-                        dragId.current = null;
-                        setDragOver(null);
-                      }}
-                      onClick={() => setPanel({ mode: "edit", opportunity: o })}
-                    >
-                      <span className="card__title">{o.title}</span>
-                      <span className="card__customer">{o.customerName}</span>
-                      <span className="card__foot">
-                        {o.customerPriority ? (
-                          <span className="tag tag--priority">{o.customerPriority}</span>
-                        ) : (
-                          <span className="card__value num">
-                            {o.valueCents > 0 ? formatAud(o.valueCents) : "No value yet"}
+                  {shown.map((o) => {
+                    const parsed = splitJobTitle(o.title);
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        className="card"
+                        data-intel-focus={`opportunity:${o.id}`}
+                        draggable
+                        onDragStart={(e) => {
+                          dragId.current = o.id;
+                          e.dataTransfer.setData("text/plain", o.id);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => {
+                          dragId.current = null;
+                          setDragOver(null);
+                        }}
+                        onClick={() => setPanel({ mode: "edit", opportunity: o })}
+                      >
+                        {parsed.kind && <span className="job-strip__kind">{parsed.kind}</span>}
+                        <span className="card__title">{parsed.title}</span>
+                        <span className="card__customer">{o.customerName}</span>
+                        {(o.customerPriority || o.valueCents > 0 || (o.status === "open" && o.nextFollowUp)) && (
+                          <span className="card__foot">
+                            {o.customerPriority && (
+                              <span className="tag tag--priority">{o.customerPriority}</span>
+                            )}
+                            {o.valueCents > 0 && (
+                              <span className="card__value num">{formatAud(o.valueCents)}</span>
+                            )}
+                            <FollowUp opportunity={o} />
                           </span>
                         )}
-                        {o.customerPriority && o.valueCents > 0 && (
-                          <span className="card__value num">{formatAud(o.valueCents)}</span>
-                        )}
-                        <FollowUp opportunity={o} />
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
                   {opportunities !== null && inStage.length > 0 && shown.length === 0 && (
                     <p className="column__none">None match the search.</p>
                   )}
@@ -860,7 +1076,7 @@ export function PipelinePage() {
                   }
                 >
                   <Icon name="plus" />
-                  Add to {stage.name}
+                  Add
                 </button>
               </section>
             );
@@ -870,7 +1086,7 @@ export function PipelinePage() {
 
       {mode === "table" && pipeline && !error && (
         <>
-          <div className="views" role="tablist" aria-label="Which opportunities">
+          <div className="views views--fit" role="tablist" aria-label="Which opportunities">
             {TABLE_VIEWS.map((v) => (
               <button
                 key={v.key}
@@ -893,10 +1109,10 @@ export function PipelinePage() {
           </div>
           <section className="frame" aria-label="Opportunities">
             <div className="frame__scroll">
-              <table className="table">
+              <table className="table table--cards jobs-table">
                 <thead>
                   <tr>
-                    <th scope="col">Opportunity</th>
+                    <th scope="col">{isAgency ? "Opportunity" : "Job"}</th>
                     <th scope="col" className="col-wide">
                       Customer
                     </th>
@@ -910,44 +1126,48 @@ export function PipelinePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tableRows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map((o) => (
-                    <tr key={o.id} className="table__row" data-intel-focus={`opportunity:${o.id}`}>
-                      <th scope="row">
-                        <button
-                          type="button"
-                          className="row-link row-link--btn"
-                          onClick={() => setPanel({ mode: "edit", opportunity: o })}
-                        >
-                          {o.title}
-                          <Icon name="chevronRight" className="row-link__chev" />
-                        </button>
-                      </th>
-                      <td className="col-wide">
-                        <Link className="plain-link" to={`/app/customers/${o.clientId}?tab=sales`}>
-                          {o.customerName}
-                        </Link>
-                        {o.customerPriority && (
-                          <>
-                            {" "}
-                            <span className="tag tag--priority">{o.customerPriority}</span>
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        <OutcomeTag opportunity={o} pipeline={pipeline} />
-                      </td>
-                      <td className="col-num num">
-                        {o.valueCents > 0 ? formatAud(o.valueCents) : "–"}
-                      </td>
-                      <td className="col-wide">
-                        {o.status === "open" && o.nextFollowUp ? (
-                          <FollowUp opportunity={o} />
-                        ) : (
-                          <span className="muted">–</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {tableRows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map((o) => {
+                    const parsed = splitJobTitle(o.title);
+                    return (
+                      <tr key={o.id} className="table__row" data-intel-focus={`opportunity:${o.id}`}>
+                        <th scope="row">
+                          <button
+                            type="button"
+                            className="row-link row-link--btn"
+                            onClick={() => setPanel({ mode: "edit", opportunity: o })}
+                          >
+                            {parsed.kind && <span className="job-strip__kind">{parsed.kind}</span>}
+                            <span>{parsed.title}</span>
+                            <Icon name="chevronRight" className="row-link__chev" />
+                          </button>
+                        </th>
+                        <td className="col-wide">
+                          <Link className="plain-link" to={`/app/customers/${o.clientId}?tab=sales`}>
+                            {o.customerName}
+                          </Link>
+                          {o.customerPriority && (
+                            <>
+                              {" "}
+                              <span className="tag tag--priority">{o.customerPriority}</span>
+                            </>
+                          )}
+                        </td>
+                        <td className="jobs-table__stage">
+                          <OutcomeTag opportunity={o} pipeline={pipeline} />
+                        </td>
+                        <td className="col-num num jobs-table__value">
+                          {o.valueCents > 0 ? formatAud(o.valueCents) : "–"}
+                        </td>
+                        <td className="col-wide">
+                          {o.status === "open" && o.nextFollowUp ? (
+                            <FollowUp opportunity={o} />
+                          ) : (
+                            <span className="muted">–</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1006,7 +1226,7 @@ export function PipelinePage() {
           />
         )}
       </SlideOver>
-    </>
+    </PageGate>
   );
 }
 
@@ -1016,30 +1236,59 @@ export function CustomerSalesTab({
   customerId,
   customerName,
   onCount,
+  onChanged,
+  initialPipelines,
+  initialOpportunities,
 }: {
   customerId: string;
   customerName: string;
   onCount: (n: number) => void;
+  onChanged?: () => void;
+  initialPipelines?: Pipeline[] | null;
+  initialOpportunities?: Opportunity[] | null;
 }) {
-  const { notify } = useWorkspace();
-  const [pipelines, setPipelines] = useState<Pipeline[] | null>(null);
-  const [opportunities, setOpportunities] = useState<Opportunity[] | null>(null);
+  const { activeBusiness, notify } = useWorkspace();
+  const hasPortal = activeBusiness.modules.includes("portal");
+  const isAgency = hasPortal || activeBusiness.modules.includes("projects");
+  const [pipelines, setPipelines] = useState<Pipeline[] | null>(
+    () =>
+      (initialPipelines && initialPipelines.length > 0 ? initialPipelines : null) ??
+      getViewCache<Pipeline[]>(activeBusiness.id, "jobs:pipelines") ??
+      null,
+  );
+  const [opportunities, setOpportunities] = useState<Opportunity[] | null>(
+    () =>
+      initialOpportunities ??
+      getViewCache<Opportunity[]>(activeBusiness.id, `customer:${customerId}:sales`) ??
+      null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelTarget | null>(null);
   const [launching, setLaunching] = useState<Opportunity | null>(null);
 
+  useEffect(() => {
+    if (initialPipelines && initialPipelines.length > 0) setPipelines(initialPipelines);
+  }, [initialPipelines]);
+
+  useEffect(() => {
+    if (initialOpportunities) setOpportunities(initialOpportunities);
+  }, [initialOpportunities]);
+
   const load = useCallback(async () => {
     setError(null);
     const [pipelinesRes, oppsRes] = await Promise.all([
-      listPipelines(),
+      fetchApiCached(activeBusiness.id, "jobs:pipelines", listPipelines, {
+        map: (d) => d.pipelines,
+      }),
       listOpportunities({ customerId }),
     ]);
     if (!pipelinesRes.ok) return setError(pipelinesRes.error);
     if (!oppsRes.ok) return setError(oppsRes.error);
     setPipelines(pipelinesRes.data.pipelines);
     setOpportunities(oppsRes.data.opportunities);
+    setViewCache(activeBusiness.id, `customer:${customerId}:sales`, oppsRes.data.opportunities);
     onCount(oppsRes.data.opportunities.filter((o) => o.status === "open").length);
-  }, [customerId, onCount]);
+  }, [activeBusiness.id, customerId, onCount]);
 
   useEffect(() => {
     void load();
@@ -1053,11 +1302,11 @@ export function CustomerSalesTab({
         <div className="section-bar">
           <button
             type="button"
-            className="btn btn--primary"
+            className="btn btn--primary btn--sm"
             onClick={() => setPanel({ mode: "create", pipelineId: first.id, clientId: customerId })}
           >
             <Icon name="plus" />
-            New opportunity
+            {isAgency ? "New opportunity" : "New job"}
           </button>
         </div>
       )}
@@ -1078,36 +1327,42 @@ export function CustomerSalesTab({
         )}
         {opportunities !== null && opportunities.length === 0 && (
           <div className="frame__state">
-            <p className="frame__state-title">No opportunities yet</p>
-            <p>Add one when there’s something to sell to {customerName}.</p>
+            <p className="frame__state-title">{isAgency ? "No opportunities yet" : "No jobs yet"}</p>
+            <p>Add a job to track repairs or quotes for {customerName}.</p>
           </div>
         )}
         {opportunities !== null && opportunities.length > 0 && (
           <ul className="rows">
-            {opportunities.map((o) => (
-              <li key={o.id} data-intel-focus={`opportunity:${o.id}`}>
-                <button
-                  type="button"
-                  className="rows__link rows__link--opp"
-                  onClick={() => setPanel({ mode: "edit", opportunity: o })}
-                >
-                  <span className="rows__stack">
-                    <span className="rows__name">{o.title}</span>
-                    <span className="rows__sub">
-                      <FollowUp opportunity={o} />
+            {opportunities.map((o) => {
+              const parsed = splitJobTitle(o.title);
+              return (
+                <li key={o.id} data-intel-focus={`opportunity:${o.id}`}>
+                  <button
+                    type="button"
+                    className="rows__link rows__link--opp"
+                    onClick={() => setPanel({ mode: "edit", opportunity: o })}
+                  >
+                    <span className="rows__stack">
+                      <span className="rows__name">
+                        {parsed.kind && <span className="job-strip__kind">{parsed.kind}</span>}{" "}
+                        {parsed.title}
+                      </span>
+                      <span className="rows__sub">
+                        <FollowUp opportunity={o} />
+                      </span>
                     </span>
-                  </span>
-                  <OutcomeTag
-                    opportunity={o}
-                    pipeline={pipelines?.find((p) => p.id === o.pipelineId)}
-                  />
-                  <span className="rows__date num">
-                    {o.valueCents > 0 ? formatAud(o.valueCents) : "–"}
-                  </span>
-                  <Icon name="chevronRight" className="row-link__chev" />
-                </button>
-              </li>
-            ))}
+                    <OutcomeTag
+                      opportunity={o}
+                      pipeline={pipelines?.find((p) => p.id === o.pipelineId)}
+                    />
+                    <span className="rows__date num">
+                      {o.valueCents > 0 ? formatAud(o.valueCents) : "–"}
+                    </span>
+                    <Icon name="chevronRight" className="row-link__chev" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -1125,8 +1380,9 @@ export function CustomerSalesTab({
             onChanged={async (opp, message, opts) => {
               setPanel(null);
               notify(message);
-              if (opts?.wonNow) setLaunching(opp);
+              if (opts?.wonNow && hasPortal) setLaunching(opp);
               await load();
+              onChanged?.();
             }}
             onLaunchPortal={(opp) => {
               setPanel(null);

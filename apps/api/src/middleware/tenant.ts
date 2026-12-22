@@ -1,8 +1,7 @@
 import { createMiddleware } from "hono/factory";
-import { and, asc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   businessModuleConfig,
-  businesses,
   createDb,
   memberships,
 } from "@tavelle/db";
@@ -15,6 +14,7 @@ import type {
 } from "../env.js";
 import { getCookie, setCookie } from "hono/cookie";
 import { tenantCookieOpts } from "../lib/cookies.js";
+import { listAllowedBusinessesForUser } from "../modules/businesses/service.js";
 
 export const ACTIVE_ORG_COOKIE = "tavelle_active_org";
 export const ACTIVE_BUSINESS_COOKIE = "tavelle_active_business";
@@ -74,17 +74,12 @@ export const tenantMiddleware = createMiddleware<{
     setCookie(c, ACTIVE_ORG_COOKIE, membership.orgId, opts);
   }
 
-  const orgBusinesses = await db
-    .select()
-    .from(businesses)
-    .where(
-      and(
-        eq(businesses.orgId, membership.orgId),
-        eq(businesses.status, "active"),
-      ),
-    )
-    .orderBy(asc(businesses.name))
-    .all();
+  const orgBusinesses = await listAllowedBusinessesForUser(
+    db,
+    membership.orgId,
+    membership.id,
+    membership.role,
+  );
 
   const cookieBusinessId = getCookie(c, ACTIVE_BUSINESS_COOKIE);
   let activeBusiness =
@@ -121,6 +116,7 @@ export const tenantMiddleware = createMiddleware<{
     actorUserId: user.id,
     actorKind: "staff",
     role: membership.role,
+    membershipId: membership.id,
   };
   c.set("tenant", tenant);
   await next();

@@ -1,6 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import type {
+  AgentActionProposal,
+  AgentMemory,
+  AgentMemoryCategory,
+  AgentReminder,
   IntelligenceCitation,
   IntelligenceMessage,
   IntelligenceSessionSummary,
@@ -9,22 +13,32 @@ import type {
   UiContextSnapshot,
 } from "@tavelle/contracts";
 import {
+  approveAgentProposal,
+  createAgentMemory,
+  createAgentReminder,
+  deleteAgentMemory,
+  deleteAgentReminder,
   deleteIntelligenceSession,
+  dismissAgentProposal,
   getIntelligenceSession,
+  listAgentMemories,
+  listAgentProposals,
+  listAgentReminders,
   listIntelligenceSessions,
   streamIntelligence,
+  updateAgentMemory,
+  updateAgentReminder,
 } from "../lib/api";
 import { MarkdownContent } from "./MarkdownContent";
 import { Icon, formatDate, useMediaQuery } from "./ui";
 
-const IDLE_ROLLOVER_MS = 30 * 60 * 1000;
-const DOCK_EXIT_MS = 260;
+const DOCK_EXIT_MS = 230;
 
 const STARTER_PROMPTS = [
-  "What do I need to do today?",
-  "Who am I waiting on right now?",
-  "Which pipeline deals should I prioritise?",
-  "What revenue and invoices are outstanding?",
+  "Today’s priorities",
+  "Waiting on replies",
+  "Open jobs",
+  "Recent enquiries",
 ] as const;
 
 const COMBOB_VERBS = [
@@ -100,36 +114,6 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
-function hasSpeechSynthesisSupport(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window;
-}
-
-function cancelSpeechReply() {
-  if (!hasSpeechSynthesisSupport()) return;
-  window.speechSynthesis.cancel();
-}
-
-function cleanReplyForSpeech(reply: string): string {
-  return reply
-    .replace(/```tavelle-viz[\s\S]*?```/g, " ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[*_`#]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function speakReply(reply: string) {
-  if (!hasSpeechSynthesisSupport() || typeof SpeechSynthesisUtterance === "undefined") {
-    return;
-  }
-  const text = cleanReplyForSpeech(reply);
-  if (!text) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "en-AU";
-  window.speechSynthesis.speak(utterance);
-}
-
 function uiActionLabel(act: IntelligenceUiAction): string {
   switch (act.type) {
     case "navigate":
@@ -142,7 +126,105 @@ function uiActionLabel(act: IntelligenceUiAction): string {
       return act.label || `Focus ${act.kind}`;
     case "stage_draft":
       return act.label || `Open staged ${act.draftKind.replace("_", " ")}`;
+    case "action_proposal":
+      return act.proposal.title;
+    case "memory_saved":
+      return `Remembered: ${act.content}`;
+    case "reminder_set":
+      return `Reminder set: ${act.reminder.title}`;
   }
+}
+
+const ACTION_KIND_LABEL: Record<AgentActionProposal["actionKind"], string> = {
+  create_task: "Task",
+  set_reminder: "Reminder",
+  log_customer_note: "Note",
+  send_outreach: "Outreach",
+  move_deal_stage: "Pipeline",
+  approve_content: "Content",
+  schedule_content: "Schedule",
+  create_calendar_event: "Calendar",
+};
+
+function ProposalCard({
+  proposal,
+  onApprove,
+  onDismiss,
+  busy,
+  onNavigate,
+}: {
+  proposal: AgentActionProposal;
+  onApprove: (id: string) => void;
+  onDismiss: (id: string) => void;
+  busy: boolean;
+  onNavigate?: () => void;
+}) {
+  const payloadBody =
+    typeof proposal.payload?.body === "string" ? proposal.payload.body : null;
+  const payloadRecipient =
+    typeof proposal.payload?.recipient === "string" ? proposal.payload.recipient : null;
+  const payloadChannel =
+    typeof proposal.payload?.channel === "string" ? proposal.payload.channel.toUpperCase() : null;
+
+  return (
+    <div className={`intel-proposal intel-proposal--${proposal.status}`}>
+      <div className="intel-proposal__top">
+        <span className="intel-proposal__kind">
+          {payloadChannel ? `${payloadChannel}` : ACTION_KIND_LABEL[proposal.actionKind]}
+        </span>
+        {proposal.status === "executed" && (
+          <span className="intel-proposal__state intel-proposal__state--ok">Approved</span>
+        )}
+        {proposal.status === "dismissed" && (
+          <span className="intel-proposal__state">Dismissed</span>
+        )}
+        {proposal.status === "failed" && (
+          <span className="intel-proposal__state intel-proposal__state--err">Failed</span>
+        )}
+      </div>
+      <p className="intel-proposal__title">{proposal.title}</p>
+      <p className="intel-proposal__summary">{proposal.summary}</p>
+      {(payloadRecipient || payloadBody) && proposal.status === "pending" && (
+        <div className="intel-proposal__preview">
+          {payloadRecipient && <span className="intel-proposal__to">To: {payloadRecipient}</span>}
+          {payloadBody && <p className="intel-proposal__body">{payloadBody}</p>}
+        </div>
+      )}
+      {proposal.status === "pending" && (
+        <div className="intel-proposal__btns">
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            disabled={busy}
+            onClick={() => onApprove(proposal.id)}
+          >
+            {busy ? "Running…" : "Approve"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            disabled={busy}
+            onClick={() => onDismiss(proposal.id)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {proposal.status === "executed" && proposal.resultSummary && (
+        <div className="intel-proposal__result">
+          <span>{proposal.resultSummary}</span>
+          {proposal.resultHref && (
+            <Link to={proposal.resultHref} className="intel-proposal__link" onClick={onNavigate}>
+              Open →
+            </Link>
+          )}
+        </div>
+      )}
+      {proposal.status === "failed" && proposal.errorMessage && (
+        <p className="intel-proposal__err">{proposal.errorMessage}</p>
+      )}
+    </div>
+  );
 }
 
 function MicIcon() {
@@ -161,30 +243,6 @@ function MicIcon() {
     >
       <rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25" />
       <path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2M5.5 14.25h5" />
-    </svg>
-  );
-}
-
-function SpeakerIcon({ active }: { active: boolean }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M2.5 6.25h2.4L8.5 3.5v9l-3.6-2.75H2.5z" />
-      {active ? (
-        <path d="M11 5.75a3.2 3.2 0 0 1 0 4.5M12.9 4a5.7 5.7 0 0 1 0 8" />
-      ) : (
-        <path d="M11 6l3 4M14 6l-3 4" />
-      )}
     </svg>
   );
 }
@@ -234,18 +292,6 @@ function readAsBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
-}
-
-function contextLabel(pathname: string, businessName: string) {
-  if (/^\/app\/customers\/[^/]+/.test(pathname)) return `${businessName} · Viewing customer`;
-  if (/^\/app\/pages\/[^/]+/.test(pathname)) return `${businessName} · Page editor`;
-  if (pathname.startsWith("/app/pipeline")) return `${businessName} · Pipeline`;
-  if (pathname.startsWith("/app/projects")) return `${businessName} · Projects`;
-  if (pathname.startsWith("/app/finance")) return `${businessName} · Finances`;
-  if (pathname.startsWith("/app/documents")) return `${businessName} · Documents`;
-  if (pathname.startsWith("/app/calendar")) return `${businessName} · Calendar`;
-  if (pathname.startsWith("/app/tasks")) return `${businessName} · Tasks`;
-  return `${businessName} · Overview`;
 }
 
 function formatRelativeAge(iso: string): string {
@@ -398,41 +444,58 @@ function CitationList({
  */
 export function IntelligenceDrawer({
   open,
+  origin,
   onClose,
   businessId,
   businessName,
   uiContext,
   onExecuteUiActions,
+  queuedPrompt,
+  onConsumeQueuedPrompt,
 }: {
   open: boolean;
+  origin?: { x: number; y: number; r: number; maxR: number } | null;
   onClose: () => void;
   businessId: string;
   businessName: string;
   uiContext: UiContextSnapshot;
   onExecuteUiActions: (actions: IntelligenceUiAction[]) => void | Promise<void>;
+  queuedPrompt?: { id: number; text: string } | null;
+  onConsumeQueuedPrompt?: () => void;
 }) {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [rendered, setRendered] = useState(open);
   const [dockState, setDockState] = useState<"opening" | "open" | "closing">(
     open && !prefersReducedMotion() ? "opening" : open ? "open" : "closing",
   );
+  const [dockSettled, setDockSettled] = useState(open && prefersReducedMotion());
   const [view, setView] = useState<"chat" | "history">("chat");
+  const [hubTab, setHubTab] = useState<"chats" | "memory" | "reminders">("chats");
   const [sessions, setSessions] = useState<IntelligenceSessionSummary[]>([]);
+  const [memories, setMemories] = useState<AgentMemory[]>([]);
+  const [memDraft, setMemDraft] = useState("");
+  const [memCategory, setMemCategory] = useState<AgentMemoryCategory>("preference");
+  const [memScope, setMemScope] = useState<"business" | "personal">("business");
+  const [reminders, setReminders] = useState<AgentReminder[]>([]);
+  const [remTitle, setRemTitle] = useState("");
+  const [remDue, setRemDue] = useState("");
+  const [proposalMap, setProposalMap] = useState<Record<string, AgentActionProposal>>({});
+  const [proposalBusyId, setProposalBusyId] = useState<string | null>(null);
   const [historyQuery, setHistoryQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<IntelligenceMessage[]>([]);
   const [restoring, setRestoring] = useState(false);
-  const [rolledOverId, setRolledOverId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [busy, setBusy] = useState(false);
   const [streamState, setStreamState] = useState<StreamState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
-  const [voiceReplies, setVoiceReplies] = useState(false);
+  const [vvBox, setVvBox] = useState<{ top: number; height: number; keyboardOpen: boolean } | null>(
+    null,
+  );
 
   const speechRecognitionCtor = useMemo(() => getSpeechRecognitionCtor(), []);
-  const speechSynthesisSupported = useMemo(() => hasSpeechSynthesisSupport(), []);
 
   const dockRef = useRef<HTMLElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -441,18 +504,10 @@ export function IntelligenceDrawer({
   const abortRef = useRef<AbortController | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const speechBaseInputRef = useRef("");
-  const mountedRef = useRef(true);
-  const lastActivityRef = useRef<number>(0);
   const wasOpenRef = useRef(false);
-  const busyRef = useRef(false);
-  const sessionIdRef = useRef<string | null>(null);
   const inputValRef = useRef("");
-  const voiceRepliesRef = useRef(false);
 
-  busyRef.current = busy;
-  sessionIdRef.current = sessionId;
   inputValRef.current = input;
-  voiceRepliesRef.current = voiceReplies;
 
   function stopVoiceInput(opts?: { abort?: boolean; focus?: boolean }) {
     const rec = recognitionRef.current;
@@ -481,7 +536,6 @@ export function IntelligenceDrawer({
     }
     if (!speechRecognitionCtor || busy) return;
 
-    cancelSpeechReply();
     const rec = new speechRecognitionCtor();
     rec.lang = "en-AU";
     rec.interimResults = true;
@@ -524,41 +578,45 @@ export function IntelligenceDrawer({
   }
 
   useEffect(() => {
-    mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
       abortRef.current?.abort();
       stopVoiceInput({ abort: true });
-      cancelSpeechReply();
     };
   }, []);
 
   useEffect(() => {
     if (!open) {
       stopVoiceInput({ abort: true });
-      cancelSpeechReply();
     }
   }, [open]);
 
-  // Match SlideOver's smooth 320ms enter / 260ms exit transform glide cleanly.
+  // Match smooth 300ms circle expand / 220ms collapse; defer heavy live blur until settled.
   useEffect(() => {
     if (open) {
       setRendered(true);
       if (prefersReducedMotion()) {
         setDockState("open");
+        setDockSettled(true);
         return;
       }
+      setDockSettled(false);
       setDockState("opening");
       let raf2 = 0;
+      let settleTimer = 0;
       const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setDockState("open"));
+        raf2 = requestAnimationFrame(() => {
+          setDockState("open");
+          settleTimer = window.setTimeout(() => setDockSettled(true), 310);
+        });
       });
       return () => {
         cancelAnimationFrame(raf1);
         cancelAnimationFrame(raf2);
+        if (settleTimer) window.clearTimeout(settleTimer);
       };
     }
 
+    setDockSettled(false);
     if (prefersReducedMotion()) {
       setDockState("closing");
       setRendered(false);
@@ -570,9 +628,9 @@ export function IntelligenceDrawer({
     return () => window.clearTimeout(timer);
   }, [open]);
 
-  // Focus composer smoothly when opening into chat view without scrolling the transform container.
+  // Focus composer smoothly on desktop only — avoids an unwanted keyboard jump on mobile open.
   useEffect(() => {
-    if (!open || view !== "chat") return;
+    if (!open || view !== "chat" || !isDesktop) return;
     let cancelled = false;
     const id = requestAnimationFrame(() => {
       if (!cancelled) inputRef.current?.focus({ preventScroll: true });
@@ -581,9 +639,94 @@ export function IntelligenceDrawer({
       cancelled = true;
       cancelAnimationFrame(id);
     };
-  }, [open, view]);
+  }, [open, view, isDesktop]);
 
-  // Restore active session on mount unless it crossed the 30-minute idle threshold.
+  // Lock page scroll and track window.visualViewport on mobile so only the composer rises
+  // above the software keyboard while the header and underlying site stay pinned.
+  useEffect(() => {
+    if (!open || isDesktop) {
+      setVvBox(null);
+      return;
+    }
+
+    const scrollY = window.scrollY;
+    const root = document.documentElement;
+    const body = document.body;
+    const prev = {
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      overflow: body.style.overflow,
+    };
+
+    root.classList.add("intel-mobile-lock");
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.left = "0";
+    body.style.right = "0";
+    body.style.width = "100%";
+    body.style.overflow = "hidden";
+
+    const preventBodyBounce = (e: TouchEvent) => {
+      const target = e.target;
+      if (target instanceof Element && target.closest(".intel__stream, .intel-hist__scroll")) {
+        return;
+      }
+      e.preventDefault();
+    };
+    document.addEventListener("touchmove", preventBodyBounce, { passive: false });
+
+    const vv = window.visualViewport;
+    let raf = 0;
+    const syncViewport = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (!vv) {
+          setVvBox({ top: 0, height: window.innerHeight, keyboardOpen: false });
+          return;
+        }
+        const height = Math.round(vv.height);
+        const top = Math.max(0, Math.round(vv.offsetTop));
+        const keyboardOpen = height < window.innerHeight - 100;
+        setVvBox({ top, height, keyboardOpen });
+        if (keyboardOpen) {
+          window.scrollTo(0, 0);
+          endRef.current?.scrollIntoView({ block: "end" });
+        }
+      });
+    };
+
+    syncViewport();
+    vv?.addEventListener("resize", syncViewport);
+    vv?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+    const inputEl = inputRef.current;
+    inputEl?.addEventListener("focus", syncViewport);
+    inputEl?.addEventListener("blur", syncViewport);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      vv?.removeEventListener("resize", syncViewport);
+      vv?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+      inputEl?.removeEventListener("focus", syncViewport);
+      inputEl?.removeEventListener("blur", syncViewport);
+      document.removeEventListener("touchmove", preventBodyBounce);
+      root.classList.remove("intel-mobile-lock");
+      body.style.position = prev.position;
+      body.style.top = prev.top;
+      body.style.left = prev.left;
+      body.style.right = prev.right;
+      body.style.width = prev.width;
+      body.style.overflow = prev.overflow;
+      window.scrollTo(0, scrollY);
+      setVvBox(null);
+    };
+  }, [open, isDesktop]);
+
+  // Restore the last active chat unconditionally so conversations persist across visits.
   useEffect(() => {
     let cancelled = false;
     const saved = readSessionState(businessId);
@@ -592,24 +735,17 @@ export function IntelligenceDrawer({
     });
 
     if (saved?.sessionId) {
-      const idleMs = Date.now() - saved.lastActiveAt;
-      if (idleMs < IDLE_ROLLOVER_MS) {
-        lastActivityRef.current = saved.lastActiveAt;
-        setRestoring(true);
-        void getIntelligenceSession(saved.sessionId).then((res) => {
-          if (cancelled) return;
-          setRestoring(false);
-          if (res.ok) {
-            setSessionId(res.data.session.id);
-            setMessages(res.data.messages);
-          } else {
-            writeSessionState(businessId, { sessionId: null, lastActiveAt: Date.now() });
-          }
-        });
-      } else {
-        setRolledOverId(saved.sessionId);
-        writeSessionState(businessId, { sessionId: null, lastActiveAt: Date.now() });
-      }
+      setRestoring(true);
+      void getIntelligenceSession(saved.sessionId).then((res) => {
+        if (cancelled) return;
+        setRestoring(false);
+        if (res.ok) {
+          setSessionId(res.data.session.id);
+          setMessages(res.data.messages);
+        } else {
+          writeSessionState(businessId, { sessionId: null, lastActiveAt: Date.now() });
+        }
+      });
     }
 
     return () => {
@@ -617,42 +753,52 @@ export function IntelligenceDrawer({
     };
   }, [businessId]);
 
-  // Refresh Past Chats & check 30-minute idle rollover when reopening or returning to a stale tab.
+  // Hydrate persisted proposal statuses whenever sessionId changes.
   useEffect(() => {
-    function checkIdleRollover() {
-      if (
-        !busyRef.current &&
-        sessionIdRef.current &&
-        lastActivityRef.current > 0 &&
-        !inputValRef.current.trim() &&
-        Date.now() - lastActivityRef.current >= IDLE_ROLLOVER_MS
-      ) {
-        setRolledOverId(sessionIdRef.current);
-        setSessionId(null);
-        setMessages([]);
-        setError(null);
-        setView("chat");
-        lastActivityRef.current = Date.now();
-        writeSessionState(businessId, { sessionId: null, lastActiveAt: lastActivityRef.current });
-      }
-    }
-
-    if (open && !wasOpenRef.current) {
-      checkIdleRollover();
-      void listIntelligenceSessions().then((res) => {
-        if (res.ok) setSessions(res.data.sessions);
+    if (!sessionId) return;
+    let cancelled = false;
+    void listAgentProposals({ sessionId }).then((res) => {
+      if (cancelled || !res.ok) return;
+      setProposalMap((prev) => {
+        const next = { ...prev };
+        for (const p of res.data.proposals) next[p.id] = p;
+        return next;
       });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const refreshHub = () => {
+    void listIntelligenceSessions().then((res) => {
+      if (res.ok) setSessions(res.data.sessions);
+    });
+    void listAgentMemories().then((res) => {
+      if (res.ok) setMemories(res.data.memories);
+    });
+    void listAgentReminders("all").then((res) => {
+      if (res.ok) setReminders(res.data.reminders);
+    });
+  };
+
+  // Silently refresh saved chat history whenever the sheet opens.
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      refreshHub();
     }
     wasOpenRef.current = open;
+  }, [open]);
 
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        checkIdleRollover();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [open, businessId]);
+  // Execute a prompt queued from a proactive alert's "Ask" button.
+  useEffect(() => {
+    if (!open || !queuedPrompt || busy) return;
+    const text = queuedPrompt.text;
+    onConsumeQueuedPrompt?.();
+    setView("chat");
+    void send(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, queuedPrompt?.id, busy]);
 
   // Escape steps back from Past Chats to Chat, or closes (always on overlay, or when focused in docked panel).
   useEffect(() => {
@@ -678,15 +824,10 @@ export function IntelligenceDrawer({
     }
   }, [messages, busy, streamState, view]);
 
-  const contextTag = useMemo(
-    () => contextLabel(uiContext.pathname, businessName),
-    [uiContext.pathname, businessName],
-  );
-
-  const rolledOverSummary = useMemo(
-    () => (rolledOverId ? sessions.find((s) => s.id === rolledOverId) ?? null : null),
-    [rolledOverId, sessions],
-  );
+  const activeSessionTitle = useMemo(() => {
+    if (!sessionId) return null;
+    return sessions.find((s) => s.id === sessionId)?.title ?? null;
+  }, [sessionId, sessions]);
 
   const groupedHistory = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -703,23 +844,18 @@ export function IntelligenceDrawer({
   function startNewChat() {
     abortRef.current?.abort();
     abortRef.current = null;
-    cancelSpeechReply();
     setBusy(false);
     setStreamState(null);
     setSessionId(null);
     setMessages([]);
-    setRolledOverId(null);
     setError(null);
     setView("chat");
-    const now = Date.now();
-    lastActivityRef.current = now;
-    writeSessionState(businessId, { sessionId: null, lastActiveAt: now });
+    writeSessionState(businessId, { sessionId: null, lastActiveAt: Date.now() });
   }
 
   async function pickSession(id: string) {
     abortRef.current?.abort();
     abortRef.current = null;
-    cancelSpeechReply();
     setBusy(false);
     setStreamState(null);
     setError(null);
@@ -731,21 +867,103 @@ export function IntelligenceDrawer({
 
     const res = await getIntelligenceSession(id);
     if (res.ok) {
-      const now = Date.now();
-      lastActivityRef.current = now;
       setSessionId(res.data.session.id);
       setMessages(res.data.messages);
-      setRolledOverId(null);
       setView("chat");
-      writeSessionState(businessId, { sessionId: res.data.session.id, lastActiveAt: now });
+      writeSessionState(businessId, { sessionId: res.data.session.id, lastActiveAt: Date.now() });
     }
+  }
+
+  async function onApproveProposal(id: string) {
+    setProposalBusyId(id);
+    const res = await approveAgentProposal(id);
+    setProposalBusyId(null);
+    if (res.ok) {
+      setProposalMap((prev) => ({ ...prev, [id]: res.data.proposal }));
+    } else {
+      setError(res.error);
+      if (sessionId) {
+        void listAgentProposals({ sessionId }).then((r) => {
+          if (!r.ok) return;
+          setProposalMap((prev) => {
+            const next = { ...prev };
+            for (const p of r.data.proposals) next[p.id] = p;
+            return next;
+          });
+        });
+      }
+    }
+  }
+
+  async function onDismissProposal(id: string) {
+    setProposalBusyId(id);
+    const res = await dismissAgentProposal(id);
+    setProposalBusyId(null);
+    if (res.ok) {
+      setProposalMap((prev) => ({ ...prev, [id]: res.data.proposal }));
+    }
+  }
+
+  async function onAddMemory(e: FormEvent) {
+    e.preventDefault();
+    const content = memDraft.trim();
+    if (!content) return;
+    const res = await createAgentMemory({
+      content,
+      category: memCategory,
+      scope: memScope,
+    });
+    if (res.ok) {
+      setMemDraft("");
+      setMemories((prev) => [res.data.memory, ...prev.filter((m) => m.id !== res.data.memory.id)]);
+    }
+  }
+
+  async function onTogglePinMemory(m: AgentMemory) {
+    const res = await updateAgentMemory(m.id, { pinned: !m.pinned });
+    if (res.ok) {
+      setMemories((prev) =>
+        prev
+          .map((item) => (item.id === m.id ? res.data.memory : item))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+      );
+    }
+  }
+
+  async function onDeleteMemory(id: string) {
+    const res = await deleteAgentMemory(id);
+    if (res.ok) setMemories((prev) => prev.filter((m) => m.id !== id));
+  }
+
+  async function onAddReminder(e: FormEvent) {
+    e.preventDefault();
+    const title = remTitle.trim();
+    if (!title || !remDue) return;
+    const iso = new Date(remDue).toISOString();
+    const res = await createAgentReminder({ title, dueAt: iso });
+    if (res.ok) {
+      setRemTitle("");
+      setRemDue("");
+      setReminders((prev) => [res.data.reminder, ...prev]);
+    }
+  }
+
+  async function onUpdateReminder(id: string, patch: { status?: "done" | "dismissed" | "pending"; snoozeMinutes?: number }) {
+    const res = await updateAgentReminder(id, patch);
+    if (res.ok) {
+      setReminders((prev) => prev.map((r) => (r.id === id ? res.data.reminder : r)));
+    }
+  }
+
+  async function onRemoveReminder(id: string) {
+    const res = await deleteAgentReminder(id);
+    if (res.ok) setReminders((prev) => prev.filter((r) => r.id !== id));
   }
 
   async function removeSession(id: string) {
     const res = await deleteIntelligenceSession(id);
     if (!res.ok) return;
     setSessions((prev) => prev.filter((s) => s.id !== id));
-    if (rolledOverId === id) setRolledOverId(null);
     if (sessionId === id) {
       setSessionId(null);
       setMessages([]);
@@ -775,11 +993,8 @@ export function IntelligenceDrawer({
     if (!clean || busy) return;
 
     stopVoiceInput({ abort: true });
-    cancelSpeechReply();
 
     const now = Date.now();
-    lastActivityRef.current = now;
-    setRolledOverId(null);
     setView("chat");
 
     const userMsgId = `local-${now}`;
@@ -858,6 +1073,10 @@ export function IntelligenceDrawer({
           }
 
           if (ev.type === "ui_action") {
+            if (ev.action.type === "action_proposal") {
+              const p = ev.action.proposal;
+              setProposalMap((prev) => ({ ...prev, [p.id]: p }));
+            }
             const key = JSON.stringify(ev.action);
             setMessages((prev) =>
               prev.map((m) =>
@@ -866,7 +1085,12 @@ export function IntelligenceDrawer({
                   : m,
               ),
             );
-            if (!executedDuringStream.has(key)) {
+            if (
+              ev.action.type !== "action_proposal" &&
+              ev.action.type !== "memory_saved" &&
+              ev.action.type !== "reminder_set" &&
+              !executedDuringStream.has(key)
+            ) {
               executedDuringStream.add(key);
               void onExecuteUiActions([ev.action]);
             }
@@ -876,7 +1100,6 @@ export function IntelligenceDrawer({
           if (ev.type === "done") {
             donePayload = ev;
             const doneAt = Date.now();
-            lastActivityRef.current = doneAt;
             setSessionId(ev.sessionId);
             writeSessionState(businessId, { sessionId: ev.sessionId, lastActiveAt: doneAt });
             setMessages((prev) =>
@@ -941,14 +1164,23 @@ export function IntelligenceDrawer({
     }
 
     const done = donePayload as StreamDonePayload;
+    for (const act of done.uiActions) {
+      if (act.type === "action_proposal") {
+        setProposalMap((prev) => ({ ...prev, [act.proposal.id]: act.proposal }));
+      }
+      if (act.type === "memory_saved" || act.type === "reminder_set") {
+        refreshHub();
+      }
+    }
     const remainingActions = done.uiActions.filter(
-      (act) => !executedDuringStream.has(JSON.stringify(act)),
+      (act) =>
+        act.type !== "action_proposal" &&
+        act.type !== "memory_saved" &&
+        act.type !== "reminder_set" &&
+        !executedDuringStream.has(JSON.stringify(act)),
     );
     if (remainingActions.length > 0) {
       await onExecuteUiActions(remainingActions);
-    }
-    if (mountedRef.current && voiceRepliesRef.current) {
-      speakReply(done.reply);
     }
   }
 
@@ -959,6 +1191,32 @@ export function IntelligenceDrawer({
   }
 
   const onLinkNavigate = isDesktop ? undefined : onClose;
+  const dockStyle = !isDesktop
+    ? ({
+        ...(origin
+          ? {
+              "--ai-ox": `${origin.x}px`,
+              "--ai-oy": `${origin.y}px`,
+              "--ai-or": `${origin.r}px`,
+              "--ai-rmax": `${origin.maxR}px`,
+            }
+          : {}),
+        ...(vvBox
+          ? {
+              top: `${vvBox.top}px`,
+              height: `${vvBox.height}px`,
+              bottom: "auto",
+            }
+          : {}),
+      } as CSSProperties)
+    : undefined;
+
+  function handleClose() {
+    if (!isDesktop && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    onClose();
+  }
 
   if (!rendered && !open) return null;
 
@@ -968,22 +1226,26 @@ export function IntelligenceDrawer({
         <div
           className="intel-scrim"
           data-state={dockState}
+        data-settled={dockSettled ? "1" : undefined}
           aria-hidden="true"
-          onClick={onClose}
+          onClick={handleClose}
         />
       )}
 
       <aside
         ref={dockRef}
         className="intel-dock"
+        style={dockStyle}
         data-state={dockState}
+        data-settled={dockSettled ? "1" : undefined}
         data-mode={isDesktop ? "docked" : "overlay"}
+        data-kb={vvBox?.keyboardOpen ? "1" : undefined}
         aria-label="Tavelle Intelligence"
         aria-hidden={!open}
       >
         <div className="slideover__panel">
           <div className="slideover__head intel-dock__head">
-            <div className="intel-dock__brand">
+            <div className="intel-dock__left">
               {view === "history" ? (
                 <button
                   type="button"
@@ -991,51 +1253,35 @@ export function IntelligenceDrawer({
                   onClick={() => setView("chat")}
                 >
                   <Icon name="chevronLeftSm" />
-                  Chat
+                  Back
                 </button>
               ) : (
-                <>
-                  <Icon name="spark" className="intel-dock__spark" />
-                  <h2 className="slideover__title">Tavelle</h2>
-                </>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="Chat history"
+                  aria-label="Chat history"
+                  onClick={() => {
+                    setView("history");
+                    refreshHub();
+                  }}
+                >
+                  <Icon name="history" />
+                </button>
               )}
             </div>
 
+            <h2 className="intel-dock__title">
+              {view === "history"
+                ? hubTab === "memory"
+                  ? "Memory"
+                  : hubTab === "reminders"
+                    ? "Reminders"
+                    : "Chats"
+                : activeSessionTitle || "Tavelle"}
+            </h2>
+
             <div className="intel-dock__tools">
-              {speechSynthesisSupported && (
-                <button
-                  type="button"
-                  className={voiceReplies ? "icon-btn intel-dock__tool--on" : "icon-btn"}
-                  aria-pressed={voiceReplies}
-                  title="Read replies aloud"
-                  aria-label={voiceReplies ? "Mute voice replies" : "Read replies aloud"}
-                  onClick={() => {
-                    setVoiceReplies((prev) => {
-                      const next = !prev;
-                      if (!next) cancelSpeechReply();
-                      return next;
-                    });
-                  }}
-                >
-                  <SpeakerIcon active={voiceReplies} />
-                </button>
-              )}
-              <button
-                type="button"
-                className={view === "history" ? "btn btn--ghost btn--sm intel-dock__tool--on" : "btn btn--ghost btn--sm"}
-                aria-pressed={view === "history"}
-                title="Past chats"
-                onClick={() => {
-                  setView((v) => (v === "history" ? "chat" : "history"));
-                  void listIntelligenceSessions().then((res) => {
-                    if (res.ok) setSessions(res.data.sessions);
-                  });
-                }}
-              >
-                <Icon name="history" />
-                <span>Past</span>
-                {sessions.length > 0 && <span className="intel-dock__badge">{sessions.length}</span>}
-              </button>
               <button
                 type="button"
                 className="icon-btn"
@@ -1048,8 +1294,8 @@ export function IntelligenceDrawer({
               <button
                 type="button"
                 className="icon-btn"
-                onClick={onClose}
-                aria-label="Close Tavelle Intelligence"
+                onClick={handleClose}
+                aria-label="Close Tavelle AI chat"
               >
                 <Icon name="close" />
               </button>
@@ -1059,122 +1305,294 @@ export function IntelligenceDrawer({
           <div className="slideover__body intel-dock__body">
             {view === "history" ? (
               <div className="intel-hist">
-                <label className="search intel-hist__search">
-                  <Icon name="search" />
-                  <span className="visually-hidden">Search past chats</span>
-                  <input
-                    type="search"
-                    value={historyQuery}
-                    onChange={(e) => setHistoryQuery(e.target.value)}
-                    placeholder="Search past chats…"
-                  />
-                </label>
-
-                <div className="intel-hist__scroll">
-                  {groupedHistory.length === 0 ? (
-                    <p className="intel__lead">
-                      {sessions.length === 0
-                        ? "No past chats yet. Ask a question and your conversations will live here."
-                        : "No past chats match that search."}
-                    </p>
-                  ) : (
-                    groupedHistory.map((group) => (
-                      <section key={group.label} className="intel-hist__group">
-                        <h3 className="intel-hist__group-title">{group.label}</h3>
-                        <ul className="intel-hist__list">
-                          {group.items.map((s) => {
-                            const active = s.id === sessionId;
-                            return (
-                              <li key={s.id} className={active ? "intel-hist__row intel-hist__row--active" : "intel-hist__row"}>
-                                <button
-                                  type="button"
-                                  className="intel-hist__item"
-                                  onClick={() => void pickSession(s.id)}
-                                >
-                                  <div className="intel-hist__top">
-                                    <span className="intel-hist__title">
-                                      {active && <span className="intel-hist__dot" aria-hidden="true" />}
-                                      {s.title}
-                                    </span>
-                                    <span className="intel-hist__time">{formatRelativeAge(s.updatedAt)}</span>
-                                  </div>
-                                  {s.preview && <p className="intel-hist__preview">{s.preview}</p>}
-                                  {typeof s.messageCount === "number" && s.messageCount > 0 && (
-                                    <span className="intel-hist__meta">
-                                      {s.messageCount} {s.messageCount === 1 ? "message" : "messages"}
-                                    </span>
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-btn intel-hist__del"
-                                  aria-label={`Delete ${s.title}`}
-                                  title="Delete chat"
-                                  onClick={() => void removeSession(s.id)}
-                                >
-                                  <Icon name="trash" />
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </section>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="intel">
-                <div className="intel__bar">
-                  <span className="intel__ctx" title={uiContext.pathname}>
-                    <Icon name="spark" />
-                    <span>{contextTag}</span>
-                  </span>
-                  {isDesktop && <span className="intel__mode-pill">Docked</span>}
+                <div className="intel-hub-tabs" role="tablist" aria-label="Assistant hub">
+                  {(["chats", "memory", "reminders"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      aria-selected={hubTab === tab}
+                      className={
+                        hubTab === tab
+                          ? "intel-hub-tabs__btn intel-hub-tabs__btn--active"
+                          : "intel-hub-tabs__btn"
+                      }
+                      onClick={() => setHubTab(tab)}
+                    >
+                      {tab === "chats" ? "Chats" : tab === "memory" ? "Memory" : "Reminders"}
+                    </button>
+                  ))}
                 </div>
 
-                {rolledOverId && messages.length === 0 && (
-                  <div className="intel__rollover" role="status">
-                    <span className="intel__rollover-text">
-                      Idle chat archived to Past{rolledOverSummary ? `: ${rolledOverSummary.title}` : ""}
-                    </span>
-                    <div className="intel__rollover-actions">
+                {hubTab === "chats" && (
+                  <>
+                    <div className="intel-hist__top-bar">
+                      <label className="search intel-hist__search">
+                        <Icon name="search" />
+                        <span className="visually-hidden">Search chats</span>
+                        <input
+                          type="search"
+                          value={historyQuery}
+                          onChange={(e) => setHistoryQuery(e.target.value)}
+                          placeholder="Search chats…"
+                        />
+                      </label>
                       <button
                         type="button"
-                        className="btn btn--ghost btn--sm"
-                        onClick={() => void pickSession(rolledOverId)}
+                        className="btn btn--primary btn--sm intel-hist__new"
+                        onClick={startNewChat}
                       >
-                        Resume
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        aria-label="Dismiss"
-                        onClick={() => setRolledOverId(null)}
-                      >
-                        <Icon name="close" />
+                        <Icon name="plus" /> New
                       </button>
                     </div>
+
+                    <div className="intel-hist__scroll">
+                      {groupedHistory.length === 0 ? (
+                        <p className="intel__lead">
+                          {sessions.length === 0
+                            ? "No saved chats yet."
+                            : "No chats match that search."}
+                        </p>
+                      ) : (
+                        groupedHistory.map((group) => (
+                          <section key={group.label} className="intel-hist__group">
+                            <h3 className="intel-hist__group-title">{group.label}</h3>
+                            <ul className="intel-hist__list">
+                              {group.items.map((s) => {
+                                const active = s.id === sessionId;
+                                return (
+                                  <li key={s.id} className={active ? "intel-hist__row intel-hist__row--active" : "intel-hist__row"}>
+                                    <button
+                                      type="button"
+                                      className="intel-hist__item"
+                                      onClick={() => void pickSession(s.id)}
+                                    >
+                                      <div className="intel-hist__top">
+                                        <span className="intel-hist__title">
+                                          {active && <span className="intel-hist__dot" aria-hidden="true" />}
+                                          <span className="intel-hist__title-text">{s.title}</span>
+                                        </span>
+                                        <span className="intel-hist__time">{formatRelativeAge(s.updatedAt)}</span>
+                                      </div>
+                                      {s.preview && <p className="intel-hist__preview">{s.preview}</p>}
+                                      {typeof s.messageCount === "number" && s.messageCount > 0 && (
+                                        <span className="intel-hist__meta">
+                                          {s.messageCount} {s.messageCount === 1 ? "message" : "messages"}
+                                        </span>
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn intel-hist__del"
+                                      aria-label={`Delete ${s.title}`}
+                                      title="Delete chat"
+                                      onClick={() => void removeSession(s.id)}
+                                    >
+                                      <Icon name="trash" />
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </section>
+                        ))
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {hubTab === "memory" && (
+                  <div className="intel-hist__scroll">
+                    <form className="intel-hub-form" onSubmit={(e) => void onAddMemory(e)}>
+                      <input
+                        type="text"
+                        value={memDraft}
+                        onChange={(e) => setMemDraft(e.target.value)}
+                        placeholder="Add something to remember…"
+                        maxLength={400}
+                      />
+                      <div className="intel-hub-form__row">
+                        <select
+                          aria-label="Memory category"
+                          value={memCategory}
+                          onChange={(e) => setMemCategory(e.target.value as AgentMemoryCategory)}
+                        >
+                          <option value="preference">Preference</option>
+                          <option value="workflow">Workflow</option>
+                          <option value="fact">Fact</option>
+                          <option value="goal">Goal</option>
+                          <option value="style">Style</option>
+                        </select>
+                        <select
+                          aria-label="Memory scope"
+                          value={memScope}
+                          onChange={(e) => setMemScope(e.target.value as "business" | "personal")}
+                        >
+                          <option value="business">{businessName}</option>
+                          <option value="personal">Personal</option>
+                        </select>
+                        <button type="submit" className="btn btn--primary btn--sm" disabled={!memDraft.trim()}>
+                          Save
+                        </button>
+                      </div>
+                    </form>
+
+                    {memories.length === 0 ? (
+                      <p className="intel__lead">
+                        Nothing saved yet. Tell Tavelle your preferences in chat or add one above.
+                      </p>
+                    ) : (
+                      <ul className="intel-mem-list">
+                        {memories.map((m) => (
+                          <li key={m.id} className="intel-mem-item">
+                            <div className="intel-mem-item__body">
+                              <div className="intel-mem-item__meta">
+                                <span className="tag">{m.category}</span>
+                                <span className="tag">
+                                  {m.businessId === null ? "Personal" : businessName}
+                                </span>
+                              </div>
+                              <p className="intel-mem-item__text">{m.content}</p>
+                            </div>
+                            <div className="intel-mem-item__actions">
+                              <button
+                                type="button"
+                                className={m.pinned ? "icon-btn intel-pin--active" : "icon-btn"}
+                                title={m.pinned ? "Unpin" : "Pin"}
+                                aria-label={m.pinned ? "Unpin memory" : "Pin memory"}
+                                onClick={() => void onTogglePinMemory(m)}
+                              >
+                                <Icon name="bookmark" />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                title="Delete memory"
+                                aria-label="Delete memory"
+                                onClick={() => void onDeleteMemory(m.id)}
+                              >
+                                <Icon name="trash" />
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
 
+                {hubTab === "reminders" && (
+                  <div className="intel-hist__scroll">
+                    <form className="intel-hub-form" onSubmit={(e) => void onAddReminder(e)}>
+                      <input
+                        type="text"
+                        value={remTitle}
+                        onChange={(e) => setRemTitle(e.target.value)}
+                        placeholder="Remind me to…"
+                        maxLength={200}
+                      />
+                      <div className="intel-hub-form__row">
+                        <input
+                          type="datetime-local"
+                          aria-label="Reminder time"
+                          value={remDue}
+                          onChange={(e) => setRemDue(e.target.value)}
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn--primary btn--sm"
+                          disabled={!remTitle.trim() || !remDue}
+                        >
+                          Add
+                        </button>
+                      </div>
+                    </form>
+
+                    {reminders.length === 0 ? (
+                      <p className="intel__lead">
+                        No reminders yet. Ask Tavelle to remind you about anything, anytime.
+                      </p>
+                    ) : (
+                      <ul className="intel-mem-list">
+                        {reminders.map((r) => {
+                          const isDone = r.status === "done" || r.status === "dismissed";
+                          return (
+                            <li key={r.id} className={isDone ? "intel-mem-item intel-rem--done" : "intel-mem-item"}>
+                              <div className="intel-mem-item__body">
+                                <div className="intel-mem-item__meta">
+                                  <span className="tag">{r.status}</span>
+                                  <span className="intel-hist__time">
+                                    {new Date(r.dueAt).toLocaleString("en-AU", {
+                                      day: "numeric",
+                                      month: "short",
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                </div>
+                                <p className="intel-mem-item__text">{r.title}</p>
+                              </div>
+                              <div className="intel-mem-item__actions">
+                                {!isDone && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Snooze 1 hour"
+                                      aria-label="Snooze 1 hour"
+                                      onClick={() => void onUpdateReminder(r.id, { snoozeMinutes: 60 })}
+                                    >
+                                      <Icon name="clock" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="icon-btn"
+                                      title="Mark done"
+                                      aria-label="Mark reminder done"
+                                      onClick={() => void onUpdateReminder(r.id, { status: "done" })}
+                                    >
+                                      <Icon name="check" />
+                                    </button>
+                                  </>
+                                )}
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  title="Delete reminder"
+                                  aria-label="Delete reminder"
+                                  onClick={() => void onRemoveReminder(r.id)}
+                                >
+                                  <Icon name="trash" />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="intel">
                 <div className="intel__stream">
                   {restoring && messages.length === 0 ? (
-                    <div className="intel__empty">
-                      <span className="skeleton" style={{ width: "70%" }} />
-                      <span className="skeleton" style={{ width: "45%" }} />
+                    <div className="intel__empty intel__empty--center">
+                      <span className="skeleton" style={{ width: "55%" }} />
+                      <span className="skeleton" style={{ width: "40%" }} />
                     </div>
                   ) : messages.length === 0 ? (
-                    <div className="intel__empty">
-                      <p className="intel__lead">
-                        Ask anything across {businessName}’s customers, pipeline, projects, docs, or finances — or tell me what to open beside you.
-                      </p>
-                      <div className="intel__prompts">
+                    <div className="intel__empty intel__empty--center">
+                      <div className="intel__emblem" aria-hidden="true">
+                        <Icon name="spark" />
+                      </div>
+                      <h3 className="intel__greeting">What can I help with?</h3>
+                      <div className="intel__chips">
                         {STARTER_PROMPTS.map((prompt) => (
                           <button
                             key={prompt}
                             type="button"
-                            className="intel__prompt"
+                            className="intel__chip"
                             disabled={busy}
                             onClick={() => void send(prompt)}
                           >
@@ -1184,10 +1602,10 @@ export function IntelligenceDrawer({
                         {uiContext.pathname.startsWith("/app/customers/") && (
                           <button
                             type="button"
-                            className="intel__prompt"
+                            className="intel__chip"
                             disabled={busy}
                             onClick={() =>
-                              void send("Give me a full briefing on this customer and what needs attention.")
+                              void send("Brief me on this customer and what needs attention.")
                             }
                           >
                             Brief me on this customer
@@ -1203,7 +1621,11 @@ export function IntelligenceDrawer({
                         return (
                           <li
                             key={m.id}
-                            className={m.role === "user" ? "intel__msg intel__msg--user" : "intel__msg"}
+                            className={
+                              m.role === "user"
+                                ? "intel__msg intel__msg--user"
+                                : "intel__msg intel__msg--assistant"
+                            }
                           >
                             <div
                               className={
@@ -1237,17 +1659,48 @@ export function IntelligenceDrawer({
                               )}
                               {m.uiActions.length > 0 && (
                                 <div className="intel__actions">
-                                  {m.uiActions.map((act, idx) => (
-                                    <button
-                                      key={idx}
-                                      type="button"
-                                      className="btn btn--ghost btn--sm"
-                                      onClick={() => void onExecuteUiActions([act])}
-                                    >
-                                      <Icon name="chevronRight" />
-                                      {uiActionLabel(act)}
-                                    </button>
-                                  ))}
+                                  {m.uiActions.map((act, idx) => {
+                                    if (act.type === "action_proposal") {
+                                      const liveProposal = proposalMap[act.proposal.id] ?? act.proposal;
+                                      return (
+                                        <ProposalCard
+                                          key={liveProposal.id}
+                                          proposal={liveProposal}
+                                          busy={proposalBusyId === liveProposal.id}
+                                          onApprove={(id) => void onApproveProposal(id)}
+                                          onDismiss={(id) => void onDismissProposal(id)}
+                                          onNavigate={onLinkNavigate}
+                                        />
+                                      );
+                                    }
+                                    if (act.type === "memory_saved") {
+                                      return (
+                                        <span key={idx} className="intel__note-pill">
+                                          <Icon name="bookmark" />
+                                          Remembered: {act.content}
+                                        </span>
+                                      );
+                                    }
+                                    if (act.type === "reminder_set") {
+                                      return (
+                                        <span key={idx} className="intel__note-pill">
+                                          <Icon name="clock" />
+                                          Reminder set: {act.reminder.title}
+                                        </span>
+                                      );
+                                    }
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        className="btn btn--ghost btn--sm"
+                                        onClick={() => void onExecuteUiActions([act])}
+                                      >
+                                        <Icon name="chevronRight" />
+                                        {uiActionLabel(act)}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
                               {m.citations.length > 0 && (
@@ -1294,19 +1747,28 @@ export function IntelligenceDrawer({
                     <button
                       type="button"
                       className="icon-btn"
-                      title="Attach screenshot, business card photo, or PDF"
+                      title="Attach image or PDF"
                       aria-label="Attach image or PDF"
                       disabled={busy}
                       onClick={() => fileRef.current?.click()}
                     >
                       <Icon name="upload" />
                     </button>
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      className="intel__input"
+                      value={input}
+                      placeholder="Message Tavelle"
+                      disabled={busy}
+                      onChange={(e) => setInput(e.target.value)}
+                    />
                     {speechRecognitionCtor && (
                       <button
                         type="button"
                         className={listening ? "icon-btn intel__mic-btn--active" : "icon-btn"}
                         aria-pressed={listening}
-                        title={listening ? "Stop listening" : "Speak to Tavelle"}
+                        title={listening ? "Stop listening" : "Voice input"}
                         aria-label={listening ? "Stop voice input" : "Start voice input"}
                         disabled={busy}
                         onClick={toggleVoiceInput}
@@ -1314,30 +1776,23 @@ export function IntelligenceDrawer({
                         <MicIcon />
                       </button>
                     )}
-                    <input
-                      ref={inputRef}
-                      type="text"
-                      className="intel__input"
-                      value={input}
-                      placeholder="Ask Tavelle anything or say 'open…'"
-                      disabled={busy}
-                      onChange={(e) => setInput(e.target.value)}
-                    />
                     {busy ? (
                       <button
                         type="button"
-                        className="btn btn--ghost btn--sm"
+                        className="intel__send intel__send--stop"
+                        aria-label="Stop"
                         onClick={() => abortRef.current?.abort()}
                       >
-                        Stop
+                        <span className="intel__stop-sq" aria-hidden="true" />
                       </button>
                     ) : (
                       <button
                         type="submit"
-                        className="btn btn--primary btn--sm"
+                        className="intel__send"
+                        aria-label="Send message"
                         disabled={!input.trim()}
                       >
-                        Ask
+                        <Icon name="arrowUp" />
                       </button>
                     )}
                   </div>

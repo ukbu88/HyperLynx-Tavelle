@@ -111,6 +111,11 @@ export const CustomerSchema = z.object({
   billingAddress: z.string().nullable().default(null),
   businessAddress: z.string().nullable().default(null),
   tags: z.array(z.string()).default([]),
+  primaryPhone: z.string().nullable().optional().default(null),
+  primaryEmail: z.string().nullable().optional().default(null),
+  openJobTitle: z.string().nullable().optional().default(null),
+  openJobStage: z.string().nullable().optional().default(null),
+  openJobCount: z.number().int().nonnegative().optional().default(0),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Customer, CustomerStatus, CustomerType, Member } from "@tavelle/contracts";
 import { listMembers, updateCustomer } from "../lib/api";
-import { Field, statusLabel, useMediaQuery } from "./ui";
+import { Field, statusLabel } from "./ui";
 
 const STATUSES: CustomerStatus[] = ["prospect", "active", "inactive", "archived"];
 
@@ -111,39 +111,18 @@ export function CustomerFacts({
   if (customer.billingAddress) facts.push(["Billing address", customer.billingAddress]);
 
   const empty = facts.length === 0 && customer.tags.length === 0;
-  // On a phone the details fold away so the timeline isn't a long scroll down.
-  const phone = useMediaQuery("(max-width: 767.98px)");
-  const [open, setOpen] = useState(false);
-  const shown = !phone || open;
   return (
     <section className="frame" aria-labelledby="details-heading">
       <div className="frame__head">
         <h2 id="details-heading" className="frame__title">
           Details
         </h2>
-        {phone && (
-          <button
-            type="button"
-            className="btn btn--ghost btn--sm"
-            aria-expanded={open}
-            aria-controls="details-body"
-            onClick={() => setOpen((v) => !v)}
-          >
-            {open ? "Hide details" : "Show details"}
-          </button>
-        )}
+        <button type="button" className="link-btn link-btn--sm" onClick={onEdit}>
+          Edit
+        </button>
       </div>
-      <div id="details-body" className="facts" hidden={!shown}>
-        {empty && (
-          <>
-            <p className="facts__none">
-              Nothing recorded yet. Add the ABN, website and address so they’re on hand.
-            </p>
-            <button type="button" className="btn btn--ghost btn--sm" onClick={onEdit}>
-              Add details
-            </button>
-          </>
-        )}
+      <div className="facts">
+        {empty && <p className="facts__none">No extra details recorded yet.</p>}
         {customer.tags.length > 0 && (
           <div className="taglist facts__tags">
             {customer.tags.map((t) => (
@@ -246,9 +225,23 @@ export function CustomerEditForm({
     onSaved(res.data.customer);
   }
 
+  const hasB2bDetails = Boolean(
+    customer.customerType === "company" &&
+      (customer.legalName ||
+        customer.abn ||
+        customer.industry ||
+        customer.website ||
+        customer.websiteStatus ||
+        customer.instagram.length > 0 ||
+        customer.linkedin.length > 0 ||
+        customer.otherLinks.length > 0 ||
+        customer.priority ||
+        customer.billingAddress),
+  );
+
   return (
     <form className="form" onSubmit={(e) => void onSubmit(e)}>
-      <Field label="Customer name">
+      <Field label="Name">
         <input
           type="text"
           required
@@ -257,7 +250,7 @@ export function CustomerEditForm({
           onChange={(e) => setName(e.target.value)}
         />
       </Field>
-      <Field label="Status" hint="Archiving keeps the record and takes it out of day-to-day lists.">
+      <Field label="Status" hint="Archiving keeps the record and hides it from day-to-day lists.">
         <select value={status} onChange={(e) => setStatus(e.target.value as CustomerStatus)}>
           {STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -266,162 +259,154 @@ export function CustomerEditForm({
           ))}
         </select>
       </Field>
-
-      <fieldset className="form__group">
-        <legend>About them</legend>
-        <p className="form__note">All optional. Fill in what you know.</p>
-        <Field label="Type">
-          <select
-            value={customerType}
-            onChange={(e) => setCustomerType(e.target.value as CustomerType)}
-          >
-            <option value="company">Company or organisation</option>
-            <option value="individual">Individual</option>
-          </select>
-        </Field>
-        {customerType === "company" && (
-          <>
-            <Field label="Legal name" hint="If it differs from the name you use.">
-              <input
-                type="text"
-                maxLength={200}
-                value={legalName}
-                onChange={(e) => setLegalName(e.target.value)}
-              />
-            </Field>
-            <Field label="ABN">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={14}
-                value={abn}
-                aria-invalid={abnError ? true : undefined}
-                onChange={(e) => {
-                  setAbn(e.target.value);
-                  if (abnError) checkAbn(e.target.value);
-                }}
-                onBlur={(e) => checkAbn(e.target.value)}
-                placeholder="11 digits"
-              />
-              {abnError && <span className="field__error">{abnError}</span>}
-            </Field>
-          </>
-        )}
-        <Field label="Industry">
-          <input
-            type="text"
-            maxLength={120}
-            value={industry}
-            onChange={(e) => setIndustry(e.target.value)}
-          />
-        </Field>
-        <Field label="Website">
-          <input
-            type="text"
-            inputMode="url"
-            maxLength={200}
-            value={website}
-            onChange={(e) => setWebsite(e.target.value)}
-            placeholder="example.com.au"
-          />
-        </Field>
-        <Field label="Website status">
-          <input
-            type="text"
-            maxLength={200}
-            value={websiteStatus}
-            onChange={(e) => setWebsiteStatus(e.target.value)}
-            placeholder="No standalone site found, holding page…"
-          />
-        </Field>
-      </fieldset>
-
-      <fieldset className="form__group">
-        <legend>Social &amp; public profiles</legend>
-        <Field label="Instagram" hint="One handle or URL per line (e.g. @handle or instagram.com/…).">
-          <textarea
-            rows={2}
-            value={instagram}
-            onChange={(e) => setInstagram(e.target.value)}
-            placeholder="https://www.instagram.com/..."
-          />
-        </Field>
-        <Field label="LinkedIn" hint="One profile or company URL per line.">
-          <textarea
-            rows={2}
-            value={linkedin}
-            onChange={(e) => setLinkedin(e.target.value)}
-            placeholder="https://au.linkedin.com/..."
-          />
-        </Field>
-        <Field label="Other public links" hint="ABR, NSW supplier listings, directories — one per line.">
-          <textarea
-            rows={2}
-            value={otherLinks}
-            onChange={(e) => setOtherLinks(e.target.value)}
-          />
-        </Field>
-      </fieldset>
-
-      <fieldset className="form__group">
-        <legend>Relationship</legend>
-        <Field label="Priority">
-          <input
-            type="text"
-            maxLength={60}
-            value={priority}
-            onChange={(e) => setPriority(e.target.value)}
-            placeholder="Major cold lead, High, A, B, Warm…"
-          />
-        </Field>
-        <Field label="Source" hint="How they found you, or how you found them.">
+      <Field label="Suburb or address">
+        <textarea
+          rows={2}
+          maxLength={400}
+          value={businessAddress}
+          onChange={(e) => setBusinessAddress(e.target.value)}
+          placeholder="4124, or full street address"
+        />
+      </Field>
+      <div className="form__pair">
+        <Field label="Source">
           <input
             type="text"
             maxLength={120}
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            placeholder="Referral, cold outreach, website enquiry"
+            placeholder="Website, walk-in, referral"
           />
         </Field>
-        <Field label="Owner" hint="Who looks after this relationship.">
-          <select value={ownerUserId} onChange={(e) => setOwnerUserId(e.target.value)}>
-            <option value="">No one yet</option>
-            {members.map((m) => (
-              <option key={m.userId} value={m.userId}>
-                {m.name || m.email}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Tags" hint="Separate with commas.">
+        <Field label="Tags" hint="Comma-separated.">
           <input
             type="text"
             value={tags}
             onChange={(e) => setTags(e.target.value)}
-            placeholder="retainer, hosting"
+            placeholder="repeat, urgent"
           />
         </Field>
-      </fieldset>
+      </div>
 
-      <fieldset className="form__group">
-        <legend>Addresses</legend>
-        <Field label="Business address">
-          <textarea
-            rows={2}
-            maxLength={400}
-            value={businessAddress}
-            onChange={(e) => setBusinessAddress(e.target.value)}
-          />
-        </Field>
-        <Field label="Billing address" hint="Only if it’s different.">
-          <textarea
-            rows={2}
-            maxLength={400}
-            value={billingAddress}
-            onChange={(e) => setBillingAddress(e.target.value)}
-          />
-        </Field>
-      </fieldset>
+      <details className="form-accordion" open={hasB2bDetails}>
+        <summary className="form-accordion__summary">Business &amp; social details (optional)</summary>
+        <div className="form-accordion__body">
+          <Field label="Type">
+            <select
+              value={customerType}
+              onChange={(e) => setCustomerType(e.target.value as CustomerType)}
+            >
+              <option value="individual">Individual</option>
+              <option value="company">Company or organisation</option>
+            </select>
+          </Field>
+          {customerType === "company" && (
+            <>
+              <Field label="Legal name" hint="If it differs from the name you use.">
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={legalName}
+                  onChange={(e) => setLegalName(e.target.value)}
+                />
+              </Field>
+              <Field label="ABN">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={14}
+                  value={abn}
+                  aria-invalid={abnError ? true : undefined}
+                  onChange={(e) => {
+                    setAbn(e.target.value);
+                    if (abnError) checkAbn(e.target.value);
+                  }}
+                  onBlur={(e) => checkAbn(e.target.value)}
+                  placeholder="11 digits"
+                />
+                {abnError && <span className="field__error">{abnError}</span>}
+              </Field>
+            </>
+          )}
+          <Field label="Industry">
+            <input
+              type="text"
+              maxLength={120}
+              value={industry}
+              onChange={(e) => setIndustry(e.target.value)}
+            />
+          </Field>
+          <Field label="Website">
+            <input
+              type="text"
+              inputMode="url"
+              maxLength={200}
+              value={website}
+              onChange={(e) => setWebsite(e.target.value)}
+              placeholder="example.com.au"
+            />
+          </Field>
+          <Field label="Website status">
+            <input
+              type="text"
+              maxLength={200}
+              value={websiteStatus}
+              onChange={(e) => setWebsiteStatus(e.target.value)}
+              placeholder="No standalone site found, holding page…"
+            />
+          </Field>
+          <Field label="Instagram" hint="One handle or URL per line.">
+            <textarea
+              rows={2}
+              value={instagram}
+              onChange={(e) => setInstagram(e.target.value)}
+              placeholder="@handle"
+            />
+          </Field>
+          <Field label="LinkedIn" hint="One profile or company URL per line.">
+            <textarea
+              rows={2}
+              value={linkedin}
+              onChange={(e) => setLinkedin(e.target.value)}
+              placeholder="https://au.linkedin.com/..."
+            />
+          </Field>
+          <Field label="Other public links" hint="One per line.">
+            <textarea
+              rows={2}
+              value={otherLinks}
+              onChange={(e) => setOtherLinks(e.target.value)}
+            />
+          </Field>
+          <Field label="Priority">
+            <input
+              type="text"
+              maxLength={60}
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+              placeholder="High, Warm…"
+            />
+          </Field>
+          <Field label="Owner" hint="Who looks after this relationship.">
+            <select value={ownerUserId} onChange={(e) => setOwnerUserId(e.target.value)}>
+              <option value="">No one yet</option>
+              {members.map((m) => (
+                <option key={m.userId} value={m.userId}>
+                  {m.name || m.email}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Billing address" hint="Only if it’s different.">
+            <textarea
+              rows={2}
+              maxLength={400}
+              value={billingAddress}
+              onChange={(e) => setBillingAddress(e.target.value)}
+            />
+          </Field>
+        </div>
+      </details>
 
       {error && (
         <p className="form__error" role="alert">

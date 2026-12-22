@@ -95,8 +95,15 @@ export const MemberSchema = z.object({
   role: StaffRoleSchema,
   joinedAt: z.string(),
   isYou: z.boolean(),
+  /** Empty array means unrestricted access to all businesses in the org. */
+  businessIds: z.array(z.string()).default([]),
 });
 export type Member = z.infer<typeof MemberSchema>;
+
+export const UpdateMemberBusinessesSchema = z.object({
+  businessIds: z.array(z.string().min(1)).max(50),
+});
+export type UpdateMemberBusinessesInput = z.infer<typeof UpdateMemberBusinessesSchema>;
 
 export const PendingInviteSchema = z.object({
   id: z.string(),

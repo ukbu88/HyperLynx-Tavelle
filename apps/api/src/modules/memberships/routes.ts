@@ -5,6 +5,7 @@ import {
   InviteStaffSchema,
   MemberSchema,
   PendingInviteSchema,
+  UpdateMemberBusinessesSchema,
   UpdateMemberRoleSchema,
 } from "@tavelle/contracts";
 import type { AppVariables, Env } from "../../env.js";
@@ -17,6 +18,10 @@ import { can } from "../permissions/can.js";
 import { tenantCookieOpts } from "../../lib/cookies.js";
 import { getDb } from "../../lib/db.js";
 import { resolvePublicOrigin } from "../../lib/origin.js";
+import {
+  businessAccessByMembership,
+  replaceMemberBusinessAccess,
+} from "../businesses/service.js";
 import {
   acceptStaffInvite,
   createStaffInvite,
@@ -122,9 +127,10 @@ membershipRoutes.get("/members", async (c) => {
   if (!can(tenant.role, "member:read")) return c.json({ error: "forbidden" }, 403);
 
   const db = getDb(c.env);
-  const [members, invites] = await Promise.all([
+  const [members, invites, accessMap] = await Promise.all([
     listMembers(db, tenant.orgId),
     can(tenant.role, "member:invite") ? listPendingInvites(db, tenant.orgId) : [],
+    businessAccessByMembership(db, tenant.orgId),
   ]);
 
   return c.json({
@@ -138,6 +144,7 @@ membershipRoutes.get("/members", async (c) => {
         role: m.role,
         joinedAt: m.joinedAt.toISOString(),
         isYou: m.userId === user.id,
+        businessIds: m.role === "owner" ? [] : (accessMap.get(m.id) ?? []),
       }),
     ),
     invites: invites.map((i) =>
@@ -177,4 +184,44 @@ membershipRoutes.patch("/members/:id", async (c) => {
 
   await setMemberRole(db, target.id, parsed.data.role);
   return c.json({ op: "members.updateRole", id: target.id, role: parsed.data.role });
+});
+
+/** Domain op: members.updateBusinesses — restrict non-owner member to specific businesses (empty = all). */
+membershipRoutes.put("/members/:id/businesses", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const tenant = requireTenant(c);
+  if (!tenant) return c.json({ error: "no_active_org" }, 400);
+
+  const parsed = UpdateMemberBusinessesSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", details: parsed.error.flatten() }, 400);
+  }
+
+  const db = getDb(c.env);
+  const target = await getMemberInOrg(db, tenant.orgId, c.req.param("id"));
+  if (!target) return c.json({ error: "not_found" }, 404);
+
+  const blocker = roleChangeBlocker({
+    actorCanManage: can(tenant.role, "org:manage"),
+    actorIsTarget: target.userId === user.id,
+    targetRole: target.role,
+  });
+  if (blocker) return c.json({ error: blocker }, 403);
+
+  const result = await replaceMemberBusinessAccess(
+    db,
+    tenant.orgId,
+    target.id,
+    parsed.data.businessIds,
+  );
+  if (!result.ok) {
+    return c.json({ error: result.error, message: "One or more businesses were not found in this organisation." }, 400);
+  }
+
+  return c.json({
+    op: "members.updateBusinesses",
+    id: target.id,
+    businessIds: result.businessIds,
+  });
 });

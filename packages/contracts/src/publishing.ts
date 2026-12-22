@@ -13,6 +13,7 @@ export const PublishingOps = {
   repairsList: "repairs.list",
   repairsGet: "repairs.get",
   repairsCreate: "repairs.create",
+  repairsUpdate: "repairs.update",
   repairsMediaUpload: "repairs.mediaUpload",
   repairsMediaDelete: "repairs.mediaDelete",
   contentList: "content.list",
@@ -21,6 +22,10 @@ export const PublishingOps = {
   contentUpdate: "content.update",
   contentApprove: "content.approve",
   contentReject: "content.reject",
+  contentSchedule: "content.schedule",
+  contentUnschedule: "content.unschedule",
+  contentBatchApprove: "content.batchApprove",
+  contentBatchSchedule: "content.batchSchedule",
   connectorsList: "connectors.list",
   connectorsCreate: "connectors.create",
   connectorsRevoke: "connectors.revoke",
@@ -28,6 +33,7 @@ export const PublishingOps = {
   publicationsPublish: "publications.publish",
   publicationsUnpublish: "publications.unpublish",
   publicationsRetry: "publications.retry",
+  publicationsRunScheduled: "publications.runScheduled",
 } as const;
 
 export const CONNECTOR_PROTOCOL_VERSION = "2026-01" as const;
@@ -91,9 +97,32 @@ export const REPAIR_OUTCOME_LABEL: Record<RepairOutcome, string> = {
 export const RepairMediaRoleSchema = z.enum(["before", "after", "detail"]);
 export type RepairMediaRole = z.infer<typeof RepairMediaRoleSchema>;
 
+export const CaptureStatusSchema = z.enum(["in_progress", "completed"]);
+export type CaptureStatus = z.infer<typeof CaptureStatusSchema>;
+
+export const RepairSourceSystemSchema = z.enum([
+  "tavelle",
+  "website",
+  "repairdesk",
+  "import",
+]);
+export type RepairSourceSystem = z.infer<typeof RepairSourceSystemSchema>;
+
+export const ContentTypeSchema = z.enum(["repair_case", "educational_article"]);
+export type ContentType = z.infer<typeof ContentTypeSchema>;
+
+export const ScheduleCadenceSchema = z.enum([
+  "spread_week",
+  "weekends",
+  "every_2_days",
+  "daily",
+]);
+export type ScheduleCadence = z.infer<typeof ScheduleCadenceSchema>;
+
 export const ContentLifecycleStatusSchema = z.enum([
   "draft",
   "approved",
+  "scheduled",
   "rejected",
   "published",
   "unpublished",
@@ -145,17 +174,58 @@ export type SelectedMedia = z.infer<typeof SelectedMediaSchema>;
 
 /* ——— Repair records & private media ——— */
 
-export const RepairCreateInputSchema = z.object({
-  deviceCategory: DeviceCategorySchema,
-  manufacturer: z.string().trim().min(1).max(100),
-  model: z.string().trim().min(1).max(140),
-  reportedFault: z.string().trim().min(1).max(2000),
-  diagnosisAndRepair: z.string().trim().min(1).max(4000),
-  repairOutcome: RepairOutcomeSchema,
-  technicianNotes: z.string().trim().max(2000).optional().default(""),
-  captureSource: CaptureSourceSchema.optional().default("web_mobile"),
-});
+export const RepairCreateInputSchema = z
+  .object({
+    captureStatus: CaptureStatusSchema.optional().default("completed"),
+    sourceSystem: RepairSourceSystemSchema.optional().default("tavelle"),
+    sourceReference: z.string().trim().max(120).nullable().optional(),
+    clientId: z.string().trim().min(1).max(80).nullable().optional(),
+    deviceCategory: DeviceCategorySchema,
+    manufacturer: z.string().trim().min(1).max(100),
+    model: z.string().trim().min(1).max(140),
+    reportedFault: z.string().trim().min(1).max(2000),
+    initialCondition: z.string().trim().max(2000).optional().default(""),
+    diagnosedFault: z.string().trim().max(2000).optional().default(""),
+    diagnosisAndRepair: z.string().trim().max(4000).optional().default(""),
+    componentsInvolved: z
+      .array(z.string().trim().min(1).max(80))
+      .max(20)
+      .optional()
+      .default([]),
+    testingValidation: z.string().trim().max(2000).optional().default(""),
+    repairOutcome: RepairOutcomeSchema.optional().default("repaired"),
+    technicianNotes: z.string().trim().max(2000).optional().default(""),
+    captureSource: CaptureSourceSchema.optional().default("web_mobile"),
+  })
+  .superRefine((val, ctx) => {
+    if (val.captureStatus === "completed" && val.diagnosisAndRepair.trim().length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["diagnosisAndRepair"],
+        message: "Describe the diagnosis and repair performed before completing.",
+      });
+    }
+  });
 export type RepairCreateInput = z.infer<typeof RepairCreateInputSchema>;
+
+export const RepairUpdateInputSchema = z.object({
+  captureStatus: CaptureStatusSchema.optional(),
+  sourceSystem: RepairSourceSystemSchema.optional(),
+  sourceReference: z.string().trim().max(120).nullable().optional(),
+  clientId: z.string().trim().min(1).max(80).nullable().optional(),
+  deviceCategory: DeviceCategorySchema.optional(),
+  manufacturer: z.string().trim().min(1).max(100).optional(),
+  model: z.string().trim().min(1).max(140).optional(),
+  reportedFault: z.string().trim().min(1).max(2000).optional(),
+  initialCondition: z.string().trim().max(2000).optional(),
+  diagnosedFault: z.string().trim().max(2000).optional(),
+  diagnosisAndRepair: z.string().trim().max(4000).optional(),
+  componentsInvolved: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+  testingValidation: z.string().trim().max(2000).optional(),
+  repairOutcome: RepairOutcomeSchema.optional(),
+  technicianNotes: z.string().trim().max(2000).optional(),
+});
+export type RepairUpdateInput = z.infer<typeof RepairUpdateInputSchema>;
 
 export const RepairMediaSchema = z.object({
   id: z.string(),
@@ -175,10 +245,12 @@ export type RepairMedia = z.infer<typeof RepairMediaSchema>;
 export const RepairContentSummarySchema = z.object({
   id: z.string(),
   status: ContentLifecycleStatusSchema,
+  contentType: ContentTypeSchema.optional().default("repair_case"),
   title: z.string(),
   version: z.number().int().positive(),
   privacyReviewed: z.boolean(),
   unresolvedFlagCount: z.number().int().nonnegative(),
+  scheduledFor: z.string().nullable().optional().default(null),
   updatedAt: z.string(),
 });
 export type RepairContentSummary = z.infer<typeof RepairContentSummarySchema>;
@@ -190,13 +262,22 @@ export const RepairRecordSchema = z.object({
   technicianUserId: z.string().nullable(),
   technicianName: z.string(),
   captureSource: CaptureSourceSchema,
+  captureStatus: CaptureStatusSchema.optional().default("completed"),
+  sourceSystem: RepairSourceSystemSchema.optional().default("tavelle"),
+  sourceReference: z.string().nullable().optional().default(null),
+  clientId: z.string().nullable().optional().default(null),
   deviceCategory: DeviceCategorySchema,
   manufacturer: z.string(),
   model: z.string(),
   reportedFault: z.string(),
+  initialCondition: z.string().optional().default(""),
+  diagnosedFault: z.string().optional().default(""),
   diagnosisAndRepair: z.string(),
+  componentsInvolved: z.array(z.string()).optional().default([]),
+  testingValidation: z.string().optional().default(""),
   repairOutcome: RepairOutcomeSchema,
   technicianNotes: z.string(),
+  completedAt: z.string().nullable().optional().default(null),
   submittedAt: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -214,9 +295,12 @@ export const ContentItemSchema = z.object({
   businessId: z.string(),
   repairRecordId: z.string(),
   status: ContentLifecycleStatusSchema,
+  contentType: ContentTypeSchema.optional().default("repair_case"),
   slug: z.string(),
   title: z.string(),
+  summary: z.string().optional().default(""),
   faultDescription: z.string(),
+  diagnosisSummary: z.string().optional().default(""),
   workSummary: z.string(),
   outcomeSummary: z.string(),
   deviceCategory: DeviceCategorySchema,
@@ -231,6 +315,8 @@ export const ContentItemSchema = z.object({
   generatedAt: z.string().nullable(),
   approvedByUserId: z.string().nullable(),
   approvedAt: z.string().nullable(),
+  scheduledFor: z.string().nullable().optional().default(null),
+  scheduledConnectionId: z.string().nullable().optional().default(null),
   rejectionReason: z.string().nullable(),
   version: z.number().int().positive(),
   createdAt: z.string(),
@@ -241,7 +327,9 @@ export type ContentItem = z.infer<typeof ContentItemSchema>;
 export const ContentUpdateInputSchema = z.object({
   slug: z.string().trim().min(1).max(160).optional(),
   title: z.string().trim().min(1).max(180).optional(),
+  summary: z.string().trim().max(600).optional(),
   faultDescription: z.string().trim().min(1).max(4000).optional(),
+  diagnosisSummary: z.string().trim().max(4000).optional(),
   workSummary: z.string().trim().min(1).max(6000).optional(),
   outcomeSummary: z.string().trim().min(1).max(2000).optional(),
   deviceCategory: DeviceCategorySchema.optional(),
@@ -259,6 +347,25 @@ export const ContentRejectInputSchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 });
 export type ContentRejectInput = z.infer<typeof ContentRejectInputSchema>;
+
+export const ContentScheduleInputSchema = z.object({
+  websiteConnectionId: z.string().min(1),
+  scheduledFor: z.string().min(1),
+});
+export type ContentScheduleInput = z.infer<typeof ContentScheduleInputSchema>;
+
+export const ContentBatchApproveInputSchema = z.object({
+  contentItemIds: z.array(z.string().min(1)).min(1).max(50),
+});
+export type ContentBatchApproveInput = z.infer<typeof ContentBatchApproveInputSchema>;
+
+export const ContentBatchScheduleInputSchema = z.object({
+  contentItemIds: z.array(z.string().min(1)).min(1).max(50),
+  websiteConnectionId: z.string().min(1),
+  cadence: ScheduleCadenceSchema,
+  startFrom: z.string().optional(),
+});
+export type ContentBatchScheduleInput = z.infer<typeof ContentBatchScheduleInputSchema>;
 
 /* ——— Website connections & publications ——— */
 
@@ -341,10 +448,13 @@ export const ConnectorPublishPayloadSchema = z.object({
   action: z.enum(["publish", "update"]),
   idempotencyKey: z.string().min(1),
   contentId: z.string().min(1),
+  contentType: ContentTypeSchema.optional().default("repair_case"),
   slug: z.string().min(1),
   version: z.number().int().positive(),
   title: z.string().min(1),
+  summary: z.string().optional(),
   faultDescription: z.string().min(1),
+  diagnosisSummary: z.string().optional(),
   workSummary: z.string().min(1),
   outcomeSummary: z.string().min(1),
   deviceCategory: DeviceCategorySchema,

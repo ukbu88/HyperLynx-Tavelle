@@ -13,31 +13,43 @@
   --surface: #ffffff; /* cards, tables, inputs: anything that sits above the page */
   --sunken: rgb(255 255 255 / 0); /* table headers, wells: no tint, a rule sets them apart */
   --canvas: var(--paper);
-  --ink: #14161a;
-  --ink-hover: #2a2d33;
-  --ink-2: #4a4f57;
-  --ink-3: #585d65;
+  --ink: #1d1d1f;
+  --ink-hover: #333336;
+  --ink-2: rgb(29 29 31 / 0.68);
+  --ink-3: rgb(29 29 31 / 0.50);
+  --ink-muted: var(--ink-2);
+  --tint: #0066cc;
+  --tint-hover: #004ea2;
   --on-ink: #f7f7f4; /* text on an ink fill */
   --on-fill: #ffffff; /* text on a signal, danger or other strong fill */
-  --line: rgb(20 22 26 / 0.17);
-  --line-strong: rgb(20 22 26 / 0.3);
-  --wash: rgb(20 22 26 / 0.05); /* hover */
-  --wash-strong: rgb(20 22 26 / 0.09); /* pressed, selected */
+  --line: rgb(60 60 67 / 0.09);
+  --line-strong: rgb(60 60 67 / 0.16);
+  --wash: rgb(20 22 26 / 0.045); /* hover */
+  --wash-strong: rgb(20 22 26 / 0.08); /* pressed, selected */
   --scrim: rgb(20 22 26 / 0.16); /* behind panels and dialogs */
   --glass: rgb(255 255 255 / 0); /* the sidebar: frost only, nothing over it */
-  /* The frost on every see-through surface: the same clear blur as the HyperLynx site's
-     top menu. Blur and a lift in saturation; the surface adds its own faint tint. */
-  --frost: blur(16px) saturate(1.45);
-  /* Every frosted surface is that frost and nothing else: no colour, tint or highlight
-     over it. With no fill of their own, cards are set apart by a line and a shadow
-     outside their edge. Overlays (slide-over panels, dialogs, menus) use the same
-     frosted glass with only a whisper of lift so forms stay legible over the page. */
-  --panel: rgb(255 255 255 / 0);
-  --panel-line: rgb(20 22 26 / 0.2);
-  --panel-shadow: 0 1px 2px rgb(20 22 26 / 0.1), 0 10px 26px -12px rgb(20 22 26 / 0.24);
-  --panel-strong: rgb(255 255 255 / 0);
-  --lane: rgb(255 255 255 / 0); /* a column that holds white cards: darker than the page, never lighter */
-  --glass-strong: rgb(255 255 255 / 0); /* top bars: frost only */
+  /* The frost on every see-through surface: three calibrated Apple Liquid Glass optical tiers.
+     1. Content glass (--panel): luminous frosted glass with bright specular rim and dual AO shadow.
+     2. Controls & inputs (--glass-ctrl): sculpted translucent glass controls.
+     3. Overlays & floating dock (--panel-strong / --glass-dock): deep milky capsule glass. */
+  --frost: blur(26px) saturate(195%);
+  --frost-ctrl: blur(18px) saturate(175%);
+  --frost-deep: blur(34px) saturate(215%);
+  --panel: rgb(255 255 255 / 0.28);
+  --panel-line: rgb(255 255 255 / 0.60);
+  --panel-specular: inset 0 1px 0 rgb(255 255 255 / 0.80), inset 0 -1px 0 rgb(255 255 255 / 0.20);
+  --panel-shadow: 0 0 0 0.5px rgb(20 22 26 / 0.06), 0 2px 8px -2px rgb(20 22 26 / 0.05), 0 14px 32px -14px rgb(20 22 26 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.80);
+  --glass-ctrl: rgb(255 255 255 / 0.34);
+  --glass-ctrl-hover: rgb(255 255 255 / 0.52);
+  --glass-ctrl-focus: rgb(255 255 255 / 0.72);
+  --glass-ctrl-line: rgb(255 255 255 / 0.64);
+  --glass-ctrl-shadow: 0 0 0 0.5px rgb(20 22 26 / 0.06), 0 1px 3px rgb(20 22 26 / 0.05), inset 0 1px 0 rgb(255 255 255 / 0.82);
+  --panel-strong: rgb(248 248 246 / 0.68);
+  --glass-dock: rgb(255 255 255 / 0.48);
+  --glass-dock-border: rgb(255 255 255 / 0.78);
+  --glass-dock-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 14px 38px -10px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.05), inset 0 1.5px 1px rgb(255 255 255 / 0.95), inset 0 -1px 2px rgb(0 0 0 / 0.05);
+  --lane: rgb(255 255 255 / 0.18); /* a column that holds cards */
+  --glass-strong: rgb(248 248 246 / 0.56); /* sticky frosted bars */
   --glass-org: rgb(240 243 242 / 0.7);
   --glass-platform: rgb(232 232 229 / 0.72);
 
@@ -90,18 +102,18 @@
   --shadow-3: 0 18px 44px -14px rgb(20 22 26 / 0.26), 0 4px 10px -2px rgb(20 22 26 / 0.07);
 
   /* ——— Type ——— */
-  --font-instrument: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-inter: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-plex-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
-  --font-sans: var(--font-instrument);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", var(--font-inter);
   --font-mono: var(--font-plex-mono);
 
-  /* App scale: small text, generous space. 12px is the floor. */
+  /* App scale: crisp Apple optical hierarchy. 12px is the floor. */
   --fs-xs: 0.75rem; /* 12 — meta, table headers, badges */
   --fs-sm: 0.8125rem; /* 13 — supporting text, buttons */
   --fs-md: 0.875rem; /* 14 — body */
   --fs-lg: 1rem; /* 16 — section titles */
-  --fs-title: 1.375rem; /* 22 — page titles */
-  --fs-kpi: 1.75rem; /* 28 — headline figures */
+  --fs-title: 1.625rem; /* 26 — page titles */
+  --fs-kpi: 1.9375rem; /* 31 — headline figures */
   --fs-input: 0.875rem; /* 16px on touch devices, see below */
 
   /* Marketing / auth scale (shell.css) */
@@ -121,6 +133,12 @@
   --s-6: 32px;
   --s-7: 48px;
   --s-8: 64px;
+  --page-px: clamp(24px, 3.5vw, 48px);
+  --page-pt: 28px;
+  --page-pb: 64px;
+  --section-gap: 24px;
+  --card-px: 20px;
+  --card-py: 16px;
   --gutter: clamp(16px, 4vw, 56px);
   --max: 1440px;
   --content-max: 1440px;
@@ -134,8 +152,8 @@
   --hit: 38px;
 
   /* ——— Shape ——— */
-  --radius: 8px; /* buttons, inputs, rows */
-  --radius-lg: 12px; /* cards, panels, menus */
+  --radius: 12px; /* inputs, rows, nested wells */
+  --radius-lg: 20px; /* cards, panels, menus */
   --radius-pill: 999px;
   --radius-brand: 2px; /* the Tavelle mark and business tiles stay square */
 
@@ -144,15 +162,36 @@
   --vp-medium: 768px;
   --vp-wide: 1280px;
 
-  /* ——— Motion ——— */
-  --ease-out: cubic-bezier(0.16, 0.84, 0.24, 1);
-  --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-std: cubic-bezier(0.3, 0, 0.2, 1);
-  --d-fast: 160ms;
-  --t-quick: 160ms;
-  --t-base: 280ms;
-  --t-slow: 520ms;
-  --t-arrive: 760ms;
+  /* ——— Motion ———
+     Four durations and three curves site-wide: instant glass settle (no opacity
+     flicker on frosted glass), fast exits, and smooth GPU-only glides. */
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-glide: cubic-bezier(0.25, 1, 0.35, 1);
+  --ease-motion: var(--ease-enter);
+  --ease-out: var(--ease-enter);
+  --ease-settle: var(--ease-enter);
+  --ease-spring: var(--ease-enter);
+  --ease-std: var(--ease-enter);
+  --dur-press: 110ms;
+  --dur-fast: 180ms;
+  --dur-base: 240ms;
+  --dur-glide: 300ms;
+  --dur-ui: var(--dur-fast);
+  --dur-enter: var(--dur-base);
+  --d-fast: var(--dur-fast);
+  --t-quick: var(--dur-fast);
+  --t-base: var(--dur-base);
+  --t-slow: var(--dur-glide);
+  --t-arrive: 420ms;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --frost: blur(18px) saturate(185%);
+    --frost-ctrl: blur(12px) saturate(170%);
+    --frost-deep: blur(22px) saturate(195%);
+  }
 }
 
 @media (pointer: coarse) {
@@ -168,6 +207,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --dur-press: 0.01ms;
+    --dur-fast: 0.01ms;
+    --dur-base: 0.01ms;
+    --dur-ui: 0.01ms;
+    --dur-enter: 0.01ms;
+    --dur-glide: 0.01ms;
     --d-fast: 0.01ms;
     --t-quick: 0.01ms;
     --t-base: 0.01ms;

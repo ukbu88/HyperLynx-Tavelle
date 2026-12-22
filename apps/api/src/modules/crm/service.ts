@@ -5,6 +5,8 @@ import {
   clients,
   contacts,
   memberships,
+  opportunities,
+  pipelineStages,
   user,
   type TavelleDb,
 } from "@tavelle/db";
@@ -49,6 +51,99 @@ export async function listCustomers(
     .where(and(businessScope(tenant), notDeleted()))
     .orderBy(desc(clients.createdAt))
     .all();
+}
+
+export type CustomerSummary = {
+  primaryPhone: string | null;
+  primaryEmail: string | null;
+  openJobTitle: string | null;
+  openJobStage: string | null;
+  openJobCount: number;
+};
+
+/**
+ * Lists customers enriched with primary contact (phone/email) and latest open job summary
+ * using three flat tenant-scoped queries (no N+1).
+ */
+export async function listCustomersWithSummary(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+) {
+  const [customerRows, contactRows, oppRows] = await Promise.all([
+    listCustomers(db, tenant),
+    db
+      .select({
+        clientId: contacts.clientId,
+        phone: contacts.phone,
+        email: contacts.email,
+      })
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.orgId, tenant.orgId),
+          eq(contacts.businessId, tenant.businessId),
+        ),
+      )
+      .orderBy(desc(contacts.isPrimary), desc(contacts.createdAt))
+      .all(),
+    db
+      .select({
+        clientId: opportunities.clientId,
+        title: opportunities.title,
+        stageName: pipelineStages.name,
+      })
+      .from(opportunities)
+      .leftJoin(pipelineStages, eq(pipelineStages.id, opportunities.stageId))
+      .where(
+        and(
+          eq(opportunities.orgId, tenant.orgId),
+          eq(opportunities.businessId, tenant.businessId),
+          eq(opportunities.status, "open"),
+        ),
+      )
+      .orderBy(desc(opportunities.updatedAt))
+      .all(),
+  ]);
+
+  const contactByClient = new Map<string, { phone: string | null; email: string | null }>();
+  for (const row of contactRows) {
+    if (!contactByClient.has(row.clientId)) {
+      contactByClient.set(row.clientId, {
+        phone: row.phone ?? null,
+        email: row.email ?? null,
+      });
+    }
+  }
+
+  const jobsByClient = new Map<
+    string,
+    { count: number; title: string | null; stage: string | null }
+  >();
+  for (const row of oppRows) {
+    const existing = jobsByClient.get(row.clientId);
+    if (!existing) {
+      jobsByClient.set(row.clientId, {
+        count: 1,
+        title: row.title ?? null,
+        stage: row.stageName ?? null,
+      });
+    } else {
+      existing.count += 1;
+    }
+  }
+
+  return customerRows.map((c) => {
+    const contact = contactByClient.get(c.id);
+    const job = jobsByClient.get(c.id);
+    const summary: CustomerSummary = {
+      primaryPhone: contact?.phone ?? null,
+      primaryEmail: contact?.email ?? null,
+      openJobTitle: job?.title ?? null,
+      openJobStage: job?.stage ?? null,
+      openJobCount: job?.count ?? 0,
+    };
+    return { ...c, ...summary };
+  });
 }
 
 export async function getCustomerInTenant(

@@ -11,6 +11,7 @@
     "lint": "echo \"lint: deferred until eslint boundaries land\""
   },
   "dependencies": {
+    "@hyperlynx/ocp-contracts": "workspace:*",
     "@tavelle/contracts": "workspace:*",
     "@tiptap/core": "3.33.1",
     "@tiptap/extension-list": "3.33.1",

@@ -25,10 +25,16 @@ import { getDb, pruneExpiredRateLimits } from "./lib/db.js";
 import { processUnseenMessageNudges } from "./modules/portal/message-nudges.js";
 import { documentRoutes } from "./modules/documents/routes.js";
 import { intelligenceRoutes } from "./modules/intelligence/routes.js";
+import { processAgentWatcher } from "./modules/intelligence/watcher.js";
 import { publishingRoutes } from "./modules/publishing/routes.js";
+import { processScheduledPublications } from "./modules/publishing/connector.js";
 import { mockWebsiteRoutes } from "./modules/publishing/mock-receiver.js";
 import { analyticsRoutes } from "./modules/analytics/routes.js";
 import { outreachRoutes } from "./modules/outreach/routes.js";
+import { ocpRegistryRoutes } from "./ocp/registry/routes.js";
+import { ocpIngestRoutes } from "./ocp/ingest/routes.js";
+import { ocpObservabilityRoutes } from "./ocp/observability/routes.js";
+import { pruneExpiredOcpRawEvents } from "./ocp/ingest/service.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -52,6 +58,14 @@ app.use(
 app.use(
   "/api/collect/*",
   createRateLimiter({ bucket: "collect", limit: 120, windowSeconds: 60, methods: ["POST"] }),
+);
+app.use(
+  "/api/ocp/v1/events/*",
+  createRateLimiter({ bucket: "ocp_ingest", limit: 240, windowSeconds: 60, methods: ["POST"] }),
+);
+app.use(
+  "/api/ocp/v1/handshake",
+  createRateLimiter({ bucket: "ocp_handshake", limit: 30, windowSeconds: 60, methods: ["POST"] }),
 );
 app.use(
   "/api/intelligence/turn*",
@@ -95,6 +109,9 @@ app.route("/api", publishingRoutes);
 app.route("/api", mockWebsiteRoutes);
 app.route("/api", analyticsRoutes);
 app.route("/api", outreachRoutes);
+app.route("/api", ocpRegistryRoutes);
+app.route("/api", ocpIngestRoutes);
+app.route("/api", ocpObservabilityRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {
@@ -120,6 +137,9 @@ export default {
     ctx.waitUntil(
       Promise.all([
         processUnseenMessageNudges(env, db),
+        processScheduledPublications(env, db),
+        processAgentWatcher(env, db),
+        pruneExpiredOcpRawEvents(db),
         pruneExpiredRateLimits(db),
       ]),
     );

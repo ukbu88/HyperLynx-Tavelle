@@ -9,6 +9,7 @@ import {
 import { organisations } from "./orgs.js";
 import { businesses } from "./businesses.js";
 import { user } from "./auth.js";
+import { clients } from "./crm.js";
 
 /**
  * Operational repair records captured from physical benches, mobile web,
@@ -30,13 +31,22 @@ export const repairRecords = sqliteTable(
     }),
     technicianName: text("technician_name").notNull(),
     captureSource: text("capture_source").notNull().default("web_mobile"),
+    captureStatus: text("capture_status").notNull().default("completed"),
+    sourceSystem: text("source_system").notNull().default("tavelle"),
+    sourceReference: text("source_reference"),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
     deviceCategory: text("device_category").notNull(),
     manufacturer: text("manufacturer").notNull(),
     model: text("model").notNull(),
     reportedFault: text("reported_fault").notNull(),
+    initialCondition: text("initial_condition").notNull().default(""),
+    diagnosedFault: text("diagnosed_fault").notNull().default(""),
     diagnosisAndRepair: text("diagnosis_and_repair").notNull(),
+    componentsInvolved: text("components_involved").notNull().default("[]"),
+    testingValidation: text("testing_validation").notNull().default(""),
     repairOutcome: text("repair_outcome").notNull(),
     technicianNotes: text("technician_notes").notNull().default(""),
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }),
     submittedAt: integer("submitted_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -52,6 +62,12 @@ export const repairRecords = sqliteTable(
       table.orgId,
       table.businessId,
       table.submittedAt,
+    ),
+    index("repair_records_biz_status_idx").on(
+      table.orgId,
+      table.businessId,
+      table.captureStatus,
+      table.updatedAt,
     ),
   ],
 );
@@ -113,9 +129,12 @@ export const contentItems = sqliteTable(
       .notNull()
       .references(() => repairRecords.id, { onDelete: "cascade" }),
     status: text("status").notNull().default("draft"),
+    contentType: text("content_type").notNull().default("repair_case"),
     slug: text("slug").notNull(),
     title: text("title").notNull(),
+    summary: text("summary").notNull().default(""),
     faultDescription: text("fault_description").notNull(),
+    diagnosisSummary: text("diagnosis_summary").notNull().default(""),
     workSummary: text("work_summary").notNull(),
     outcomeSummary: text("outcome_summary").notNull(),
     deviceCategory: text("device_category").notNull(),
@@ -134,6 +153,11 @@ export const contentItems = sqliteTable(
       onDelete: "set null",
     }),
     approvedAt: integer("approved_at", { mode: "timestamp_ms" }),
+    scheduledFor: integer("scheduled_for", { mode: "timestamp_ms" }),
+    scheduledConnectionId: text("scheduled_connection_id").references(
+      () => websiteConnections.id,
+      { onDelete: "set null" },
+    ),
     rejectionReason: text("rejection_reason"),
     version: integer("version").notNull().default(1),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
@@ -151,6 +175,7 @@ export const contentItems = sqliteTable(
       table.updatedAt,
     ),
     index("content_items_repair_idx").on(table.repairRecordId),
+    index("content_items_scheduled_idx").on(table.status, table.scheduledFor),
   ],
 );
 

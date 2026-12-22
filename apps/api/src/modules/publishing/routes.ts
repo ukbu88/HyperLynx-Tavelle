@@ -2,9 +2,12 @@ import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
 import { publications } from "@tavelle/db";
 import {
+  ContentBatchApproveInputSchema,
+  ContentBatchScheduleInputSchema,
   ContentItemSchema,
   ContentLifecycleStatusSchema,
   ContentRejectInputSchema,
+  ContentScheduleInputSchema,
   ContentUpdateInputSchema,
   PublicationSchema,
   PublishingOps,
@@ -13,6 +16,7 @@ import {
   RepairMediaRoleSchema,
   RepairMediaSchema,
   RepairRecordSchema,
+  RepairUpdateInputSchema,
   WebsiteConnectionCreateInputSchema,
   WebsiteConnectionSchema,
 } from "@tavelle/contracts";
@@ -23,9 +27,11 @@ import { guardBusiness } from "../../middleware/guards.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { recordActivity } from "../activity/service.js";
 import type { Permission } from "../permissions/can.js";
-import { dispatchPublication } from "./connector.js";
+import { dispatchPublication, processScheduledPublications } from "./connector.js";
 import {
   approveContentItem,
+  batchApproveContentItems,
+  batchScheduleContentItems,
   createRepairRecord,
   createWebsiteConnection,
   deleteRepairMedia,
@@ -39,13 +45,16 @@ import {
   listWebsiteConnections,
   rejectContentItem,
   revokeWebsiteConnection,
+  scheduleContentItem,
   serializeConnection,
   serializeContent,
   serializeMedia,
   serializePublication,
   serializeRepair,
   storeRepairMedia,
+  unscheduleContentItem,
   updateContentItem,
+  updateRepairRecord,
 } from "./service.js";
 
 export const publishingRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -95,8 +104,20 @@ publishingRoutes.post("/repairs", async (c) => {
       manufacturer: row.manufacturer,
       model: row.model,
       captureSource: row.captureSource,
+      captureStatus: row.captureStatus,
+      sourceSystem: row.sourceSystem,
     },
   });
+  if (row.captureStatus === "completed") {
+    const genWork = generateContentForRepair(c.env, db, g.tenant, row.id).catch((err) => {
+      console.error("background_content_generate_failed", row.id, err);
+    });
+    try {
+      c.executionCtx.waitUntil(genWork);
+    } catch {
+      void genWork;
+    }
+  }
   return c.json(
     {
       op: PublishingOps.repairsCreate,
@@ -104,6 +125,47 @@ publishingRoutes.post("/repairs", async (c) => {
     },
     201,
   );
+});
+
+publishingRoutes.patch("/repairs/:id", async (c) => {
+  const g = guard(c, "repair:write");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = RepairUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", details: parsed.error.flatten() }, 400);
+  }
+  const db = getDb(c.env);
+  const updated = await updateRepairRecord(db, g.tenant, c.req.param("id"), parsed.data);
+  if ("error" in updated) {
+    return c.json({ error: "update_failed", message: updated.error }, updated.status);
+  }
+  await recordActivity(db, g.tenant, {
+    action: PublishingOps.repairsUpdate,
+    entityType: "repair_record",
+    entityId: updated.repair.id,
+    metadata: {
+      captureStatus: updated.repair.captureStatus,
+      justCompleted: updated.justCompleted,
+    },
+  });
+  if (updated.justCompleted) {
+    const genWork = generateContentForRepair(c.env, db, g.tenant, updated.repair.id).catch(
+      (err) => {
+        console.error("background_content_generate_failed", updated.repair.id, err);
+      },
+    );
+    try {
+      c.executionCtx.waitUntil(genWork);
+    } catch {
+      void genWork;
+    }
+  }
+  const detail = await getRepairRecordWithDetails(db, g.tenant, updated.repair.id);
+  return c.json({
+    op: PublishingOps.repairsUpdate,
+    repair: RepairRecordSchema.parse(detail?.repair ?? serializeRepair(updated.repair)),
+    justCompleted: updated.justCompleted,
+  });
 });
 
 publishingRoutes.get("/repairs/:id", async (c) => {
@@ -265,6 +327,120 @@ publishingRoutes.patch("/content/:id", async (c) => {
   return c.json({
     op: PublishingOps.contentUpdate,
     item: ContentItemSchema.parse(serializeContent(updated)),
+  });
+});
+
+publishingRoutes.post("/content/batch-approve", async (c) => {
+  const g = guard(c, "content:approve");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ContentBatchApproveInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", details: parsed.error.flatten() }, 400);
+  }
+  const db = getDb(c.env);
+  const result = await batchApproveContentItems(db, g.tenant, parsed.data.contentItemIds);
+  if (result.approved.length > 0) {
+    await recordActivity(db, g.tenant, {
+      action: PublishingOps.contentBatchApprove,
+      entityType: "content_item",
+      entityId: result.approved[0]!.id,
+      metadata: { count: result.approved.length, skipped: result.skipped.length },
+    });
+  }
+  return c.json({
+    op: PublishingOps.contentBatchApprove,
+    approved: result.approved.map((item) => ContentItemSchema.parse(serializeContent(item))),
+    skipped: result.skipped,
+  });
+});
+
+publishingRoutes.post("/content/batch-schedule", async (c) => {
+  const g = guard(c, "content:approve");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ContentBatchScheduleInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", details: parsed.error.flatten() }, 400);
+  }
+  const db = getDb(c.env);
+  const result = await batchScheduleContentItems(db, g.tenant, parsed.data);
+  if ("error" in result) {
+    return c.json({ error: "schedule_failed", message: result.error }, result.status);
+  }
+  if (result.scheduled.length > 0) {
+    await recordActivity(db, g.tenant, {
+      action: PublishingOps.contentBatchSchedule,
+      entityType: "content_item",
+      entityId: result.scheduled[0]!.id,
+      metadata: {
+        count: result.scheduled.length,
+        skipped: result.skipped.length,
+        cadence: parsed.data.cadence,
+      },
+    });
+  }
+  return c.json({
+    op: PublishingOps.contentBatchSchedule,
+    scheduled: result.scheduled.map((item) => ContentItemSchema.parse(serializeContent(item))),
+    skipped: result.skipped,
+  });
+});
+
+publishingRoutes.post("/content/:id/schedule", async (c) => {
+  const g = guard(c, "content:approve");
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = ContentScheduleInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: "Choose a website and publish date." }, 400);
+  }
+  const db = getDb(c.env);
+  const result = await scheduleContentItem(db, g.tenant, c.req.param("id"), parsed.data);
+  if ("error" in result) {
+    return c.json({ error: "schedule_failed", message: result.error }, result.status);
+  }
+  await recordActivity(db, g.tenant, {
+    action: PublishingOps.contentSchedule,
+    entityType: "content_item",
+    entityId: result.content.id,
+    metadata: {
+      scheduledFor: result.content.scheduledFor?.toISOString() ?? null,
+      websiteConnectionId: result.content.scheduledConnectionId,
+    },
+  });
+  return c.json({
+    op: PublishingOps.contentSchedule,
+    item: ContentItemSchema.parse(serializeContent(result.content)),
+  });
+});
+
+publishingRoutes.post("/content/:id/unschedule", async (c) => {
+  const g = guard(c, "content:approve");
+  if ("status" in g) return c.json(g.body, g.status);
+  const db = getDb(c.env);
+  const result = await unscheduleContentItem(db, g.tenant, c.req.param("id"));
+  if ("error" in result) {
+    return c.json({ error: "unschedule_failed", message: result.error }, result.status);
+  }
+  await recordActivity(db, g.tenant, {
+    action: PublishingOps.contentUnschedule,
+    entityType: "content_item",
+    entityId: result.content.id,
+  });
+  return c.json({
+    op: PublishingOps.contentUnschedule,
+    item: ContentItemSchema.parse(serializeContent(result.content)),
+  });
+});
+
+publishingRoutes.post("/publishing/run-scheduled", async (c) => {
+  const g = guard(c, "content:approve");
+  if ("status" in g) return c.json(g.body, g.status);
+  const db = getDb(c.env);
+  const summary = await processScheduledPublications(c.env, db, {
+    businessId: g.tenant.businessId,
+  });
+  return c.json({
+    op: PublishingOps.publicationsRunScheduled,
+    ...summary,
   });
 });
 

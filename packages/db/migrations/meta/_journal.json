@@ -239,6 +239,34 @@
       "when": 1797903900000,
       "tag": "0033_analytics_and_outreach",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1797919200000,
+      "tag": "0034_repair_intelligence_and_scheduling",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1797940000000,
+      "tag": "0035_agent_harness",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1797950000000,
+      "tag": "0036_ocp_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1797960000000,
+      "tag": "0037_ocp_ai_agents",
+      "breakpoints": true
     }
   ]
 }

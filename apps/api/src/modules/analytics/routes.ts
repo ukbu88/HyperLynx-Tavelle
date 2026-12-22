@@ -1,13 +1,16 @@
 import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
-import { businesses } from "@tavelle/db";
+import { businesses, ocpEnvironments } from "@tavelle/db";
 import {
   WebsiteAnalyticsSummarySchema,
   WebsiteEventCollectInputSchema,
 } from "@tavelle/contracts";
+import { OCP_EVENT_SCHEMA_VERSION } from "@hyperlynx/ocp-contracts";
 import type { AppVariables, Env } from "../../env.js";
 import { getDb } from "../../lib/db.js";
-import { newToken } from "../../lib/ids.js";
+import { newId, newToken } from "../../lib/ids.js";
+import { ingestOcpEventBatch } from "../../ocp/ingest/service.js";
+import { getObservabilityOverview } from "../../ocp/observability/service.js";
 import { guardBusiness } from "../../middleware/guards.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { requireTenant } from "../../middleware/tenant.js";
@@ -73,6 +76,42 @@ analyticsRoutes.post("/collect/:key", async (c) => {
     originHost,
   );
 
+  // Backwards-compatible bridge: mirror legacy single beacons into OCP when an environment exists.
+  const ocpEnv = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.orgId, business.orgId),
+        eq(ocpEnvironments.businessId, business.id),
+        eq(ocpEnvironments.status, "active"),
+      ),
+    )
+    .get();
+  if (ocpEnv) {
+    const t = parsed.data.type;
+    const evtId = `leg_${newId().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24)}`;
+    const sessionId = parsed.data.visitId ?? `leg_${evtId.slice(4)}`;
+    const ocpEvent =
+      t === "pageview"
+        ? { eventId: evtId, type: "pageview" as const, path: parsed.data.path, referrer: parsed.data.referrer ?? null }
+        : t === "call_click" || t === "whatsapp_click" || t === "booking_click"
+          ? { eventId: evtId, type: "conversion_intent" as const, path: parsed.data.path, intent: t, label: parsed.data.label ?? null }
+          : { eventId: evtId, type: "conversion_confirmed" as const, path: parsed.data.path, kind: t };
+    await ingestOcpEventBatch(
+      db,
+      ocpEnv,
+      {
+        schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+        sessionId,
+        deviceCategory: "unknown",
+        viewportBucket: "md",
+        events: [ocpEvent],
+      },
+      originHost,
+    ).catch(() => undefined);
+  }
+
   return c.json({ ok: true }, 202, COLLECT_CORS);
 });
 
@@ -94,11 +133,55 @@ analyticsRoutes.get("/analytics/website", async (c) => {
     .where(and(eq(businesses.id, g.tenant.businessId), eq(businesses.orgId, g.tenant.orgId)))
     .get();
 
-  const summary = await getWebsiteAnalyticsSummary(db, g.tenant, {
+  const activeOcpEnv = await db
+    .select({ id: ocpEnvironments.id })
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.orgId, g.tenant.orgId),
+        eq(ocpEnvironments.businessId, g.tenant.businessId),
+        eq(ocpEnvironments.status, "active"),
+      ),
+    )
+    .get();
+
+  const legacy = await getWebsiteAnalyticsSummary(db, g.tenant, {
     rangeDays,
-    analyticsEnabled: Boolean(biz?.analyticsKey),
+    analyticsEnabled: Boolean(biz?.analyticsKey) || Boolean(activeOcpEnv),
   });
-  return c.json(WebsiteAnalyticsSummarySchema.parse(summary));
+
+  if (activeOcpEnv) {
+    const ocp = await getObservabilityOverview(db, g.tenant, { days: rangeDays });
+    if (ocp.measured.pageviews > 0 || legacy.totals.pageViews === 0) {
+      const legacyChannel = (ch: string): "direct" | "organic" | "social" | "referral" =>
+        ch === "organic" ? "organic" : ch === "social" ? "social" : ch === "direct" ? "direct" : "referral";
+      return c.json(
+        WebsiteAnalyticsSummarySchema.parse({
+          rangeDays,
+          analyticsEnabled: true,
+          totals: {
+            pageViews: ocp.measured.pageviews,
+            estimatedVisits: ocp.estimated.estimatedVisits,
+            enquiries: ocp.measured.confirmedEnquiries,
+            bookings: ocp.measured.confirmedBookings,
+            callClicks: ocp.measured.callClicks,
+            whatsappClicks: ocp.measured.whatsappClicks,
+            bookingClicks: ocp.measured.bookingClicks,
+            conversionRate: ocp.estimated.conversionRatePct,
+          },
+          topPages: ocp.topPages.slice(0, 10).map((p) => ({ path: p.path, views: p.pageviews })),
+          sources: ocp.channels.slice(0, 8).map((s) => ({
+            host: s.channel,
+            channel: legacyChannel(s.channel),
+            views: s.pageviews,
+            visits: s.sessions > 0 ? s.sessions : s.pageviews,
+          })),
+        }),
+      );
+    }
+  }
+
+  return c.json(WebsiteAnalyticsSummarySchema.parse(legacy));
 });
 
 /* ——— Per-business write-only analytics key management (owners & admins) ——— */

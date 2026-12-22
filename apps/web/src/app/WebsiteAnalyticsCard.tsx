@@ -1,31 +1,70 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { WebsiteAnalyticsSummary } from "@tavelle/contracts";
 import { getWebsiteAnalytics } from "../lib/api";
+import { fetchApiCached, getViewCache } from "../lib/view-cache";
+import { SegmentedControl } from "./ui";
 
 const CHANNEL_LABEL: Record<string, string> = {
   direct: "Direct",
-  organic: "Organic search",
+  organic: "Organic",
   social: "Social",
   referral: "Referral",
 };
 
-/** Compact website performance summary shown on the Overview dashboard. */
-export function WebsiteAnalyticsCard({ businessId }: { businessId: string }) {
+/** Compact, evenly-gridded website performance card shown on the Overview dashboard. */
+export function WebsiteAnalyticsCard({
+  businessId,
+  initialData,
+}: {
+  businessId: string;
+  initialData?: WebsiteAnalyticsSummary | null;
+}) {
   const [days, setDays] = useState<7 | 30>(30);
-  const [data, setData] = useState<WebsiteAnalyticsSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<WebsiteAnalyticsSummary | null>(
+    () =>
+      initialData ??
+      getViewCache<WebsiteAnalyticsSummary>(businessId, "overview:website:30") ??
+      null,
+  );
+  const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (range: 7 | 30) => {
-    setLoading(true);
-    const res = await getWebsiteAnalytics(range);
-    setLoading(false);
-    if (res.ok) setData(res.data);
-  }, []);
+  // Sync if Overview's atomic batch passes or refreshes the 30d snapshot.
+  useEffect(() => {
+    if (days === 30 && initialData) {
+      setData(initialData);
+    }
+  }, [days, initialData]);
 
   useEffect(() => {
-    void load(days);
-  }, [businessId, days, load]);
+    const cached = getViewCache<WebsiteAnalyticsSummary>(businessId, `overview:website:${days}`);
+    if (cached) setData(cached);
+    setBusy(!cached && days !== 30);
+
+    let cancelled = false;
+    void fetchApiCached(businessId, `overview:website:${days}`, () => getWebsiteAnalytics(days)).then(
+      (res) => {
+        if (cancelled) return;
+        setBusy(false);
+        if (res.ok) setData(res.data);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [businessId, days]);
+
+  function onRangeChange(next: string) {
+    const range: 7 | 30 = next === "7" ? 7 : 30;
+    const cached = getViewCache<WebsiteAnalyticsSummary>(businessId, `overview:website:${range}`);
+    if (cached) {
+      setData(cached);
+      setBusy(false);
+    } else {
+      setBusy(true);
+    }
+    setDays(range);
+  }
 
   const totalLeads = (data?.totals.bookings ?? 0) + (data?.totals.enquiries ?? 0);
   const totalClicks =
@@ -33,116 +72,146 @@ export function WebsiteAnalyticsCard({ businessId }: { businessId: string }) {
     (data?.totals.whatsappClicks ?? 0) +
     (data?.totals.bookingClicks ?? 0);
 
+  const maxPageViews = Math.max(1, ...(data?.topPages ?? []).map((p) => p.views));
+  const maxSourceVisits = Math.max(1, ...(data?.sources ?? []).map((s) => s.visits));
+  const hasDetail = Boolean(data && (data.topPages.length > 0 || data.sources.length > 0));
+
   return (
-    <section className="frame" aria-labelledby="website-analytics-heading" style={{ marginTop: "var(--space-5)" }}>
-      <div className="frame__head dash__head">
-        <h2 id="website-analytics-heading" className="frame__title">
-          Website performance
-        </h2>
-        <div className="views views--inline" role="group" aria-label="Analytics range">
-          {([7, 30] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={days === p}
-              className={days === p ? "view view--active" : "view"}
-              onClick={() => setDays(p)}
-            >
-              {p}d
-            </button>
-          ))}
+    <section
+      className="frame analytics-card"
+      data-busy={busy ? "1" : undefined}
+      aria-labelledby="website-analytics-heading"
+    >
+      <div className="frame__head analytics-head">
+        <div className="analytics-head__title">
+          <h2 id="website-analytics-heading" className="frame__title">
+            Website
+          </h2>
+          {data?.analyticsEnabled && (
+            <span className="analytics-live" title="Tracking endpoint active">
+              <span className="analytics-live__dot" aria-hidden="true" />
+              Live
+            </span>
+          )}
         </div>
+        <SegmentedControl
+          label="Analytics range"
+          value={String(days)}
+          options={[
+            { value: "7", label: "7d" },
+            { value: "30", label: "30d" },
+          ]}
+          onChange={onRangeChange}
+        />
       </div>
 
-      {loading && !data ? (
-        <div className="frame__state">
-          <span className="skeleton" style={{ width: "45%" }} />
+      {!data ? (
+        <div className="analytics-grid" aria-hidden="true">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="analytics-stat">
+              <span className="skeleton" style={{ width: "52%" }} />
+              <span className="skeleton" style={{ width: "36%", height: "22px" }} />
+              <span className="skeleton" style={{ width: "68%" }} />
+            </div>
+          ))}
         </div>
-      ) : data && !data.analyticsEnabled ? (
-        <div className="portal-home__block stack">
-          <p className="field__hint">
-            Website tracking isn’t switched on yet. Generate a write-only tracking URL in settings to start seeing visits, clicks, and bookings here.
+      ) : !data.analyticsEnabled ? (
+        <div className="analytics-empty">
+          <p className="field__hint" style={{ margin: 0 }}>
+            Tracking isn’t connected yet. Generate a write-only tracking URL in settings to see visits, leads, and taps here.
           </p>
-          <div>
-            <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
-              Set up website analytics
-            </Link>
-          </div>
+          <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
+            Set up tracking
+          </Link>
         </div>
-      ) : data ? (
-        <div className="portal-home__block stack">
-          <dl className="figures">
-            <div className="figure">
-              <dt>Page views</dt>
-              <dd className="num">{data.totals.pageViews.toLocaleString()}</dd>
-            </div>
-            <div className="figure">
-              <dt>Estimated visits</dt>
-              <dd className="num">{data.totals.estimatedVisits.toLocaleString()}</dd>
-            </div>
-            <div className="figure">
-              <dt>Bookings &amp; enquiries</dt>
-              <dd className="num">
-                {totalLeads.toLocaleString()}
-                {data.totals.conversionRate !== null ? (
-                  <span className="field__hint" style={{ marginLeft: "0.4rem", fontWeight: 400 }}>
-                    ({data.totals.conversionRate}%)
-                  </span>
-                ) : null}
+      ) : (
+        <>
+          <dl className="analytics-grid">
+            <div className="analytics-stat">
+              <dt className="analytics-stat__label">Visits</dt>
+              <dd className="analytics-stat__val num">
+                {data.totals.estimatedVisits.toLocaleString()}
+              </dd>
+              <dd className="analytics-stat__sub">
+                {data.totals.pageViews.toLocaleString()} page view
+                {data.totals.pageViews === 1 ? "" : "s"}
               </dd>
             </div>
-            <div className="figure">
-              <dt>Call &amp; book clicks</dt>
-              <dd className="num">{totalClicks.toLocaleString()}</dd>
+            <div className="analytics-stat">
+              <dt className="analytics-stat__label">Leads</dt>
+              <dd className="analytics-stat__val num">{totalLeads.toLocaleString()}</dd>
+              <dd className="analytics-stat__sub">
+                {data.totals.bookings} booking{data.totals.bookings === 1 ? "" : "s"} ·{" "}
+                {data.totals.enquiries} enquir{data.totals.enquiries === 1 ? "y" : "ies"}
+              </dd>
+            </div>
+            <div className="analytics-stat">
+              <dt className="analytics-stat__label">Conversion</dt>
+              <dd className="analytics-stat__val num">
+                {data.totals.conversionRate !== null ? `${data.totals.conversionRate}%` : "—"}
+              </dd>
+              <dd className="analytics-stat__sub">Visits to leads</dd>
+            </div>
+            <div className="analytics-stat">
+              <dt className="analytics-stat__label">Site taps</dt>
+              <dd className="analytics-stat__val num">{totalClicks.toLocaleString()}</dd>
+              <dd className="analytics-stat__sub">
+                {totalClicks > 0
+                  ? `${data.totals.callClicks} call · ${data.totals.whatsappClicks} WA · ${data.totals.bookingClicks} book`
+                  : "Calls, WhatsApp & book"}
+              </dd>
             </div>
           </dl>
 
-          <p className="field__hint" style={{ margin: 0 }}>
-            Breakdown — Bookings: {data.totals.bookings} · Enquiries: {data.totals.enquiries} · Call: {data.totals.callClicks} · WhatsApp: {data.totals.whatsappClicks} · Book buttons: {data.totals.bookingClicks}
-          </p>
-
-          {(data.topPages.length > 0 || data.sources.length > 0) && (
-            <div
-              style={{
-                display: "grid",
-                gap: "1rem",
-                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-              }}
-            >
-              <div>
-                <h3 className="field__hint" style={{ fontWeight: 600, marginBottom: "0.4rem" }}>
-                  Most viewed pages
-                </h3>
+          {hasDetail && (
+            <div className="analytics-split">
+              <div className="analytics-col">
+                <h3 className="analytics-col__title">Top pages</h3>
                 {data.topPages.length === 0 ? (
-                  <p className="field__hint">No page views yet.</p>
+                  <p className="analytics-col__empty">No page views yet.</p>
                 ) : (
-                  <ul className="rows">
-                    {data.topPages.slice(0, 6).map((p) => (
-                      <li key={p.path} className="rows__link" style={{ justifyContent: "space-between", display: "flex" }}>
-                        <span className="rows__name" style={{ fontFamily: "var(--font-mono, monospace)", fontSize: "0.85em" }}>
-                          {p.path}
-                        </span>
-                        <span className="rows__date num">{p.views}</span>
+                  <ul className="analytics-bars">
+                    {data.topPages.slice(0, 5).map((p) => (
+                      <li
+                        key={p.path}
+                        className="analytics-bar analytics-bar--page"
+                        style={
+                          {
+                            "--bar-pct": `${Math.max(4, Math.round((p.views / maxPageViews) * 100))}%`,
+                          } as React.CSSProperties
+                        }
+                      >
+                        <span className="analytics-bar__label analytics-bar__path">{p.path}</span>
+                        <span className="analytics-bar__val num">{p.views.toLocaleString()}</span>
                       </li>
                     ))}
                   </ul>
                 )}
               </div>
-              <div>
-                <h3 className="field__hint" style={{ fontWeight: 600, marginBottom: "0.4rem" }}>
-                  Traffic sources
-                </h3>
+
+              <div className="analytics-col">
+                <h3 className="analytics-col__title">Traffic sources</h3>
                 {data.sources.length === 0 ? (
-                  <p className="field__hint">No referrer data yet.</p>
+                  <p className="analytics-col__empty">No referrer data yet.</p>
                 ) : (
-                  <ul className="rows">
-                    {data.sources.slice(0, 6).map((s) => (
-                      <li key={`${s.host}:${s.channel}`} className="rows__link" style={{ justifyContent: "space-between", display: "flex" }}>
-                        <span className="rows__stack">
-                          <span className="rows__name">{s.host}</span>
-                          <span className="rows__sub">{CHANNEL_LABEL[s.channel] ?? s.channel}</span>
+                  <ul className="analytics-bars">
+                    {data.sources.slice(0, 5).map((s) => (
+                      <li
+                        key={`${s.host}:${s.channel}`}
+                        className="analytics-bar analytics-bar--src"
+                        style={
+                          {
+                            "--bar-pct": `${Math.max(4, Math.round((s.visits / maxSourceVisits) * 100))}%`,
+                          } as React.CSSProperties
+                        }
+                      >
+                        <span className="analytics-bar__src">
+                          <span className="analytics-bar__label">{s.host}</span>
+                          <span className="analytics-bar__tag">
+                            {CHANNEL_LABEL[s.channel] ?? s.channel}
+                          </span>
                         </span>
-                        <span className="rows__date num">{s.visits} visits</span>
+                        <span className="analytics-bar__val num">{s.visits.toLocaleString()}</span>
                       </li>
                     ))}
                   </ul>
@@ -150,8 +219,14 @@ export function WebsiteAnalyticsCard({ businessId }: { businessId: string }) {
               </div>
             </div>
           )}
-        </div>
-      ) : null}
+
+          <div className="analytics-foot">
+            <Link className="analytics-foot__link" to="/app/website">
+              Full website analytics →
+            </Link>
+          </div>
+        </>
+      )}
     </section>
   );
 }

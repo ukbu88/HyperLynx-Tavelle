@@ -20,9 +20,12 @@ import {
   getOrgOverview,
   inviteStaff,
   listMembers,
+  updateMemberBusinesses,
   updateMemberRole,
 } from "../lib/api";
 import { useOrgWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, setViewCache } from "../lib/view-cache";
+import { PageGate } from "./PageGate";
 import {
   Field,
   Icon,
@@ -39,14 +42,23 @@ import {
 type OrgBusiness = OrgOverview["businesses"][number];
 
 function useOrgOverview() {
-  const [data, setData] = useState<OrgOverview | null>(null);
+  const { activeOrg } = useOrgWorkspace();
+  const scopeKey = `org:${activeOrg.orgId}`;
+  const [data, setData] = useState<OrgOverview | null>(
+    () => getViewCache<OrgOverview>(scopeKey, "overview") ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await getOrgOverview();
-    if (res.ok) setData(res.data);
-    else setError(res.error);
-  }, []);
+  const load = useCallback(
+    async (force = false) => {
+      setError(null);
+      const res = await fetchApiCached(scopeKey, "overview", getOrgOverview, { force });
+      if (res.ok) {
+        setData(res.data);
+        setViewCache(scopeKey, "overview", res.data);
+      } else setError(res.error);
+    },
+    [scopeKey],
+  );
   useEffect(() => {
     void load();
   }, [load]);
@@ -68,10 +80,10 @@ export function OrgOverviewPage() {
   }
 
   return (
-    <>
+    <PageGate ready={data !== null || error !== null}>
       <PageHeader title={orgName} />
 
-      <dl className="kpis">
+      <dl className="kpis kpis--compact">
         <div className="kpi">
           <dt>Businesses</dt>
           <dd className="num">{figure(data ? active.length : undefined)}</dd>
@@ -81,7 +93,7 @@ export function OrgOverviewPage() {
           <dd className="num">{figure(data?.memberCount)}</dd>
         </div>
         <div className="kpi">
-          <dt>Customers across businesses</dt>
+          <dt>Customers</dt>
           <dd className="num">{figure(data ? customers : undefined)}</dd>
         </div>
       </dl>
@@ -145,7 +157,7 @@ export function OrgOverviewPage() {
           </ul>
         )}
       </section>
-    </>
+    </PageGate>
   );
 }
 
@@ -424,7 +436,7 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 export function OrgPeoplePage() {
-  const { orgName, canManage, notify } = useOrgWorkspace();
+  const { me, orgName, canManage, notify } = useOrgWorkspace();
   const [members, setMembers] = useState<Member[] | null>(null);
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -432,6 +444,10 @@ export function OrgPeoplePage() {
   const [page, setPage] = useState(1);
   const [inviting, setInviting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingAccess, setEditingAccess] = useState<Member | null>(null);
+  const [accessDraft, setAccessDraft] = useState<string[]>([]);
+  const orgBusinesses = me.businesses;
+  const showAccessCol = orgBusinesses.length > 1;
 
   const load = useCallback(async () => {
     setError(null);
@@ -470,6 +486,42 @@ export function OrgPeoplePage() {
     await load();
   }
 
+  function openAccessEditor(member: Member) {
+    setEditingAccess(member);
+    setAccessDraft(member.businessIds ?? []);
+  }
+
+  function toggleBusinessAccess(businessId: string) {
+    setAccessDraft((prev) =>
+      prev.includes(businessId) ? prev.filter((id) => id !== businessId) : [...prev, businessId],
+    );
+  }
+
+  async function saveBusinessAccess(e: FormEvent) {
+    e.preventDefault();
+    if (!editingAccess) return;
+    setBusyId(editingAccess.id);
+    const res = await updateMemberBusinesses(editingAccess.id, accessDraft);
+    setBusyId(null);
+    if (!res.ok) {
+      notify(`Business access wasn’t saved. ${res.error}`, "error");
+      return;
+    }
+    notify(`Updated business access for ${editingAccess.email}`);
+    setEditingAccess(null);
+    await load();
+  }
+
+  function formatMemberAccess(m: Member): string {
+    if (m.role === "owner" || !m.businessIds || m.businessIds.length === 0) {
+      return "All businesses";
+    }
+    const names = m.businessIds
+      .map((id) => orgBusinesses.find((b) => b.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    return names.length > 0 ? names.join(", ") : `${m.businessIds.length} assigned`;
+  }
+
   return (
     <>
       <PageHeader
@@ -505,6 +557,7 @@ export function OrgPeoplePage() {
               <tr>
                 <th scope="col">Person</th>
                 <th scope="col">Role</th>
+                {showAccessCol && <th scope="col">Access</th>}
                 <th scope="col" className="col-wide">
                   Joined
                 </th>
@@ -513,7 +566,7 @@ export function OrgPeoplePage() {
             <tbody>
               {members === null && !error && (
                 <tr aria-hidden="true">
-                  <td colSpan={3}>
+                  <td colSpan={showAccessCol ? 4 : 3}>
                     <span className="skeleton" style={{ width: "40%" }} />
                   </td>
                 </tr>
@@ -548,6 +601,21 @@ export function OrgPeoplePage() {
                         ROLE_LABEL[m.role]
                       )}
                     </td>
+                    {showAccessCol && (
+                      <td>
+                        {editable ? (
+                          <button
+                            type="button"
+                            className="btn btn--ghost btn--sm"
+                            onClick={() => openAccessEditor(m)}
+                          >
+                            {formatMemberAccess(m)}
+                          </button>
+                        ) : (
+                          <span>{formatMemberAccess(m)}</span>
+                        )}
+                      </td>
+                    )}
                     <td className="col-wide num">{formatDate(m.joinedAt)}</td>
                   </tr>
                 );
@@ -595,6 +663,41 @@ export function OrgPeoplePage() {
 
       <SlideOver open={inviting} title="Invite person" onClose={() => setInviting(false)}>
         <InviteForm orgName={orgName} onDone={() => void load()} onClose={() => setInviting(false)} />
+      </SlideOver>
+
+      <SlideOver
+        open={editingAccess !== null}
+        title={editingAccess ? `Business access — ${editingAccess.name || editingAccess.email}` : "Business access"}
+        onClose={() => setEditingAccess(null)}
+      >
+        {editingAccess && (
+          <form className="form" onSubmit={(e) => void saveBusinessAccess(e)}>
+            <p className="panel-context">
+              Leave all unchecked to allow access to every business in {orgName}.
+              Select specific businesses to restrict this user’s app and AI twin.
+            </p>
+            <div className="org-access-list">
+              {orgBusinesses.map((b) => (
+                <label key={b.id} className="org-access-option">
+                  <input
+                    type="checkbox"
+                    checked={accessDraft.includes(b.id)}
+                    onChange={() => toggleBusinessAccess(b.id)}
+                  />
+                  <span>{b.name}</span>
+                </label>
+              ))}
+            </div>
+            <div className="form__actions">
+              <button type="submit" className="btn btn--primary" disabled={busyId === editingAccess.id}>
+                {busyId === editingAccess.id ? "Saving…" : "Save access"}
+              </button>
+              <button type="button" className="btn btn--ghost" onClick={() => setEditingAccess(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
       </SlideOver>
     </>
   );

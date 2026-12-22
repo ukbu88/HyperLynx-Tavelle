@@ -212,7 +212,7 @@ export function vapidKeys(env: Env, fallbackSubject: string): VapidKeys | null {
 }
 
 /** Wakes every phone and browser these people have allowed. Returns how many it reached. */
-async function sendPush(db: TavelleDb, keys: VapidKeys, userIds: string[]): Promise<number> {
+export async function sendPush(db: TavelleDb, keys: VapidKeys, userIds: string[]): Promise<number> {
   if (userIds.length === 0) return 0;
   const subs = await db
     .select()

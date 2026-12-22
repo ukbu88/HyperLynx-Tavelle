@@ -21,9 +21,11 @@ import {
   updateCalendarEvent,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, setViewCache } from "../lib/view-cache";
 import { longDay, timeRange, todayIso } from "../lib/dates";
 import { TaskSlideOver } from "./TasksPages";
-import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
+import { ConfirmDialog, Field, Icon, PageHeader, SegmentedControl, SlideOver } from "./ui";
+import { PageGate } from "./PageGate";
 
 /* ——— Days ——— */
 
@@ -72,6 +74,7 @@ function monthWeeks(month: string): string[][] {
 }
 
 const MONTH = new Intl.DateTimeFormat("en-AU", { month: "long", year: "numeric", timeZone: "UTC" });
+const SHORT_MONTH = new Intl.DateTimeFormat("en-AU", { month: "short", year: "numeric", timeZone: "UTC" });
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export { longDay, timeRange };
 
@@ -160,7 +163,13 @@ export function CalendarPage() {
         ? "list"
         : "month";
   const [selected, setSelected] = useState(today);
-  const [items, setItems] = useState<CalendarItem[] | null>(null);
+  const weeks = useMemo(() => monthWeeks(month), [month]);
+  const from = weeks[0]![0]!;
+  const to = weeks[weeks.length - 1]![6]!;
+
+  const [items, setItems] = useState<CalendarItem[] | null>(
+    () => getViewCache<CalendarItem[]>(activeBusiness.id, `calendar:${from}:${to}`) ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [openTask, setOpenTask] = useState<Task | null>(null);
@@ -172,19 +181,25 @@ export function CalendarPage() {
     if (found) setOpenTask(found);
   }
 
-  const weeks = useMemo(() => monthWeeks(month), [month]);
-  const from = weeks[0]![0]!;
-  const to = weeks[weeks.length - 1]![6]!;
-
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await getCalendar(from, to);
-    if (res.ok) setItems(res.data.items);
-    else setError(res.error);
-  }, [from, to]);
+  const load = useCallback(
+    async (force = false) => {
+      setError(null);
+      const key = `calendar:${from}:${to}`;
+      const cached = getViewCache<CalendarItem[]>(activeBusiness.id, key);
+      if (!force && cached) setItems(cached);
+      const res = await fetchApiCached(activeBusiness.id, key, () => getCalendar(from, to), {
+        force,
+        map: (d) => d.items,
+      });
+      if (res.ok) {
+        setItems(res.data.items);
+        setViewCache(activeBusiness.id, key, res.data.items);
+      } else setError(res.error);
+    },
+    [activeBusiness.id, from, to],
+  );
 
   useEffect(() => {
-    setItems(null);
     void load();
   }, [load]);
 
@@ -225,7 +240,7 @@ export function CalendarPage() {
     .filter((d) => monthOfDay(d) === month && ((byDay.get(d)?.length ?? 0) > 0 || d === today));
 
   return (
-    <>
+    <PageGate ready={items !== null || error !== null}>
       <PageHeader
         title="Calendar"
         actions={
@@ -241,7 +256,10 @@ export function CalendarPage() {
           <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => go({ month: shiftMonth(month, -1) })}>
             <Icon name="chevronLeft" />
           </button>
-          <h2 className="cal-bar__month">{MONTH.format(new Date(`${month}-01T00:00:00Z`))}</h2>
+          <h2 className="cal-bar__month">
+            <span className="hide-xs">{MONTH.format(new Date(`${month}-01T00:00:00Z`))}</span>
+            <span className="show-xs">{SHORT_MONTH.format(new Date(`${month}-01T00:00:00Z`))}</span>
+          </h2>
           <button type="button" className="icon-btn" aria-label="Next month" onClick={() => go({ month: shiftMonth(month, 1) })}>
             <Icon name="chevronRight" />
           </button>
@@ -258,19 +276,15 @@ export function CalendarPage() {
             </button>
           )}
         </div>
-        <div className="views views--inline" role="group" aria-label="How to show it">
-          {(["month", "list"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={view === v}
-              className={view === v ? "view view--active" : "view"}
-              onClick={() => go({ view: v })}
-            >
-              {v === "month" ? "Month" : "List"}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Calendar view"
+          value={view}
+          options={[
+            { value: "month", label: "Month" },
+            { value: "list", label: "List" },
+          ]}
+          onChange={(v) => go({ view: v })}
+        />
       </div>
 
       {error && (
@@ -414,7 +428,7 @@ export function CalendarPage() {
         onChanged={async (message) => {
           setPanel(null);
           notify(message);
-          await load();
+          await load(true);
         }}
       />
 
@@ -424,10 +438,10 @@ export function CalendarPage() {
         onChanged={async (message) => {
           setOpenTask(null);
           notify(message);
-          await load();
+          await load(true);
         }}
       />
-    </>
+    </PageGate>
   );
 }
 
@@ -597,7 +611,7 @@ function EventForm({
           autoComplete="off"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="Homepage walkthrough with Sam"
+          placeholder="Drop-off, pickup or call"
         />
       </Field>
       <div className="form__pair">

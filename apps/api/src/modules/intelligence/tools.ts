@@ -1,12 +1,14 @@
-import { and, asc, desc, eq, gte, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import {
   activityEvents,
+  agentReminders,
   businesses,
   calendarEvents,
   clientNotes,
   clients,
   contacts,
+  contentItems,
   customerFiles,
   customerInvoices,
   customerMessages,
@@ -16,26 +18,46 @@ import {
   financeRecurring,
   libraryFiles,
   opportunities,
+  outreachMessages,
+  outreachTemplates,
   pages,
   pipelineStages,
   pipelines,
   portalAccess,
   projects,
+  repairRecords,
   tasks,
   type TavelleDb,
 } from "@tavelle/db";
 import {
+  AgentActionKindSchema,
+  AgentMemoryCategorySchema,
   can,
   formatAud,
   type IntelligenceCitation,
   type IntelligenceUiAction,
   type Permission,
 } from "@tavelle/contracts";
+import { getWebsiteAnalyticsSummary } from "../analytics/service.js";
+import { listAllowedBusinessesForUser } from "../businesses/service.js";
+import {
+  getAiAgentsReport,
+  getAttributionSummary,
+  getContentPerformance,
+  getHeatmapReport,
+  getObservabilityOverview,
+  getVisitorJourneys,
+  getWebsiteHealth,
+} from "../../ocp/observability/service.js";
 import type { ResolvedIntelligenceContext } from "./context.js";
+import { deleteUserMemory, listUserMemories, upsertUserMemory } from "./memory.js";
+import { createActionProposal } from "./proposals.js";
+import { createReminder, listReminders, updateReminder } from "./reminders.js";
 
 export type ToolExecutionContext = {
   db: TavelleDb;
   ctx: ResolvedIntelligenceContext;
+  sessionId?: string | null;
   addCitation: (c: IntelligenceCitation) => void;
   addUiAction: (a: IntelligenceUiAction) => void;
 };
@@ -84,6 +106,9 @@ const VALID_NAV_PREFIXES = [
   "/app/pages",
   "/app/documents",
   "/app/finance",
+  "/app/publishing",
+  "/app/website",
+  "/capture",
   "/app/settings",
   "/app/org",
   "/portal",
@@ -157,6 +182,12 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
       const hasPortal = hasCrm && ctx.enabledModules.includes("portal");
       const hasFinance =
         hasCrm && ctx.enabledModules.includes("financials") && can(ctx.role, "finance:manage");
+      const hasPublishing = ctx.enabledModules.includes("publishing");
+      const hasRepairRead = hasPublishing && can(ctx.role, "repair:read");
+      const hasContentRead = hasPublishing && can(ctx.role, "content:read");
+      const hasClientRead = hasCrm && can(ctx.role, "client:read");
+      const sevenDaysAgo = new Date(Date.now() - 7 * 86_400_000);
+      const horizonEnd = new Date(`${horizon}T23:59:59Z`);
 
       const clientList = hasCrm
         ? await db
@@ -173,8 +204,19 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
         : [];
       const clientNames = new Map(clientList.map((c) => [c.id, c.name]));
 
-      const [openTasks, meetings, openOpps, activeProjects, pendingSignoffs, clientMsgs, dueInvoices] =
-        await Promise.all([
+      const [
+        openTasks,
+        meetings,
+        openOpps,
+        activeProjects,
+        pendingSignoffs,
+        clientMsgs,
+        dueInvoices,
+        draftContent,
+        inProgressRepairs,
+        dueReminders,
+        recentLeads,
+      ] = await Promise.all([
           hasTasks
             ? db
                 .select()
@@ -278,7 +320,96 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
                 .limit(40)
                 .all()
             : Promise.resolve([]),
+          hasContentRead
+            ? db
+                .select({
+                  id: contentItems.id,
+                  title: contentItems.title,
+                  slug: contentItems.slug,
+                  privacyReviewed: contentItems.privacyReviewed,
+                  createdAt: contentItems.createdAt,
+                })
+                .from(contentItems)
+                .where(
+                  and(
+                    eq(contentItems.orgId, ctx.orgId),
+                    eq(contentItems.businessId, ctx.businessId),
+                    eq(contentItems.status, "draft"),
+                  ),
+                )
+                .orderBy(desc(contentItems.updatedAt))
+                .limit(8)
+                .all()
+            : Promise.resolve([]),
+          hasRepairRead
+            ? db
+                .select({
+                  id: repairRecords.id,
+                  manufacturer: repairRecords.manufacturer,
+                  model: repairRecords.model,
+                  reportedFault: repairRecords.reportedFault,
+                  updatedAt: repairRecords.updatedAt,
+                })
+                .from(repairRecords)
+                .where(
+                  and(
+                    eq(repairRecords.orgId, ctx.orgId),
+                    eq(repairRecords.businessId, ctx.businessId),
+                    eq(repairRecords.captureStatus, "in_progress"),
+                  ),
+                )
+                .orderBy(desc(repairRecords.updatedAt))
+                .limit(6)
+                .all()
+            : Promise.resolve([]),
+          db
+            .select()
+            .from(agentReminders)
+            .where(
+              and(
+                eq(agentReminders.orgId, ctx.orgId),
+                eq(agentReminders.businessId, ctx.businessId),
+                eq(agentReminders.userId, ctx.user.id),
+                inArray(agentReminders.status, ["pending", "notified"]),
+                lte(agentReminders.dueAt, horizonEnd),
+              ),
+            )
+            .orderBy(asc(agentReminders.dueAt))
+            .limit(8)
+            .all(),
+          hasClientRead
+            ? db
+                .select({ id: clients.id, name: clients.name, createdAt: clients.createdAt })
+                .from(clients)
+                .where(
+                  and(
+                    eq(clients.orgId, ctx.orgId),
+                    eq(clients.businessId, ctx.businessId),
+                    eq(clients.status, "lead"),
+                    isNull(clients.deletedAt),
+                    gte(clients.createdAt, sevenDaysAgo),
+                  ),
+                )
+                .orderBy(desc(clients.createdAt))
+                .limit(12)
+                .all()
+            : Promise.resolve([]),
         ]);
+
+      const unansweredEnquiries: Array<{ id: string; name: string; createdAt: string }> = [];
+      for (const lead of recentLeads) {
+        const [anyOutreach, anyNote] = await Promise.all([
+          db.select({ id: outreachMessages.id }).from(outreachMessages).where(eq(outreachMessages.clientId, lead.id)).get(),
+          db.select({ id: clientNotes.id }).from(clientNotes).where(eq(clientNotes.clientId, lead.id)).get(),
+        ]);
+        if (!anyOutreach && !anyNote) {
+          unansweredEnquiries.push({
+            id: lead.id,
+            name: lead.name,
+            createdAt: lead.createdAt.toISOString(),
+          });
+        }
+      }
 
       const overdueTasks = openTasks.filter((t) => t.dueDate && t.dueDate < ctx.today);
       const dueSoonTasks = openTasks.filter(
@@ -345,6 +476,33 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
           label: `Invoice ${inv.number}`,
           sub: `${clientNames.get(inv.clientId) ?? "Customer"} · ${money(inv.amountCents)}`,
           href: `/app/customers/${inv.clientId}?tab=billing`,
+        });
+      }
+      for (const ci of draftContent.slice(0, 4)) {
+        addCitation({
+          id: ci.id,
+          kind: "content",
+          label: ci.title,
+          sub: "Draft awaiting review",
+          href: "/app/publishing",
+        });
+      }
+      for (const rr of inProgressRepairs.slice(0, 4)) {
+        addCitation({
+          id: rr.id,
+          kind: "repair",
+          label: `${rr.manufacturer} ${rr.model}`,
+          sub: "In progress on bench",
+          href: `/capture?id=${rr.id}`,
+        });
+      }
+      for (const rm of dueReminders.slice(0, 4)) {
+        addCitation({
+          id: rm.id,
+          kind: "reminder",
+          label: rm.title,
+          sub: rm.dueAt.toISOString().slice(0, 16).replace("T", " "),
+          href: rm.href || "/app",
         });
       }
 
@@ -423,6 +581,36 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
               })),
             }
           : null,
+        pendingContentReviews: hasContentRead
+          ? {
+              count: draftContent.length,
+              items: draftContent.map((ci) => ({
+                id: ci.id,
+                title: ci.title,
+                slug: ci.slug,
+                privacyReviewed: Boolean(ci.privacyReviewed),
+              })),
+            }
+          : null,
+        inProgressRepairs: hasRepairRead
+          ? {
+              count: inProgressRepairs.length,
+              items: inProgressRepairs.map((rr) => ({
+                id: rr.id,
+                device: `${rr.manufacturer} ${rr.model}`,
+                reportedFault: rr.reportedFault.slice(0, 120),
+                updatedAt: rr.updatedAt.toISOString(),
+              })),
+            }
+          : null,
+        dueReminders: dueReminders.map((rm) => ({
+          id: rm.id,
+          title: rm.title,
+          dueAt: rm.dueAt.toISOString(),
+          status: rm.status,
+          href: rm.href,
+        })),
+        unansweredEnquiries: hasClientRead ? unansweredEnquiries.slice(0, 8) : null,
       };
     },
   },
@@ -445,7 +633,7 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
       const q = String(args.query ?? "").trim().toLowerCase();
       if (!q) return { results: [] };
 
-      const [clientRows, contactRows, oppRows, projRows, taskRows, pageRows, libRows, fileRows] =
+      const [clientRows, contactRows, oppRows, projRows, taskRows, pageRows, libRows, fileRows, repairRows, contentRows] =
         await Promise.all([
           ctx.enabledModules.includes("crm")
             ? db
@@ -517,6 +705,45 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
                 .where(
                   and(eq(customerFiles.orgId, ctx.orgId), eq(customerFiles.businessId, ctx.businessId)),
                 )
+                .all()
+            : Promise.resolve([]),
+          ctx.enabledModules.includes("publishing") && can(ctx.role, "repair:read")
+            ? db
+                .select({
+                  id: repairRecords.id,
+                  manufacturer: repairRecords.manufacturer,
+                  model: repairRecords.model,
+                  reportedFault: repairRecords.reportedFault,
+                  diagnosedFault: repairRecords.diagnosedFault,
+                  captureStatus: repairRecords.captureStatus,
+                })
+                .from(repairRecords)
+                .where(
+                  and(
+                    eq(repairRecords.orgId, ctx.orgId),
+                    eq(repairRecords.businessId, ctx.businessId),
+                  ),
+                )
+                .limit(60)
+                .all()
+            : Promise.resolve([]),
+          ctx.enabledModules.includes("publishing") && can(ctx.role, "content:read")
+            ? db
+                .select({
+                  id: contentItems.id,
+                  title: contentItems.title,
+                  slug: contentItems.slug,
+                  summary: contentItems.summary,
+                  status: contentItems.status,
+                })
+                .from(contentItems)
+                .where(
+                  and(
+                    eq(contentItems.orgId, ctx.orgId),
+                    eq(contentItems.businessId, ctx.businessId),
+                  ),
+                )
+                .limit(60)
                 .all()
             : Promise.resolve([]),
         ]);
@@ -643,6 +870,43 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
         });
       }
 
+      const matchedRepairs = repairRows
+        .filter(
+          (r) =>
+            r.manufacturer.toLowerCase().includes(q) ||
+            r.model.toLowerCase().includes(q) ||
+            r.reportedFault.toLowerCase().includes(q) ||
+            r.diagnosedFault.toLowerCase().includes(q),
+        )
+        .slice(0, 6);
+      for (const r of matchedRepairs) {
+        addCitation({
+          id: r.id,
+          kind: "repair",
+          label: `${r.manufacturer} ${r.model}`,
+          sub: r.captureStatus === "in_progress" ? "In progress" : "Completed",
+          href: `/capture?id=${r.id}`,
+        });
+      }
+
+      const matchedContent = contentRows
+        .filter(
+          (ci) =>
+            ci.title.toLowerCase().includes(q) ||
+            ci.slug.toLowerCase().includes(q) ||
+            ci.summary.toLowerCase().includes(q),
+        )
+        .slice(0, 6);
+      for (const ci of matchedContent) {
+        addCitation({
+          id: ci.id,
+          kind: "content",
+          label: ci.title,
+          sub: ci.status,
+          href: "/app/publishing",
+        });
+      }
+
       return {
         customers: matchedCustomers.map((c) => ({ id: c.id, name: c.name, status: c.status, industry: c.industry })),
         contacts: matchedContacts.map((ct) => ({
@@ -668,6 +932,18 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
         tasks: matchedTasks.map((t) => ({ id: t.id, title: t.title, done: Boolean(t.doneAt), dueDate: t.dueDate })),
         pages: matchedPages.map((p) => ({ id: p.id, title: p.title, kind: p.kind, excerpt: p.text.slice(0, 160) })),
         documents: matchedDocs,
+        repairs: matchedRepairs.map((r) => ({
+          id: r.id,
+          device: `${r.manufacturer} ${r.model}`,
+          captureStatus: r.captureStatus,
+          reportedFault: r.reportedFault.slice(0, 120),
+        })),
+        contentItems: matchedContent.map((ci) => ({
+          id: ci.id,
+          title: ci.title,
+          status: ci.status,
+          slug: ci.slug,
+        })),
       };
     },
   },
@@ -1411,11 +1687,9 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
       businessName: z.string().trim().max(160).optional(),
     }),
     execute: async (args, { db, ctx, addUiAction }) => {
-      const list = await db
-        .select({ id: businesses.id, name: businesses.name, status: businesses.status })
-        .from(businesses)
-        .where(and(eq(businesses.orgId, ctx.orgId), eq(businesses.status, "active")))
-        .all();
+      const list = (
+        await listAllowedBusinessesForUser(db, ctx.orgId, ctx.membershipId, ctx.role)
+      ).map((b) => ({ id: b.id, name: b.name, status: b.status }));
 
       const targetName = typeof args.businessName === "string" ? args.businessName.trim().toLowerCase() : "";
       if (!targetName) {
@@ -1690,6 +1964,9 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
       if (!hasRequiredModules) {
         return { error: `Required module is not enabled for ${draftKind}.` };
       }
+      if (draftKind === "task" && !can(ctx.role, "task:write")) {
+        return { error: `Your role (${ctx.role}) cannot create tasks.` };
+      }
 
       const explicitCustomerId =
         typeof args.customerId === "string" && args.customerId.trim()
@@ -1745,6 +2022,743 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
       });
 
       return { ok: true, staged: draftKind, requiresUserConfirmation: true };
+    },
+  },
+
+  {
+    name: "list_repairs",
+    description:
+      "List bench repair captures for the active business (in-progress or completed), including device, fault, outcome, technician, and whether a content draft exists.",
+    requiredModule: "publishing",
+    requiredPermission: "repair:read",
+    parameters: {
+      type: "object",
+      properties: {
+        captureStatus: {
+          type: "string",
+          enum: ["in_progress", "completed", "all"],
+          description: "Filter by bench capture status (default all).",
+        },
+        query: { type: "string", description: "Optional keyword filter across device or fault." },
+        limit: { type: "integer", description: "Max rows to return (default 20, max 40)." },
+      },
+    },
+    argsSchema: z.object({
+      captureStatus: z.enum(["in_progress", "completed", "all"]).optional(),
+      query: z.string().trim().max(160).optional(),
+      limit: z.number().int().min(1).max(40).optional(),
+    }),
+    execute: async (args, { db, ctx, addCitation }) => {
+      const status = String(args.captureStatus ?? "all");
+      const q = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
+      const limit = Math.min(40, Math.max(1, Number(args.limit ?? 20) || 20));
+
+      const [rows, contents] = await Promise.all([
+        db
+          .select()
+          .from(repairRecords)
+          .where(
+            and(
+              eq(repairRecords.orgId, ctx.orgId),
+              eq(repairRecords.businessId, ctx.businessId),
+              status !== "all" ? eq(repairRecords.captureStatus, status) : undefined,
+            ),
+          )
+          .orderBy(desc(repairRecords.updatedAt))
+          .limit(60)
+          .all(),
+        db
+          .select({ repairRecordId: contentItems.repairRecordId, status: contentItems.status, title: contentItems.title })
+          .from(contentItems)
+          .where(
+            and(
+              eq(contentItems.orgId, ctx.orgId),
+              eq(contentItems.businessId, ctx.businessId),
+            ),
+          )
+          .all(),
+      ]);
+
+      const contentByRepair = new Map(contents.map((ci) => [ci.repairRecordId, ci]));
+      const filtered = q
+        ? rows.filter(
+            (r) =>
+              r.manufacturer.toLowerCase().includes(q) ||
+              r.model.toLowerCase().includes(q) ||
+              r.reportedFault.toLowerCase().includes(q) ||
+              r.diagnosedFault.toLowerCase().includes(q),
+          )
+        : rows;
+
+      for (const r of filtered.slice(0, 6)) {
+        addCitation({
+          id: r.id,
+          kind: "repair",
+          label: `${r.manufacturer} ${r.model}`,
+          sub: r.captureStatus === "in_progress" ? "In progress" : r.repairOutcome,
+          href: `/capture?id=${r.id}`,
+        });
+      }
+
+      return {
+        total: filtered.length,
+        repairs: filtered.slice(0, limit).map((r) => {
+          const ci = contentByRepair.get(r.id);
+          return {
+            id: r.id,
+            device: `${r.manufacturer} ${r.model}`,
+            category: r.deviceCategory,
+            captureStatus: r.captureStatus,
+            reportedFault: r.reportedFault.slice(0, 180),
+            diagnosedFault: r.diagnosedFault.slice(0, 180),
+            outcome: r.repairOutcome,
+            technician: r.technicianName,
+            contentStatus: ci?.status ?? null,
+            contentTitle: ci?.title ?? null,
+            updatedAt: r.updatedAt.toISOString(),
+          };
+        }),
+      };
+    },
+  },
+
+  {
+    name: "list_content_queue",
+    description:
+      "List repair gallery content items in Tavelle's publishing queue (draft, approved, scheduled, published, or rejected), including privacy review status.",
+    requiredModule: "publishing",
+    requiredPermission: "content:read",
+    parameters: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["draft", "approved", "scheduled", "published", "rejected", "all"],
+          description: "Filter by content status (default all).",
+        },
+        limit: { type: "integer", description: "Max items to return (default 20, max 40)." },
+      },
+    },
+    argsSchema: z.object({
+      status: z.enum(["draft", "approved", "scheduled", "published", "rejected", "all"]).optional(),
+      limit: z.number().int().min(1).max(40).optional(),
+    }),
+    execute: async (args, { db, ctx, addCitation }) => {
+      const status = String(args.status ?? "all");
+      const limit = Math.min(40, Math.max(1, Number(args.limit ?? 20) || 20));
+
+      const rows = await db
+        .select()
+        .from(contentItems)
+        .where(
+          and(
+            eq(contentItems.orgId, ctx.orgId),
+            eq(contentItems.businessId, ctx.businessId),
+            status !== "all" ? eq(contentItems.status, status) : undefined,
+          ),
+        )
+        .orderBy(desc(contentItems.updatedAt))
+        .limit(limit)
+        .all();
+
+      for (const ci of rows.slice(0, 6)) {
+        addCitation({
+          id: ci.id,
+          kind: "content",
+          label: ci.title,
+          sub: ci.status,
+          href: "/app/publishing",
+        });
+      }
+
+      return {
+        count: rows.length,
+        items: rows.map((ci) => {
+          const flags = parseJsonSafe<Array<{ resolved?: boolean }>>(ci.privacyFlags, []);
+          return {
+            id: ci.id,
+            title: ci.title,
+            slug: ci.slug,
+            status: ci.status,
+            summary: ci.summary.slice(0, 180),
+            privacyReviewed: Boolean(ci.privacyReviewed),
+            unresolvedPrivacyFlags: flags.filter((f) => !f.resolved).length,
+            scheduledFor: ci.scheduledFor ? ci.scheduledFor.toISOString() : null,
+            updatedAt: ci.updatedAt.toISOString(),
+          };
+        }),
+      };
+    },
+  },
+
+  {
+    name: "get_website_analytics",
+    description:
+      "Retrieve website observability overview (measured pageviews, intent clicks, confirmed leads, estimated sessions, channels incl. AI assistants and unknown, top pages, and campaigns).",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: {
+          type: "integer",
+          description: "Lookback window in days (7, 30, or 90; default 30).",
+        },
+        device: {
+          type: "string",
+          description: "Optional device filter: all, mobile, tablet, or desktop.",
+        },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      device: z.enum(["all", "mobile", "tablet", "desktop"]).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const rangeDays: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      const scope = { orgId: ctx.orgId, businessId: ctx.businessId };
+      const ocp = await getObservabilityOverview(db, scope, {
+        days: rangeDays,
+        device: typeof args.device === "string" ? args.device : undefined,
+      });
+      if (ocp.environments.length > 0 && ocp.measured.pageviews > 0) {
+        return {
+          source: "ocp",
+          note: "Measured counts and estimated sessions are strictly separated. Zero customer PII included.",
+          ...ocp,
+        };
+      }
+      const biz = await db
+        .select({ analyticsKey: businesses.analyticsKey })
+        .from(businesses)
+        .where(and(eq(businesses.id, ctx.businessId), eq(businesses.orgId, ctx.orgId)))
+        .get();
+      return {
+        source: ocp.environments.length > 0 ? "ocp_empty" : "legacy",
+        ...(await getWebsiteAnalyticsSummary(db, scope, {
+          rangeDays: rangeDays === 7 ? 7 : 30,
+          analyticsEnabled: Boolean(biz?.analyticsKey) || ocp.environments.length > 0,
+        })),
+      };
+    },
+  },
+
+  {
+    name: "get_visitor_journeys",
+    description:
+      "Read-only aggregate visitor journeys: top entry pages, exit pages, common multi-page sequences, and conversion funnel drop-off. Contains zero customer PII.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+        device: { type: "string", description: "Optional filter: all, mobile, tablet, or desktop." },
+        channel: { type: "string", description: "Optional channel filter (organic, ai_assistant, direct, social, paid, referral, unknown)." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      device: z.enum(["all", "mobile", "tablet", "desktop"]).optional(),
+      channel: z.string().trim().max(40).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getVisitorJourneys(db, { orgId: ctx.orgId, businessId: ctx.businessId }, {
+        days,
+        device: typeof args.device === "string" ? args.device : undefined,
+        channel: typeof args.channel === "string" ? args.channel : undefined,
+      });
+    },
+  },
+
+  {
+    name: "get_page_engagement_and_heatmaps",
+    description:
+      "Read-only page engagement summary: scroll milestones (25/50/75/100%), section active viewing time & exits, top clicked semantic targets, frustration clicks, and non-interactive clicks.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+        path: { type: "string", description: "Page path to inspect (defaults to /)." },
+        device: { type: "string", description: "Optional device filter: all, mobile, tablet, or desktop." },
+        viewportBucket: { type: "string", description: "Optional viewport bucket: xs, sm, md, lg, or xl." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      path: z.string().trim().max(200).optional(),
+      device: z.enum(["all", "mobile", "tablet", "desktop"]).optional(),
+      viewportBucket: z.enum(["all", "xs", "sm", "md", "lg", "xl"]).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      const report = await getHeatmapReport(db, { orgId: ctx.orgId, businessId: ctx.businessId }, {
+        days,
+        path: typeof args.path === "string" ? args.path : undefined,
+        device: typeof args.device === "string" ? args.device : undefined,
+        viewportBucket: typeof args.viewportBucket === "string" ? args.viewportBucket : undefined,
+      });
+      // Omit raw coordinate array from LLM context; keep semantic targets, scroll funnel & section metrics.
+      const { grid: _grid, ...summary } = report;
+      return { ...summary, totalHotspotCells: _grid.length };
+    },
+  },
+
+  {
+    name: "get_content_performance",
+    description:
+      "Read-only performance of published repair gallery cases and articles: views, organic views, attributed enquiries, device/manufacturer breakdown, and publish-date timeline. Never fabricates AI search impressions.",
+    requiredModule: "publishing",
+    requiredPermission: "content:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getContentPerformance(db, { orgId: ctx.orgId, businessId: ctx.businessId }, { days });
+    },
+  },
+
+  {
+    name: "get_lead_attribution_summary",
+    description:
+      "Read-only aggregated attribution linking website channels, entry pages, and content slugs to enquiries, response times, won/lost deals, and (for owners/admins only) revenue. Contains zero customer names, emails, phones, or notes.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+        channel: { type: "string", description: "Optional source channel filter." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      channel: z.string().trim().max(40).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getAttributionSummary(
+        db,
+        { orgId: ctx.orgId, businessId: ctx.businessId },
+        { days, channel: typeof args.channel === "string" ? args.channel : undefined },
+        {
+          canSeeFinance: can(ctx.role, "finance:manage"),
+          includeIdentifiers: false,
+        },
+      );
+    },
+  },
+
+  {
+    name: "get_website_health",
+    description:
+      "Read-only website health report: Core Web Vitals averages (LCP, INP, CLS), sanitised JS error and failed-request counts, and OCP environment ingestion status.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getWebsiteHealth(db, { orgId: ctx.orgId, businessId: ctx.businessId }, { days });
+    },
+  },
+
+  {
+    name: "get_ai_agent_activity",
+    description:
+      "Read-only report of AI agents and crawlers visiting connected websites (live user fetchers, search crawlers, training crawlers, and browser agents), kept separate from human pageviews and AI-referred human sessions.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+        path: { type: "string", description: "Optional path prefix filter, e.g. /work or /repair." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      path: z.string().trim().max(200).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getAiAgentsReport(
+        db,
+        { orgId: ctx.orgId, businessId: ctx.businessId },
+        { days, path: typeof args.path === "string" ? args.path : undefined },
+      );
+    },
+  },
+
+  {
+    name: "get_outreach_history",
+    description:
+      "Read recent SMS and email outreach messages sent from Tavelle (for a specific customer or across the business) and list available message templates.",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        customerId: {
+          type: "string",
+          description: "Optional customer ID (defaults to active customer on screen if any).",
+        },
+      },
+    },
+    argsSchema: z.object({
+      customerId: z.string().trim().min(1).max(120).optional(),
+    }),
+    execute: async (args, { db, ctx, addCitation }) => {
+      const customerId =
+        typeof args.customerId === "string" && args.customerId.trim()
+          ? args.customerId.trim()
+          : ctx.activeCustomer?.id ?? null;
+
+      const [msgs, tpls, custRows] = await Promise.all([
+        db
+          .select()
+          .from(outreachMessages)
+          .where(
+            and(
+              eq(outreachMessages.orgId, ctx.orgId),
+              eq(outreachMessages.businessId, ctx.businessId),
+              customerId ? eq(outreachMessages.clientId, customerId) : undefined,
+            ),
+          )
+          .orderBy(desc(outreachMessages.createdAt))
+          .limit(20)
+          .all(),
+        db
+          .select({
+            id: outreachTemplates.id,
+            name: outreachTemplates.name,
+            channel: outreachTemplates.channel,
+            subject: outreachTemplates.subject,
+          })
+          .from(outreachTemplates)
+          .where(
+            and(
+              eq(outreachTemplates.orgId, ctx.orgId),
+              eq(outreachTemplates.businessId, ctx.businessId),
+            ),
+          )
+          .all(),
+        db
+          .select({ id: clients.id, name: clients.name })
+          .from(clients)
+          .where(
+            and(
+              eq(clients.orgId, ctx.orgId),
+              eq(clients.businessId, ctx.businessId),
+              isNull(clients.deletedAt),
+            ),
+          )
+          .all(),
+      ]);
+
+      const clientNames = new Map(custRows.map((c) => [c.id, c.name]));
+      for (const m of msgs.slice(0, 5)) {
+        addCitation({
+          id: m.id,
+          kind: "outreach",
+          label: `${m.channel.toUpperCase()} to ${clientNames.get(m.clientId) ?? m.recipient}`,
+          sub: m.status,
+          href: `/app/customers/${m.clientId}`,
+        });
+      }
+
+      return {
+        messages: msgs.map((m) => ({
+          id: m.id,
+          customerId: m.clientId,
+          customerName: clientNames.get(m.clientId) ?? "Customer",
+          channel: m.channel,
+          recipient: m.recipient,
+          subject: m.subject,
+          body: m.body.slice(0, 220),
+          status: m.status,
+          sentAt: m.createdAt.toISOString(),
+        })),
+        templates: tpls,
+      };
+    },
+  },
+
+  {
+    name: "remember_user_fact",
+    description:
+      "Save a lasting fact, preference, workflow rule, goal, or communication style note into this user's private persistent memory so you remember it in future chats.",
+    parameters: {
+      type: "object",
+      properties: {
+        content: {
+          type: "string",
+          description: "Short, factual note to remember (e.g. 'Prefers short bullet summaries' or 'Focuses on iPod and console repairs').",
+        },
+        category: {
+          type: "string",
+          enum: ["preference", "fact", "workflow", "goal", "style"],
+          description: "Category of memory (default preference).",
+        },
+        scope: {
+          type: "string",
+          enum: ["business", "personal"],
+          description: "Use 'business' for active-business rules, 'personal' for cross-business preferences (default business).",
+        },
+        pinned: {
+          type: "boolean",
+          description: "Pin important standing instructions so they are always included first.",
+        },
+      },
+      required: ["content"],
+    },
+    argsSchema: z.object({
+      content: z.string().trim().min(1).max(400),
+      category: AgentMemoryCategorySchema.optional(),
+      scope: z.enum(["business", "personal"]).optional(),
+      pinned: z.boolean().optional(),
+    }),
+    execute: async (args, { db, ctx, sessionId, addUiAction }) => {
+      const mem = await upsertUserMemory(db, {
+        orgId: ctx.orgId,
+        userId: ctx.user.id,
+        businessId: ctx.businessId,
+        input: {
+          content: String(args.content),
+          category: (args.category as "preference" | "fact" | "workflow" | "goal" | "style") ?? "preference",
+          scope: args.scope === "personal" ? "personal" : "business",
+          pinned: typeof args.pinned === "boolean" ? args.pinned : undefined,
+        },
+        source: "agent",
+        sourceSessionId: sessionId ?? null,
+      });
+      addUiAction({ type: "memory_saved", memoryId: mem.id, content: mem.content });
+      return { ok: true, memory: mem };
+    },
+  },
+
+  {
+    name: "forget_user_fact",
+    description: "Remove a saved memory belonging to the current user by its memory ID.",
+    parameters: {
+      type: "object",
+      properties: {
+        memoryId: { type: "string", description: "The ID of the memory to delete." },
+      },
+      required: ["memoryId"],
+    },
+    argsSchema: z.object({
+      memoryId: z.string().trim().min(1).max(120),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const deleted = await deleteUserMemory(db, {
+        orgId: ctx.orgId,
+        userId: ctx.user.id,
+        id: String(args.memoryId),
+      });
+      return deleted ? { ok: true, deletedId: args.memoryId } : { error: "Memory not found." };
+    },
+  },
+
+  {
+    name: "list_user_memories",
+    description: "List all persistent memories currently saved for this user in the active business.",
+    parameters: { type: "object", properties: {} },
+    argsSchema: z.object({}),
+    execute: async (_args, { db, ctx }) => {
+      const memories = await listUserMemories(db, {
+        orgId: ctx.orgId,
+        userId: ctx.user.id,
+        businessId: ctx.businessId,
+        limit: 50,
+      });
+      return { count: memories.length, memories };
+    },
+  },
+
+  {
+    name: "set_reminder",
+    description:
+      "Create a personal reminder for the current user that will alert them and send a push notification when due. Use ISO 8601 timestamps (with timezone offset when possible).",
+    parameters: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Short reminder title." },
+        dueAt: { type: "string", description: "ISO 8601 timestamp when the reminder should fire (e.g. 2026-12-23T09:00:00+10:00)." },
+        notes: { type: "string", description: "Optional extra context." },
+        href: { type: "string", description: "Optional Tavelle route to open when tapped." },
+      },
+      required: ["title", "dueAt"],
+    },
+    argsSchema: z.object({
+      title: z.string().trim().min(1).max(200),
+      dueAt: z.string().trim().min(1).max(64),
+      notes: z.string().trim().max(1000).optional(),
+      href: z.string().trim().max(400).optional(),
+    }),
+    execute: async (args, { db, ctx, addUiAction, addCitation }) => {
+      const res = await createReminder(db, {
+        orgId: ctx.orgId,
+        businessId: ctx.businessId,
+        userId: ctx.user.id,
+        input: {
+          title: String(args.title),
+          dueAt: String(args.dueAt),
+          notes: typeof args.notes === "string" ? args.notes : undefined,
+          href: typeof args.href === "string" ? args.href : undefined,
+        },
+      });
+      if (!res.ok) return { error: res.error };
+      addUiAction({ type: "reminder_set", reminder: res.reminder });
+      addCitation({
+        id: res.reminder.id,
+        kind: "reminder",
+        label: res.reminder.title,
+        sub: res.reminder.dueAt.slice(0, 16).replace("T", " "),
+        href: res.reminder.href || "/app",
+      });
+      return { ok: true, reminder: res.reminder };
+    },
+  },
+
+  {
+    name: "list_reminders",
+    description: "List the current user's personal reminders (open, notified, done, or all).",
+    parameters: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["open", "pending", "notified", "done", "all"],
+          description: "Filter reminders by status (default open).",
+        },
+      },
+    },
+    argsSchema: z.object({
+      status: z.enum(["open", "pending", "notified", "done", "all"]).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const reminders = await listReminders(db, {
+        orgId: ctx.orgId,
+        businessId: ctx.businessId,
+        userId: ctx.user.id,
+        status: (args.status as "open" | "pending" | "notified" | "done" | "all") ?? "open",
+      });
+      return { count: reminders.length, reminders };
+    },
+  },
+
+  {
+    name: "update_reminder",
+    description: "Mark a reminder done/dismissed or snooze it by a number of minutes.",
+    parameters: {
+      type: "object",
+      properties: {
+        reminderId: { type: "string", description: "Reminder ID to update." },
+        status: {
+          type: "string",
+          enum: ["done", "dismissed", "pending"],
+          description: "New status for the reminder.",
+        },
+        snoozeMinutes: { type: "integer", description: "Optional snooze duration in minutes (5..43200)." },
+      },
+      required: ["reminderId"],
+    },
+    argsSchema: z.object({
+      reminderId: z.string().trim().min(1).max(120),
+      status: z.enum(["done", "dismissed", "pending"]).optional(),
+      snoozeMinutes: z.number().int().min(5).max(43200).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const res = await updateReminder(db, {
+        orgId: ctx.orgId,
+        businessId: ctx.businessId,
+        userId: ctx.user.id,
+        id: String(args.reminderId),
+        input: {
+          status: args.status as "done" | "dismissed" | "pending" | undefined,
+          snoozeMinutes: typeof args.snoozeMinutes === "number" ? args.snoozeMinutes : undefined,
+        },
+      });
+      return res.ok ? { ok: true, reminder: res.reminder } : { error: res.error };
+    },
+  },
+
+  {
+    name: "propose_action",
+    description:
+      "Propose a workspace mutation or customer message as an inline Approve/Dismiss card inside chat. NEVER mutates data until the user explicitly taps Approve. Strictly checked against the user's live role and enabled modules.",
+    parameters: {
+      type: "object",
+      properties: {
+        actionKind: {
+          type: "string",
+          enum: [
+            "create_task",
+            "set_reminder",
+            "log_customer_note",
+            "send_outreach",
+            "move_deal_stage",
+            "approve_content",
+            "schedule_content",
+            "create_calendar_event",
+          ],
+          description: "Kind of action to propose.",
+        },
+        title: { type: "string", description: "Short action card title (e.g. 'Create follow-up task for Luke')." },
+        summary: { type: "string", description: "Concise 1-sentence summary explaining what approving will do." },
+        payloadJson: {
+          type: "string",
+          description:
+            "JSON object string matching the action kind: create_task{title,notes?,dueDate?,customerId?}, set_reminder{title,dueAt,notes?,href?}, log_customer_note{customerId,body,visibility}, send_outreach{customerId,channel,recipient,subject?,body}, move_deal_stage{opportunityId,stageName?,stageId?,status?}, approve_content{contentItemId,confirmPrivacy?}, schedule_content{contentItemId,scheduledFor,websiteConnectionId?}, create_calendar_event{title,day,startTime?,endTime?,notes?,place?,customerId?}.",
+        },
+      },
+      required: ["actionKind", "title", "summary", "payloadJson"],
+    },
+    argsSchema: z.object({
+      actionKind: AgentActionKindSchema,
+      title: z.string().trim().min(1).max(160),
+      summary: z.string().trim().min(1).max(400),
+      payloadJson: z.string().trim().min(2).max(6000),
+    }),
+    execute: async (args, { db, ctx, sessionId, addUiAction }) => {
+      let parsedPayload: unknown;
+      try {
+        parsedPayload = JSON.parse(String(args.payloadJson));
+      } catch {
+        return { error: "payloadJson must be a valid JSON object string." };
+      }
+      if (!parsedPayload || typeof parsedPayload !== "object" || Array.isArray(parsedPayload)) {
+        return { error: "payloadJson must be a JSON object." };
+      }
+
+      const res = await createActionProposal(db, ctx, sessionId ?? null, {
+        actionKind: args.actionKind as z.infer<typeof AgentActionKindSchema>,
+        title: String(args.title),
+        summary: String(args.summary),
+        payload: parsedPayload as Record<string, unknown>,
+      });
+      if (!res.ok) return { error: res.error };
+
+      addUiAction({ type: "action_proposal", proposal: res.proposal });
+      return { ok: true, proposalId: res.proposal.id, requiresUserApproval: true };
     },
   },
 ];

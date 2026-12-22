@@ -6,7 +6,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   MODULE_CATALOG,
   type BusinessKind,
@@ -29,8 +29,11 @@ import {
   updatePipeline,
 } from "../lib/api";
 import { useOrgWorkspace, useWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, setViewCache } from "../lib/view-cache";
+import { PageGate } from "./PageGate";
 import { LeadWebhookSection } from "./LeadWebhookSection";
 import { WebsiteAnalyticsSection } from "./WebsiteAnalyticsSection";
+import { PlatformControlPlane } from "./PlatformControlPlane";
 import { PortalSettingsSection } from "./PortalSettingsSection";
 import { WebsiteConnectionsSection } from "./WebsiteConnectionsSection";
 import {
@@ -46,8 +49,21 @@ import {
 type OrgBusiness = OrgOverview["businesses"][number];
 
 const AVAILABLE = MODULE_CATALOG.filter((m) => m.status === "available");
-const PLANNED = MODULE_CATALOG.filter((m) => m.status === "planned");
 const KINDS: BusinessKind[] = ["service", "software", "custom"];
+
+type SettingsTabKey = "general" | "modules" | "workflow" | "website";
+
+const HASH_TO_TAB: Record<string, SettingsTabKey> = {
+  details: "general",
+  archive: "general",
+  features: "modules",
+  portal: "workflow",
+  pipelines: "workflow",
+  templates: "workflow",
+  "lead-webhook": "website",
+  "website-analytics": "website",
+  "website-connections": "website",
+};
 
 /** Business settings for the business you are working in. */
 export function SettingsPage() {
@@ -68,22 +84,40 @@ function BusinessSettings({
   businessId: string;
   scope: "business" | "org";
 }) {
-  const { canManage, refreshMe, notify, orgName } = useOrgWorkspace();
-  const [business, setBusiness] = useState<OrgBusiness | null>(null);
+  const { activeOrg, canManage, refreshMe, notify, orgName } = useOrgWorkspace();
+  const orgScopeKey = `org:${activeOrg.orgId}`;
+  const cachedOrg = getViewCache<OrgOverview>(orgScopeKey, "overview");
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const [business, setBusiness] = useState<OrgBusiness | null>(
+    () => cachedOrg?.businesses.find((b) => b.id === businessId) ?? null,
+  );
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Sync deep-link hash anchors (e.g. /app/settings#website-connections) into ?section=
+  useEffect(() => {
+    const hash = location.hash.replace(/^#/, "");
+    const mapped = HASH_TO_TAB[hash];
+    if (mapped && params.get("section") !== mapped) {
+      const next = new URLSearchParams(params);
+      next.set("section", mapped);
+      setParams(next, { replace: true });
+    }
+  }, [location.hash, params, setParams]);
+
   const load = useCallback(async () => {
     setError(null);
-    const res = await getOrgOverview();
+    const res = await fetchApiCached(orgScopeKey, "overview", getOrgOverview);
     if (!res.ok) {
       setError(res.error);
       return;
     }
+    setViewCache(orgScopeKey, "overview", res.data);
     const found = res.data.businesses.find((b) => b.id === businessId) ?? null;
     setBusiness(found);
     setMissing(!found);
-  }, [businessId]);
+  }, [businessId, orgScopeKey]);
 
   useEffect(() => {
     void load();
@@ -97,6 +131,10 @@ function BusinessSettings({
         <span aria-current="page">{business?.name ?? "Business"}</span>
       </>
     ) : undefined;
+
+  if (!missing && !error && !business) {
+    return <PageGate ready={false}>{null}</PageGate>;
+  }
 
   if (missing || (error && !business) || !business) {
     return (
@@ -113,7 +151,6 @@ function BusinessSettings({
                 </button>
               </>
             )}
-            {!missing && !error && <span className="skeleton" style={{ width: "40%" }} />}
           </div>
         </div>
       </>
@@ -121,6 +158,32 @@ function BusinessSettings({
   }
 
   const archived = business.status !== "active";
+  const isAgency = business.modules.includes("portal") || business.modules.includes("projects");
+  const hasWorkflow =
+    business.modules.includes("portal") ||
+    (scope === "business" && (business.modules.includes("sales") || isAgency));
+  const hasWebsite =
+    scope === "business" &&
+    (business.modules.includes("crm") || business.modules.includes("publishing"));
+
+  const tabItems: Array<{ key: SettingsTabKey; label: string }> = [
+    { key: "general", label: "General" },
+    { key: "modules", label: "Modules" },
+    ...(hasWorkflow ? ([{ key: "workflow", label: "Workflow" }] as const) : []),
+    ...(hasWebsite ? ([{ key: "website", label: "Website" }] as const) : []),
+  ];
+
+  const hashTab = HASH_TO_TAB[location.hash.replace(/^#/, "")];
+  const rawSection = (params.get("section") ?? hashTab ?? "general") as SettingsTabKey;
+  const activeTab: SettingsTabKey = tabItems.some((t) => t.key === rawSection)
+    ? rawSection
+    : "general";
+
+  const selectTab = (next: SettingsTabKey) => {
+    setParams(next === "general" ? {} : { section: next }, { replace: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+
   const afterChange = async (next: OrgBusiness, message: string) => {
     setBusiness(next);
     notify(message);
@@ -128,7 +191,7 @@ function BusinessSettings({
   };
 
   return (
-    <>
+    <PageGate ready={true}>
       <PageHeader
         title={scope === "org" ? business.name : "Settings"}
         crumbs={crumbs}
@@ -149,30 +212,24 @@ function BusinessSettings({
       />
 
       <div className="settings">
-        <SettingsNav
-          label="Settings sections"
-          items={[
-            { id: "details", label: "Details" },
-            { id: "features", label: "Features" },
-            ...(business.modules.includes("portal")
-              ? [{ id: "portal", label: "Customer portal" }]
-              : []),
-            ...(scope === "business" && business.modules.includes("sales")
-              ? [{ id: "pipelines", label: "Pipelines" }]
-              : []),
-            ...(scope === "business" ? [{ id: "templates", label: "Onboarding templates" }] : []),
-            ...(scope === "business" && canManage && business.modules.includes("crm")
-              ? [
-                  { id: "lead-webhook", label: "Lead capture" },
-                  { id: "website-analytics", label: "Website analytics" },
-                ]
-              : []),
-            ...(scope === "business" && business.modules.includes("publishing")
-              ? [{ id: "website-connections", label: "Website connections" }]
-              : []),
-            ...(canManage ? [{ id: "archive", label: archived ? "Restore" : "Archive" }] : []),
-          ]}
-        />
+        <nav className="settings__nav settings__tabs" aria-label="Settings sections" role="tablist">
+          {tabItems.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === item.key}
+              className={
+                activeTab === item.key
+                  ? "settings__nav-link settings__nav-link--active"
+                  : "settings__nav-link"
+              }
+              onClick={() => selectTab(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
 
         <div className="settings__body">
           {!canManage && (
@@ -180,56 +237,76 @@ function BusinessSettings({
               Only organisation owners and admins can change these settings.
             </p>
           )}
-          <DetailsSection
-            business={business}
-            canManage={canManage}
-            onSaved={(b) => afterChange({ ...business, ...b }, "Business saved")}
-          />
-          <FeaturesSection
-            business={business}
-            canManage={canManage && !archived}
-            onChanged={(modules, message) => afterChange({ ...business, modules }, message)}
-          />
-          {business.modules.includes("portal") && (
-            <PortalSettingsSection
-              business={business}
-              canManage={canManage && !archived}
-              SettingsSection={SettingsSection}
-            />
-          )}
-          {scope === "business" && business.modules.includes("sales") && (
-            <PipelinesSection businessName={business.name} canManage={canManage && !archived} />
-          )}
-          {scope === "business" && <TemplatesSection businessName={business.name} />}
-          {scope === "business" && business.modules.includes("crm") && (
+
+          {activeTab === "general" && (
             <>
-              <LeadWebhookSection
-                businessId={business.id}
-                businessName={business.name}
-                canManage={canManage && !archived}
+              <DetailsSection
+                business={business}
+                canManage={canManage}
+                onSaved={(b) => afterChange({ ...business, ...b }, "Business saved")}
               />
-              <WebsiteAnalyticsSection
-                businessId={business.id}
-                businessName={business.name}
-                canManage={canManage && !archived}
-              />
+              {canManage && (
+                <ArchiveSection
+                  business={business}
+                  onChanged={(status, message) => afterChange({ ...business, status }, message)}
+                />
+              )}
             </>
           )}
-          {scope === "business" && business.modules.includes("publishing") && (
-            <WebsiteConnectionsSection
-              businessName={business.name}
+
+          {activeTab === "modules" && (
+            <FeaturesSection
+              business={business}
               canManage={canManage && !archived}
+              onChanged={(modules, message) => afterChange({ ...business, modules }, message)}
             />
           )}
-          {canManage && (
-            <ArchiveSection
-              business={business}
-              onChanged={(status, message) => afterChange({ ...business, status }, message)}
-            />
+
+          {activeTab === "workflow" && (
+            <>
+              {business.modules.includes("portal") && (
+                <PortalSettingsSection
+                  business={business}
+                  canManage={canManage && !archived}
+                  SettingsSection={SettingsSection}
+                />
+              )}
+              {scope === "business" && business.modules.includes("sales") && (
+                <PipelinesSection businessName={business.name} canManage={canManage && !archived} />
+              )}
+              {scope === "business" && isAgency && (
+                <TemplatesSection businessName={business.name} />
+              )}
+            </>
+          )}
+
+          {activeTab === "website" && (
+            <>
+              {scope === "business" && business.modules.includes("crm") && (
+                <>
+                  <LeadWebhookSection
+                    businessId={business.id}
+                    businessName={business.name}
+                    canManage={canManage && !archived}
+                  />
+                  <WebsiteAnalyticsSection
+                    businessId={business.id}
+                    businessName={business.name}
+                    canManage={canManage && !archived}
+                  />
+                </>
+              )}
+              {scope === "business" && business.modules.includes("publishing") && (
+                <WebsiteConnectionsSection
+                  businessName={business.name}
+                  canManage={canManage && !archived}
+                />
+              )}
+            </>
           )}
         </div>
       </div>
-    </>
+    </PageGate>
   );
 }
 
@@ -432,15 +509,6 @@ function FeaturesSection({
               disabled={!canManage || busyKey === m.key}
               onChange={(next) => void toggle(m.key, m.name, next)}
             />
-          </li>
-        ))}
-        {PLANNED.map((m) => (
-          <li key={m.key} className="feature feature--planned">
-            <span className="feature__text">
-              <span className="feature__name">{m.name}</span>
-              <span className="feature__desc">{m.description}</span>
-            </span>
-            <span className="tag">Not built yet</span>
           </li>
         ))}
       </ul>
@@ -901,17 +969,21 @@ export function PlatformPage() {
   }
 
   return (
-    <>
+    <PageGate ready={true}>
       <PageHeader title="Platform administration" />
       <div className="settings">
         <SettingsNav
           label="Platform sections"
           items={[
+            { id: "control-environments", label: "Environments" },
+            { id: "control-packages", label: "Packages" },
+            { id: "control-architecture", label: "Architecture" },
             { id: "organisations", label: "Organisations" },
             { id: "sample-data", label: "Sample data" },
           ]}
         />
         <div className="settings__body">
+          <PlatformControlPlane notify={notify} />
           <SettingsSection
             id="organisations"
             title="Create an organisation"
@@ -981,6 +1053,6 @@ export function PlatformPage() {
           </SettingsSection>
         </div>
       </div>
-    </>
+    </PageGate>
   );
 }

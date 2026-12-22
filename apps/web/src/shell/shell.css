@@ -6,10 +6,22 @@
   box-sizing: border-box;
 }
 
+html {
+  color-scheme: light;
+  background-color: var(--paper);
+  overflow-x: clip;
+  max-width: 100%;
+  overscroll-behavior-x: none;
+}
+
 html,
 body,
 #root {
   min-height: 100%;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 body {
@@ -18,7 +30,8 @@ body {
   font-size: var(--t-body);
   line-height: 1.6;
   color: var(--ink);
-  background-color: var(--paper);
+  /* html paints --paper on the root canvas so .ambient (z-index: -1) stays visible behind body. */
+  background-color: transparent;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -29,6 +42,8 @@ body {
   /* Sized to the large viewport so it does not shift while a mobile
      browser's toolbar shows and hides. */
   inset: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
   height: 100vh;
   height: 100lvh;
   z-index: -1;
@@ -89,6 +104,13 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .arc {
     transition: none;
+  }
+}
+
+@media (max-width: 767.98px) {
+  html,
+  body {
+    touch-action: pan-y pinch-zoom;
   }
 }
 

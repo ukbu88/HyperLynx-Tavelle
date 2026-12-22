@@ -10,4 +10,5 @@ export * from "./workspace";
 export * from "./intelligence";
 export * from "./publishing";
 export * from "./analytics";
+export * from "./ocp";
 export * from "./outreach";

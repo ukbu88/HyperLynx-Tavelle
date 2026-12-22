@@ -13,7 +13,7 @@ import {
 } from "../../middleware/tenant.js";
 import {
   enabledModulesByBusiness,
-  listBusinessesForOrg,
+  listAllowedBusinessesForUser,
 } from "../businesses/service.js";
 import { tenantCookieOpts } from "../../lib/cookies.js";
 import { getDb } from "../../lib/db.js";
@@ -35,7 +35,12 @@ orgRoutes.get("/me", async (c) => {
   const tenant = c.get("tenant");
 
   const orgBusinesses = tenant
-    ? await listBusinessesForOrg(db, tenant.orgId)
+    ? await listAllowedBusinessesForUser(
+        db,
+        tenant.orgId,
+        tenant.membershipId,
+        tenant.role,
+      )
     : [];
   const modulesByBusiness = tenant
     ? await enabledModulesByBusiness(db, tenant.orgId)
@@ -123,8 +128,13 @@ orgRoutes.post("/orgs/switch", async (c) => {
   const opts = tenantCookieOpts(c.env);
   setCookie(c, ACTIVE_ORG_COOKIE, parsed.data.orgId, opts);
 
-  // Reset business to first in the new org (middleware will align on next request).
-  const orgBusinesses = await listBusinessesForOrg(db, parsed.data.orgId);
+  // Reset business to first allowed in the new org (middleware will align on next request).
+  const orgBusinesses = await listAllowedBusinessesForUser(
+    db,
+    parsed.data.orgId,
+    membership.id,
+    membership.role,
+  );
   const first = orgBusinesses[0];
   if (first) {
     setCookie(c, ACTIVE_BUSINESS_COOKIE, first.id, opts);

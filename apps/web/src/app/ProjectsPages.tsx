@@ -19,7 +19,9 @@ import {
   updateProject,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { ProjectEndingSummary, ProjectFinishForm } from "./ProjectFinish";
+import { PageGate } from "./PageGate";
 import { formatDay, todayIso } from "../lib/dates";
 import { StageTrack } from "../components/StageTrack";
 import { LinkedPages } from "./PagesPages";
@@ -93,19 +95,29 @@ export { StageTrack };
 export function ProjectsPage() {
   const { activeBusiness, notify } = useWorkspace();
   const [params, setParams] = useSearchParams();
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(
+    () => getViewCache<Project[]>(activeBusiness.id, "projects") ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [panel, setPanel] = useState<PanelTarget | null>(null);
   const [page, setPage] = useState(1);
   const view: View = VIEWS.find((v) => v.key === params.get("show"))?.key ?? "active";
 
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listProjects();
-    if (res.ok) setProjects(res.data.projects);
-    else setError(res.error);
-  }, []);
+  const load = useCallback(
+    async (force = false) => {
+      setError(null);
+      const res = await fetchApiCached(activeBusiness.id, "projects", listProjects, {
+        force,
+        map: (d) => d.projects,
+      });
+      if (res.ok) {
+        setProjects(res.data.projects);
+        setViewCache(activeBusiness.id, "projects", res.data.projects);
+      } else setError(res.error);
+    },
+    [activeBusiness.id],
+  );
 
   useEffect(() => {
     void load();
@@ -140,7 +152,7 @@ export function ProjectsPage() {
   const current = Math.min(page, pageCount);
 
   return (
-    <>
+    <PageGate ready={projects !== null || error !== null}>
       <PageHeader
         title="Projects"
         actions={
@@ -290,10 +302,11 @@ export function ProjectsPage() {
         onChanged={async (message) => {
           setPanel(null);
           notify(message);
-          await load();
+          invalidateViewCache(activeBusiness.id, "overview:");
+          await load(true);
         }}
       />
-    </>
+    </PageGate>
   );
 }
 

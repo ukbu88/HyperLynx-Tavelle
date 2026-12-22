@@ -56,6 +56,8 @@ export type TenantContext = {
   actorUserId: string;
   actorKind: "staff";
   role: "owner" | "admin" | "member" | "viewer";
+  /** Verified active membership row ID for per-business allowlist checks. */
+  membershipId?: string;
   clientId?: string;
 };
 

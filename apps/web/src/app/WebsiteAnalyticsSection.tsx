@@ -1,10 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { disableAnalyticsKey, getAnalyticsKey, rotateAnalyticsKey } from "../lib/api";
+import {
+  disableAnalyticsKey,
+  disableOcpIngestKey,
+  getAnalyticsKey,
+  listOcpEnvironments,
+  rotateAnalyticsKey,
+  rotateOcpIngestKey,
+  type OcpEnvSummary,
+} from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { RegisterOcpEnvironmentForm } from "./PlatformControlPlane";
 
 /**
- * Per-business write-only browser analytics collector URL.
- * Intentionally separate from the private lead capture webhook token.
+ * Per-business write-only website observability settings:
+ * - HyperLynx OCP environments (write-only `ocp_pub_*` ingest keys)
+ * - Legacy single-event collector URL (backwards compatible)
  */
 export function WebsiteAnalyticsSection({
   businessId,
@@ -17,12 +27,18 @@ export function WebsiteAnalyticsSection({
 }) {
   const { notify } = useWorkspace();
   const [analyticsKey, setAnalyticsKey] = useState<string | null | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const [ocpEnvs, setOcpEnvs] = useState<OcpEnvSummary[]>([]);
+  const [freshKeys, setFreshKeys] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!canManage) return;
-    const res = await getAnalyticsKey(businessId);
-    if (res.ok) setAnalyticsKey(res.data.key);
+    const [legacyRes, envRes] = await Promise.all([
+      getAnalyticsKey(businessId),
+      listOcpEnvironments(),
+    ]);
+    if (legacyRes.ok) setAnalyticsKey(legacyRes.data.key);
+    if (envRes.ok) setOcpEnvs(envRes.data.environments);
   }, [businessId, canManage]);
 
   useEffect(() => {
@@ -35,83 +51,191 @@ export function WebsiteAnalyticsSection({
     ? `${window.location.origin}/api/collect/${analyticsKey}`
     : null;
 
-  async function onRotate() {
-    setBusy(true);
+  async function onRotateLegacy() {
+    setBusy("legacy");
     const res = await rotateAnalyticsKey(businessId);
-    setBusy(false);
+    setBusy(null);
     if (!res.ok) return notify(`Couldn’t update analytics key. ${res.error}`, "error");
     setAnalyticsKey(res.data.key);
-    notify(analyticsKey ? "Analytics key rotated" : "Website analytics enabled");
+    notify(analyticsKey ? "Legacy key rotated" : "Legacy analytics enabled");
   }
 
-  async function onDisable() {
-    setBusy(true);
+  async function onDisableLegacy() {
+    setBusy("legacy");
     const res = await disableAnalyticsKey(businessId);
-    setBusy(false);
+    setBusy(null);
     if (!res.ok) return notify(`Couldn’t disable analytics. ${res.error}`, "error");
     setAnalyticsKey(null);
-    notify("Website analytics disabled");
+    notify("Legacy analytics disabled");
+  }
+
+  async function onRotateOcp(envId: string) {
+    setBusy(envId);
+    const res = await rotateOcpIngestKey(envId);
+    setBusy(null);
+    if (!res.ok) return notify(`Couldn’t rotate ingest key. ${res.error}`, "error");
+    setOcpEnvs((prev) => prev.map((e) => (e.id === envId ? res.data.environment : e)));
+    setFreshKeys((prev) => ({ ...prev, [envId]: res.data.ingestKey }));
+    notify("OCP write-only ingest key rotated — copy it now");
+  }
+
+  async function onDisableOcp(envId: string) {
+    setBusy(envId);
+    const res = await disableOcpIngestKey(envId);
+    setBusy(null);
+    if (!res.ok) return notify(`Couldn’t disable ingest key. ${res.error}`, "error");
+    setOcpEnvs((prev) => prev.map((e) => (e.id === envId ? res.data.environment : e)));
+    setFreshKeys((prev) => {
+      const next = { ...prev };
+      delete next[envId];
+      return next;
+    });
+    notify("OCP ingest key disabled");
   }
 
   return (
     <section id="website-analytics" className="frame" aria-labelledby="website-analytics-settings-heading">
       <div className="frame__head">
         <h2 id="website-analytics-settings-heading" className="frame__title">
-          Website analytics
+          Website observability &amp; OCP
         </h2>
       </div>
       <div className="portal-home__block stack">
         <p className="field__hint">
-          Safe write-only collector URL for {businessName}’s public website tracker. Separate from
-          your private lead webhook token — no IP addresses or cookies are stored.
+          Connect {businessName}’s websites using write-only <code>ocp_pub_*</code> browser keys —
+          zero read or admin access, cookieless, and separate from your private lead webhook token.
         </p>
 
-        {collectorUrl ? (
-          <>
-            <div className="form__actions">
-              <input type="text" readOnly value={collectorUrl} aria-label="Website analytics collector URL" />
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(collectorUrl);
-                  notify("Analytics URL copied");
-                }}
-              >
-                Copy URL
-              </button>
-            </div>
-            <div className="form__actions">
-              <button
-                type="button"
-                className="btn btn--ghost btn--sm"
-                disabled={busy}
-                onClick={() => void onRotate()}
-              >
-                {busy ? "Working…" : "Rotate key"}
-              </button>
-              <button
-                type="button"
-                className="btn btn--danger-ghost btn--sm"
-                disabled={busy}
-                onClick={() => void onDisable()}
-              >
-                Disable
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="form__actions">
-            <button
-              type="button"
-              className="btn btn--primary btn--sm"
-              disabled={busy}
-              onClick={() => void onRotate()}
-            >
-              {busy ? "Enabling…" : "Generate analytics URL"}
-            </button>
+        {ocpEnvs.length > 0 && (
+          <div className="stack">
+            {ocpEnvs.map((env) => {
+              const fresh = freshKeys[env.id];
+              const ingestUrl = fresh
+                ? `${window.location.origin}/api/ocp/v1/events/${fresh}`
+                : null;
+              const isEnabled = Boolean(fresh || env.ingestEnabled);
+              return (
+                <div key={env.id} className="ocp-cap-item stack">
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                    <div>
+                      <strong>{env.name}</strong>{" "}
+                      <span className="pill">{env.environment}</span>{" "}
+                      <span className="pill">{env.healthStatus}</span>
+                    </div>
+                    <span className="field__hint" style={{ margin: 0 }}>
+                      Site key: <code>{env.siteKey}</code>
+                    </span>
+                  </div>
+                  {ingestUrl ? (
+                    <div className="form__actions">
+                      <input
+                        type="text"
+                        readOnly
+                        value={ingestUrl}
+                        aria-label={`${env.name} OCP ingest URL`}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(ingestUrl);
+                          notify("Ingest URL copied");
+                        }}
+                      >
+                        Copy ingest URL
+                      </button>
+                    </div>
+                  ) : env.ingestEnabled ? (
+                    <p className="field__hint" style={{ margin: 0 }}>
+                      Active write-only key: <code>{env.ingestKeyPrefix ?? "ocp_pub_…"}</code> — rotate to reveal a new URL.
+                    </p>
+                  ) : null}
+                  <div className="form__actions">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={busy === env.id}
+                      onClick={() => void onRotateOcp(env.id)}
+                    >
+                      {busy === env.id ? "Working…" : isEnabled ? "Rotate key" : "Generate ingest key"}
+                    </button>
+                    {isEnabled && (
+                      <button
+                        type="button"
+                        className="btn btn--danger-ghost btn--sm"
+                        disabled={busy === env.id}
+                        onClick={() => void onDisableOcp(env.id)}
+                      >
+                        Disable ingest
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
+
+        <div>
+          <h3 className="analytics-col__title" style={{ marginBottom: 8 }}>
+            Register website environment
+          </h3>
+          <RegisterOcpEnvironmentForm onCreated={() => void load()} />
+        </div>
+
+        <details style={{ marginTop: 8 }}>
+          <summary className="field__hint" style={{ cursor: "pointer" }}>
+            Legacy single-event collector URL (backwards compatibility)
+          </summary>
+          <div className="stack" style={{ marginTop: 10 }}>
+            {collectorUrl ? (
+              <>
+                <div className="form__actions">
+                  <input type="text" readOnly value={collectorUrl} aria-label="Website analytics collector URL" />
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(collectorUrl);
+                      notify("Analytics URL copied");
+                    }}
+                  >
+                    Copy URL
+                  </button>
+                </div>
+                <div className="form__actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    disabled={busy === "legacy"}
+                    onClick={() => void onRotateLegacy()}
+                  >
+                    {busy === "legacy" ? "Working…" : "Rotate key"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--danger-ghost btn--sm"
+                    disabled={busy === "legacy"}
+                    onClick={() => void onDisableLegacy()}
+                  >
+                    Disable
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="form__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  disabled={busy === "legacy"}
+                  onClick={() => void onRotateLegacy()}
+                >
+                  {busy === "legacy" ? "Enabling…" : "Generate legacy URL"}
+                </button>
+              </div>
+            )}
+          </div>
+        </details>
       </div>
     </section>
   );

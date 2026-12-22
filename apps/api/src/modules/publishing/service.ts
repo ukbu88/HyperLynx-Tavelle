@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import {
+  businesses,
   contentItems,
   publications,
   repairMedia,
@@ -11,8 +12,10 @@ import {
   CONNECTOR_PROTOCOL_VERSION,
   MAX_REPAIR_MEDIA_PER_RECORD,
   type CaptureSource,
+  type CaptureStatus,
   type ContentItem,
   type ContentLifecycleStatus,
+  type ContentType,
   type ContentUpdateInput,
   type DeviceCategory,
   type PrivacyFlag,
@@ -23,6 +26,9 @@ import {
   type RepairMediaRole,
   type RepairOutcome,
   type RepairRecord,
+  type RepairSourceSystem,
+  type RepairUpdateInput,
+  type ScheduleCadence,
   type SelectedMedia,
   type WebsiteConnection,
 } from "@tavelle/contracts";
@@ -83,9 +89,12 @@ export function serializeContent(row: ContentRow): ContentItem {
     businessId: row.businessId,
     repairRecordId: row.repairRecordId,
     status: row.status as ContentLifecycleStatus,
+    contentType: (row.contentType as ContentType) || "repair_case",
     slug: row.slug,
     title: row.title,
+    summary: row.summary ?? "",
     faultDescription: row.faultDescription,
+    diagnosisSummary: row.diagnosisSummary ?? "",
     workSummary: row.workSummary,
     outcomeSummary: row.outcomeSummary,
     deviceCategory: row.deviceCategory as DeviceCategory,
@@ -100,6 +109,8 @@ export function serializeContent(row: ContentRow): ContentItem {
     generatedAt: row.generatedAt?.toISOString() ?? null,
     approvedByUserId: row.approvedByUserId ?? null,
     approvedAt: row.approvedAt?.toISOString() ?? null,
+    scheduledFor: row.scheduledFor?.toISOString() ?? null,
+    scheduledConnectionId: row.scheduledConnectionId ?? null,
     rejectionReason: row.rejectionReason ?? null,
     version: row.version,
     createdAt: row.createdAt.toISOString(),
@@ -112,10 +123,12 @@ function summarizeContent(row: ContentRow): RepairContentSummary {
   return {
     id: row.id,
     status: row.status as ContentLifecycleStatus,
+    contentType: (row.contentType as ContentType) || "repair_case",
     title: row.title,
     version: row.version,
     privacyReviewed: Boolean(row.privacyReviewed),
     unresolvedFlagCount: flags.filter((f) => !f.resolved).length,
+    scheduledFor: row.scheduledFor?.toISOString() ?? null,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -135,13 +148,22 @@ export function serializeRepair(
     technicianUserId: row.technicianUserId ?? null,
     technicianName: row.technicianName,
     captureSource: row.captureSource as CaptureSource,
+    captureStatus: ((row.captureStatus as CaptureStatus) || "completed"),
+    sourceSystem: ((row.sourceSystem as RepairSourceSystem) || "tavelle"),
+    sourceReference: row.sourceReference ?? null,
+    clientId: row.clientId ?? null,
     deviceCategory: row.deviceCategory as DeviceCategory,
     manufacturer: row.manufacturer,
     model: row.model,
     reportedFault: row.reportedFault,
+    initialCondition: row.initialCondition ?? "",
+    diagnosedFault: row.diagnosedFault ?? "",
     diagnosisAndRepair: row.diagnosisAndRepair,
+    componentsInvolved: parseJson<string[]>(row.componentsInvolved, []),
+    testingValidation: row.testingValidation ?? "",
     repairOutcome: row.repairOutcome as RepairOutcome,
     technicianNotes: row.technicianNotes,
+    completedAt: row.completedAt?.toISOString() ?? null,
     submittedAt: row.submittedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -210,6 +232,7 @@ export async function createRepairRecord(
 ): Promise<RepairRow> {
   const id = newId();
   const now = new Date();
+  const captureStatus: CaptureStatus = input.captureStatus ?? "completed";
   await db.insert(repairRecords).values({
     id,
     orgId: tenant.orgId,
@@ -217,13 +240,22 @@ export async function createRepairRecord(
     technicianUserId: tenant.actorUserId,
     technicianName: actorName.trim() || "Technician",
     captureSource: input.captureSource,
+    captureStatus,
+    sourceSystem: input.sourceSystem ?? "tavelle",
+    sourceReference: input.sourceReference?.trim() || null,
+    clientId: input.clientId?.trim() || null,
     deviceCategory: input.deviceCategory,
     manufacturer: input.manufacturer,
     model: input.model,
     reportedFault: input.reportedFault,
-    diagnosisAndRepair: input.diagnosisAndRepair,
-    repairOutcome: input.repairOutcome,
+    initialCondition: input.initialCondition ?? "",
+    diagnosedFault: input.diagnosedFault ?? "",
+    diagnosisAndRepair: input.diagnosisAndRepair ?? "",
+    componentsInvolved: JSON.stringify(input.componentsInvolved ?? []),
+    testingValidation: input.testingValidation ?? "",
+    repairOutcome: input.repairOutcome ?? "repaired",
     technicianNotes: input.technicianNotes ?? "",
+    completedAt: captureStatus === "completed" ? now : null,
     submittedAt: now,
     createdAt: now,
     updatedAt: now,
@@ -234,6 +266,72 @@ export async function createRepairRecord(
     .where(eq(repairRecords.id, id))
     .get();
   return row!;
+}
+
+export async function updateRepairRecord(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  repairId: string,
+  patch: RepairUpdateInput,
+): Promise<
+  | { repair: RepairRow; justCompleted: boolean }
+  | { error: string; status: 400 | 404 }
+> {
+  const existing = await getRepairRecordRow(db, tenant, repairId);
+  if (!existing) return { error: "Repair record not found.", status: 404 };
+
+  const nextStatus: CaptureStatus =
+    patch.captureStatus ?? ((existing.captureStatus as CaptureStatus) || "completed");
+  const nextDiagnosisAndRepair =
+    patch.diagnosisAndRepair !== undefined
+      ? patch.diagnosisAndRepair
+      : existing.diagnosisAndRepair;
+
+  if (nextStatus === "completed" && nextDiagnosisAndRepair.trim().length === 0) {
+    return {
+      error: "Describe the diagnosis and repair performed before completing.",
+      status: 400,
+    };
+  }
+
+  const justCompleted =
+    existing.captureStatus !== "completed" && nextStatus === "completed";
+  const now = new Date();
+  await db
+    .update(repairRecords)
+    .set({
+      captureStatus: nextStatus,
+      sourceSystem: patch.sourceSystem ?? existing.sourceSystem,
+      sourceReference:
+        patch.sourceReference !== undefined
+          ? patch.sourceReference?.trim() || null
+          : existing.sourceReference,
+      clientId:
+        patch.clientId !== undefined
+          ? patch.clientId?.trim() || null
+          : existing.clientId,
+      deviceCategory: patch.deviceCategory ?? existing.deviceCategory,
+      manufacturer: patch.manufacturer ?? existing.manufacturer,
+      model: patch.model ?? existing.model,
+      reportedFault: patch.reportedFault ?? existing.reportedFault,
+      initialCondition: patch.initialCondition ?? existing.initialCondition,
+      diagnosedFault: patch.diagnosedFault ?? existing.diagnosedFault,
+      diagnosisAndRepair: nextDiagnosisAndRepair,
+      componentsInvolved:
+        patch.componentsInvolved !== undefined
+          ? JSON.stringify(patch.componentsInvolved)
+          : existing.componentsInvolved,
+      testingValidation: patch.testingValidation ?? existing.testingValidation,
+      repairOutcome: patch.repairOutcome ?? existing.repairOutcome,
+      technicianNotes: patch.technicianNotes ?? existing.technicianNotes,
+      completedAt:
+        nextStatus === "completed" ? existing.completedAt ?? now : null,
+      updatedAt: now,
+    })
+    .where(eq(repairRecords.id, existing.id));
+
+  const updated = (await getRepairRecordRow(db, tenant, existing.id))!;
+  return { repair: updated, justCompleted };
 }
 
 export async function getRepairRecordRow(
@@ -495,18 +593,25 @@ export async function generateContentForRepair(
   const repair = await getRepairRecordRow(db, tenant, repairId);
   if (!repair) return { error: "Repair record not found.", status: 404 };
 
-  const mediaRows = await db
-    .select()
-    .from(repairMedia)
-    .where(
-      and(
-        eq(repairMedia.orgId, tenant.orgId),
-        eq(repairMedia.businessId, tenant.businessId),
-        eq(repairMedia.repairRecordId, repair.id),
-      ),
-    )
-    .orderBy(asc(repairMedia.sortOrder), asc(repairMedia.createdAt))
-    .all();
+  const [mediaRows, biz] = await Promise.all([
+    db
+      .select()
+      .from(repairMedia)
+      .where(
+        and(
+          eq(repairMedia.orgId, tenant.orgId),
+          eq(repairMedia.businessId, tenant.businessId),
+          eq(repairMedia.repairRecordId, repair.id),
+        ),
+      )
+      .orderBy(asc(repairMedia.sortOrder), asc(repairMedia.createdAt))
+      .all(),
+    db
+      .select({ name: businesses.name })
+      .from(businesses)
+      .where(eq(businesses.id, tenant.businessId))
+      .get(),
+  ]);
 
   const generated = await generateRepairContentDraft(env, {
     id: repair.id,
@@ -514,9 +619,14 @@ export async function generateContentForRepair(
     manufacturer: repair.manufacturer,
     model: repair.model,
     reportedFault: repair.reportedFault,
+    initialCondition: repair.initialCondition ?? "",
+    diagnosedFault: repair.diagnosedFault ?? "",
     diagnosisAndRepair: repair.diagnosisAndRepair,
+    componentsInvolved: parseJson<string[]>(repair.componentsInvolved, []),
+    testingValidation: repair.testingValidation ?? "",
     repairOutcome: repair.repairOutcome as RepairOutcome,
     technicianNotes: repair.technicianNotes,
+    businessContext: biz ? { name: biz.name } : undefined,
     media: mediaRows.map((m) => ({
       id: m.id,
       role: m.role as RepairMediaRole,
@@ -546,9 +656,12 @@ export async function generateContentForRepair(
       .update(contentItems)
       .set({
         status: "draft",
+        contentType: "repair_case",
         slug: generated.slug,
         title: generated.title,
+        summary: generated.summary,
         faultDescription: generated.faultDescription,
+        diagnosisSummary: generated.diagnosisSummary,
         workSummary: generated.workSummary,
         outcomeSummary: generated.outcomeSummary,
         deviceCategory: generated.deviceCategory,
@@ -558,11 +671,13 @@ export async function generateContentForRepair(
         searchKeywords: JSON.stringify(generated.searchKeywords),
         selectedMedia: JSON.stringify(generated.selectedMedia),
         privacyFlags: JSON.stringify(generated.privacyFlags),
-        privacyReviewed: generated.privacyFlags.length === 0 ? false : false,
+        privacyReviewed: false,
         generatedByModel: generated.generatedByModel,
         generatedAt: now,
         approvedByUserId: null,
         approvedAt: null,
+        scheduledFor: null,
+        scheduledConnectionId: null,
         rejectionReason: null,
         version: existing.version + 1,
         updatedAt: now,
@@ -584,9 +699,12 @@ export async function generateContentForRepair(
     businessId: tenant.businessId,
     repairRecordId: repair.id,
     status: "draft",
+    contentType: "repair_case",
     slug: generated.slug,
     title: generated.title,
+    summary: generated.summary,
     faultDescription: generated.faultDescription,
+    diagnosisSummary: generated.diagnosisSummary,
     workSummary: generated.workSummary,
     outcomeSummary: generated.outcomeSummary,
     deviceCategory: generated.deviceCategory,
@@ -687,7 +805,9 @@ export async function updateContentItem(
     patch.privacyFlags ?? parseJson<PrivacyFlag[]>(existing.privacyFlags, []);
   const copyChanged =
     patch.title !== undefined ||
+    patch.summary !== undefined ||
     patch.faultDescription !== undefined ||
+    patch.diagnosisSummary !== undefined ||
     patch.workSummary !== undefined ||
     patch.outcomeSummary !== undefined ||
     patch.seoTitle !== undefined ||
@@ -699,7 +819,9 @@ export async function updateContentItem(
     const scan = scanAndRedactSensitiveInfo(
       {
         title: patch.title ?? existing.title,
+        summary: patch.summary ?? existing.summary,
         faultDescription: patch.faultDescription ?? existing.faultDescription,
+        diagnosisSummary: patch.diagnosisSummary ?? existing.diagnosisSummary,
         workSummary: patch.workSummary ?? existing.workSummary,
         outcomeSummary: patch.outcomeSummary ?? existing.outcomeSummary,
         seoTitle: patch.seoTitle ?? existing.seoTitle,
@@ -710,12 +832,15 @@ export async function updateContentItem(
     nextFlags = scan.flags;
   }
 
-  // Editing substantive copy on an approved/rejected item returns it to draft
+  // Editing substantive copy on an approved/scheduled/rejected item returns it to draft
   // so an approver signs off on the exact version that goes live.
-  const contentEdited = copyChanged || patch.slug !== undefined || patch.serviceCategories !== undefined;
+  const contentEdited =
+    copyChanged || patch.slug !== undefined || patch.serviceCategories !== undefined;
   const resetToDraft =
     contentEdited &&
-    (existing.status === "approved" || existing.status === "rejected");
+    (existing.status === "approved" ||
+      existing.status === "scheduled" ||
+      existing.status === "rejected");
 
   const nextSlug =
     patch.slug !== undefined
@@ -728,7 +853,9 @@ export async function updateContentItem(
     .set({
       slug: nextSlug,
       title: patch.title ?? existing.title,
+      summary: patch.summary ?? existing.summary,
       faultDescription: patch.faultDescription ?? existing.faultDescription,
+      diagnosisSummary: patch.diagnosisSummary ?? existing.diagnosisSummary,
       workSummary: patch.workSummary ?? existing.workSummary,
       outcomeSummary: patch.outcomeSummary ?? existing.outcomeSummary,
       deviceCategory: patch.deviceCategory ?? existing.deviceCategory,
@@ -753,6 +880,8 @@ export async function updateContentItem(
       status: resetToDraft ? "draft" : existing.status,
       approvedByUserId: resetToDraft ? null : existing.approvedByUserId,
       approvedAt: resetToDraft ? null : existing.approvedAt,
+      scheduledFor: resetToDraft ? null : existing.scheduledFor,
+      scheduledConnectionId: resetToDraft ? null : existing.scheduledConnectionId,
       rejectionReason: resetToDraft ? null : existing.rejectionReason,
       version: contentEdited ? existing.version + 1 : existing.version,
       updatedAt: now,
@@ -816,12 +945,226 @@ export async function rejectContentItem(
       status: "rejected",
       approvedByUserId: null,
       approvedAt: null,
+      scheduledFor: null,
+      scheduledConnectionId: null,
       rejectionReason: reason.trim(),
       updatedAt: now,
     })
     .where(eq(contentItems.id, existing.id));
 
   return { content: (await getContentItemRow(db, tenant, existing.id))! };
+}
+
+/* ——— Scheduling & batch review ——— */
+
+const AEST_OFFSET_MS = 10 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Computes natural morning release slots (09:30 AEST / UTC+10) for batch-scheduled
+ * repair cases so a week's bench work trickles out steadily instead of all at once.
+ */
+export function computeNaturalScheduleSlots(
+  count: number,
+  cadence: ScheduleCadence,
+  startFrom: Date = new Date(),
+): Date[] {
+  if (count <= 0) return [];
+  const slots: Date[] = [];
+
+  // Start at 09:30 AEST on the reference day (shifted to next day if already past).
+  const aestNow = new Date(startFrom.getTime() + AEST_OFFSET_MS);
+  const cursor = new Date(
+    Date.UTC(
+      aestNow.getUTCFullYear(),
+      aestNow.getUTCMonth(),
+      aestNow.getUTCDate(),
+      9,
+      30,
+      0,
+      0,
+    ),
+  );
+  if (cursor.getTime() <= aestNow.getTime() + 60_000) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  const pushCurrent = () => {
+    slots.push(new Date(cursor.getTime() - AEST_OFFSET_MS));
+  };
+
+  if (cadence === "weekends") {
+    while (slots.length < count) {
+      const dow = cursor.getUTCDay();
+      if (dow === 0 || dow === 6) {
+        pushCurrent();
+      }
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return slots;
+  }
+
+  if (cadence === "spread_week") {
+    // Mon (1), Wed (3), Fri (5), Sun (0) release cadence.
+    const allowed = new Set([0, 1, 3, 5]);
+    while (slots.length < count) {
+      if (allowed.has(cursor.getUTCDay())) {
+        pushCurrent();
+      }
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return slots;
+  }
+
+  const stepDays = cadence === "every_2_days" ? 2 : 1;
+  for (let i = 0; i < count; i++) {
+    slots.push(new Date(cursor.getTime() - AEST_OFFSET_MS + i * stepDays * DAY_MS));
+  }
+  return slots;
+}
+
+export async function scheduleContentItem(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  contentId: string,
+  input: { websiteConnectionId: string; scheduledFor: string },
+): Promise<{ content: ContentRow } | { error: string; status: 400 | 404 }> {
+  const existing = await getContentItemRow(db, tenant, contentId);
+  if (!existing) return { error: "Content draft not found.", status: 404 };
+  if (existing.status !== "approved" && existing.status !== "scheduled") {
+    return { error: "Approve the draft before scheduling publication.", status: 400 };
+  }
+
+  const conn = await getWebsiteConnectionRow(db, tenant, input.websiteConnectionId);
+  if (!conn) return { error: "Website connection not found.", status: 404 };
+  if (conn.status !== "active") {
+    return { error: "That website connection has been revoked.", status: 400 };
+  }
+
+  const whenMs = Date.parse(input.scheduledFor);
+  if (Number.isNaN(whenMs)) {
+    return { error: "Enter a valid publish date and time.", status: 400 };
+  }
+  const scheduledDate = new Date(whenMs);
+  const now = new Date();
+
+  await db
+    .update(contentItems)
+    .set({
+      status: "scheduled",
+      scheduledFor: scheduledDate,
+      scheduledConnectionId: conn.id,
+      updatedAt: now,
+    })
+    .where(eq(contentItems.id, existing.id));
+
+  return { content: (await getContentItemRow(db, tenant, existing.id))! };
+}
+
+export async function unscheduleContentItem(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  contentId: string,
+): Promise<{ content: ContentRow } | { error: string; status: 400 | 404 }> {
+  const existing = await getContentItemRow(db, tenant, contentId);
+  if (!existing) return { error: "Content draft not found.", status: 404 };
+  if (existing.status !== "scheduled") {
+    return { error: "Only scheduled items can be unscheduled.", status: 400 };
+  }
+  await db
+    .update(contentItems)
+    .set({
+      status: "approved",
+      scheduledFor: null,
+      scheduledConnectionId: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(contentItems.id, existing.id));
+  return { content: (await getContentItemRow(db, tenant, existing.id))! };
+}
+
+export async function batchApproveContentItems(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  contentItemIds: string[],
+): Promise<{
+  approved: ContentRow[];
+  skipped: Array<{ id: string; reason: string }>;
+}> {
+  const approved: ContentRow[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+  const unique = [...new Set(contentItemIds)];
+
+  for (const id of unique) {
+    const res = await approveContentItem(db, tenant, id);
+    if ("error" in res) {
+      skipped.push({ id, reason: res.error });
+    } else {
+      approved.push(res.content);
+    }
+  }
+  return { approved, skipped };
+}
+
+export async function batchScheduleContentItems(
+  db: TavelleDb,
+  tenant: BusinessTenantContext,
+  input: {
+    contentItemIds: string[];
+    websiteConnectionId: string;
+    cadence: ScheduleCadence;
+    startFrom?: string;
+  },
+): Promise<
+  | { scheduled: ContentRow[]; skipped: Array<{ id: string; reason: string }> }
+  | { error: string; status: 400 | 404 }
+> {
+  const conn = await getWebsiteConnectionRow(db, tenant, input.websiteConnectionId);
+  if (!conn) return { error: "Website connection not found.", status: 404 };
+  if (conn.status !== "active") {
+    return { error: "That website connection has been revoked.", status: 400 };
+  }
+
+  const startMs = input.startFrom ? Date.parse(input.startFrom) : Number.NaN;
+  const startDate = Number.isNaN(startMs) ? new Date() : new Date(startMs);
+  const unique = [...new Set(input.contentItemIds)];
+
+  const eligible: ContentRow[] = [];
+  const skipped: Array<{ id: string; reason: string }> = [];
+
+  for (const id of unique) {
+    const row = await getContentItemRow(db, tenant, id);
+    if (!row) {
+      skipped.push({ id, reason: "Draft not found." });
+      continue;
+    }
+    if (row.status !== "approved" && row.status !== "scheduled") {
+      skipped.push({ id, reason: "Approve this draft before scheduling." });
+      continue;
+    }
+    eligible.push(row);
+  }
+
+  const slots = computeNaturalScheduleSlots(eligible.length, input.cadence, startDate);
+  const scheduled: ContentRow[] = [];
+  const now = new Date();
+
+  for (let i = 0; i < eligible.length; i++) {
+    const row = eligible[i]!;
+    const slot = slots[i]!;
+    await db
+      .update(contentItems)
+      .set({
+        status: "scheduled",
+        scheduledFor: slot,
+        scheduledConnectionId: conn.id,
+        updatedAt: now,
+      })
+      .where(eq(contentItems.id, row.id));
+    scheduled.push((await getContentItemRow(db, tenant, row.id))!);
+  }
+
+  return { scheduled, skipped };
 }
 
 /* ——— Website connections ——— */

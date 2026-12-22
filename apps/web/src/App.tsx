@@ -21,35 +21,60 @@ const PublicAgreementPage = lazyNamed(() => import("./pages/PublicAgreementPage"
 const PortalPage = lazyNamed(() => import("./app/PortalPages"), "PortalPage");
 const PortalAcceptPage = lazyNamed(() => import("./app/PortalPages"), "PortalAcceptPage");
 
-const OverviewPage = lazyNamed(() => import("./app/OverviewPage"), "OverviewPage");
-const CustomersPage = lazyNamed(() => import("./app/CustomersPage"), "CustomersPage");
-const CustomerDetailPage = lazyNamed(() => import("./app/CustomerDetailPage"), "CustomerDetailPage");
-const PipelinePage = lazyNamed(() => import("./app/SalesPages"), "PipelinePage");
+const loadOverview = () => import("./app/OverviewPage");
+const loadCustomers = () => import("./app/CustomersPage");
+const loadCustomerDetail = () => import("./app/CustomerDetailPage");
+const loadSales = () => import("./app/SalesPages");
+const loadTasks = () => import("./app/TasksPages");
+const loadCalendar = () => import("./app/CalendarPages");
+const loadPublishing = () => import("./app/PublishingPages");
+const loadRepairCapture = () => import("./pages/RepairCapturePage");
+const loadWebsite = () => import("./app/WebsiteObservabilityPage");
+const loadSettings = () => import("./app/SettingsPage");
+
+let workspacePreloaded = false;
+
+/** Warm primary workspace chunks on idle so dock navigation feels instantaneous. */
+export function preloadWorkspaceRoutes() {
+  if (workspacePreloaded) return;
+  workspacePreloaded = true;
+  void Promise.allSettled([
+    loadOverview(),
+    loadCustomers(),
+    loadCustomerDetail(),
+    loadPublishing(),
+    loadRepairCapture(),
+    loadTasks(),
+    loadCalendar(),
+    loadSales(),
+    loadSettings(),
+  ]);
+}
+
+const OverviewPage = lazyNamed(loadOverview, "OverviewPage");
+const CustomersPage = lazyNamed(loadCustomers, "CustomersPage");
+const CustomerDetailPage = lazyNamed(loadCustomerDetail, "CustomerDetailPage");
+const PipelinePage = lazyNamed(loadSales, "PipelinePage");
 const ProjectsPage = lazyNamed(() => import("./app/ProjectsPages"), "ProjectsPage");
-const TasksPage = lazyNamed(() => import("./app/TasksPages"), "TasksPage");
-const CalendarPage = lazyNamed(() => import("./app/CalendarPages"), "CalendarPage");
+const TasksPage = lazyNamed(loadTasks, "TasksPage");
+const CalendarPage = lazyNamed(loadCalendar, "CalendarPage");
 const PagesPage = lazyNamed(() => import("./app/PagesPages"), "PagesPage");
 const PageEditor = lazy(() => import("./app/PageEditor"));
 const DocumentsPage = lazyNamed(() => import("./app/DocumentsPages"), "DocumentsPage");
 const FinancePage = lazyNamed(() => import("./app/FinancePages"), "FinancePage");
-const PublishingPage = lazyNamed(() => import("./app/PublishingPages"), "PublishingPage");
-const RepairCapturePage = lazyNamed(() => import("./pages/RepairCapturePage"), "RepairCapturePage");
-const SettingsPage = lazyNamed(() => import("./app/SettingsPage"), "SettingsPage");
-const OrgBusinessPage = lazyNamed(() => import("./app/SettingsPage"), "OrgBusinessPage");
-const PlatformPage = lazyNamed(() => import("./app/SettingsPage"), "PlatformPage");
+const PublishingPage = lazyNamed(loadPublishing, "PublishingPage");
+const WebsiteObservabilityPage = lazyNamed(loadWebsite, "WebsiteObservabilityPage");
+const RepairCapturePage = lazyNamed(loadRepairCapture, "RepairCapturePage");
+const SettingsPage = lazyNamed(loadSettings, "SettingsPage");
+const OrgBusinessPage = lazyNamed(loadSettings, "OrgBusinessPage");
+const PlatformPage = lazyNamed(loadSettings, "PlatformPage");
 const OrgOverviewPage = lazyNamed(() => import("./app/OrgPages"), "OrgOverviewPage");
 const OrgBusinessesPage = lazyNamed(() => import("./app/OrgPages"), "OrgBusinessesPage");
 const OrgPeoplePage = lazyNamed(() => import("./app/OrgPages"), "OrgPeoplePage");
 
 function RouteLoad({ full = false }: { full?: boolean }) {
   if (full) return <Splash>Loading…</Splash>;
-  return (
-    <div className="frame">
-      <div className="frame__state">
-        <span className="skeleton" style={{ width: "42%" }} />
-      </div>
-    </div>
-  );
+  return <div className="route-load" aria-hidden="true" />;
 }
 
 export function App() {
@@ -95,15 +120,6 @@ export function App() {
             </Suspense>
           }
         />
-        {/* Dedicated mobile-first repair capture route (bookmarkable / Add to Home Screen) */}
-        <Route
-          path="/capture"
-          element={
-            <Suspense fallback={<RouteLoad full />}>
-              <RepairCapturePage />
-            </Suspense>
-          }
-        />
         <Route path="/app" element={<AppLayout />}>
           {/* Organisation management */}
           <Route path="org" element={<Suspense fallback={<RouteLoad />}><OrgOverviewPage /></Suspense>} />
@@ -118,6 +134,7 @@ export function App() {
             <Route element={<ModuleGate module="crm" name="Customers" />}>
               <Route path="customers" element={<Suspense fallback={<RouteLoad />}><CustomersPage /></Suspense>} />
               <Route path="customers/:id" element={<Suspense fallback={<RouteLoad />}><CustomerDetailPage /></Suspense>} />
+              <Route path="website" element={<Suspense fallback={<RouteLoad />}><WebsiteObservabilityPage /></Suspense>} />
               <Route element={<ModuleGate module="sales" name="Sales pipeline" />}>
                 <Route path="pipeline" element={<Suspense fallback={<RouteLoad />}><PipelinePage /></Suspense>} />
               </Route>
@@ -154,6 +171,13 @@ export function App() {
             <Route path="settings" element={<Suspense fallback={<RouteLoad />}><SettingsPage /></Suspense>} />
           </Route>
           <Route path="*" element={<Navigate to="/app" replace />} />
+        </Route>
+        <Route path="/capture" element={<AppLayout />}>
+          <Route element={<BusinessGate />}>
+            <Route element={<ModuleGate module="publishing" name="Content" />}>
+              <Route index element={<Suspense fallback={<RouteLoad />}><RepairCapturePage /></Suspense>} />
+            </Route>
+          </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

@@ -108,10 +108,7 @@ export function WebsiteConnectionsSection({
       </div>
 
       <div className="portal-home__block stack">
-        <p className="field__hint">
-          Register external websites that receive approved repairs for {businessName} via the signed
-          Tavelle Connector protocol (<code>2026-01</code>).
-        </p>
+        <p className="field__hint">Websites that receive published content.</p>
 
         {revealedSecret && (
           <div className="callout callout--warn stack">
@@ -149,7 +146,7 @@ export function WebsiteConnectionsSection({
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="CheapGeek Live Site"
+                  placeholder="Your live website"
                   required
                 />
               </Field>
@@ -165,16 +162,16 @@ export function WebsiteConnectionsSection({
             </div>
             <div className="form__actions">
               <button type="submit" className="btn btn--primary btn--sm" disabled={busy}>
-                <Icon name="globe" /> Create connection
+                <Icon name="globe" /> Connect website
               </button>
               {mockAvailable && (
                 <button
                   type="button"
-                  className="btn btn--ghost btn--sm"
+                  className="link-btn link-btn--sm"
                   disabled={busy}
                   onClick={() => void onConnectMock()}
                 >
-                  Connect local mock website
+                  Add local test site
                 </button>
               )}
             </div>
@@ -186,11 +183,11 @@ export function WebsiteConnectionsSection({
         <div className="frame__state">Loading connections…</div>
       ) : connections.length === 0 ? (
         <div className="frame__state">
-          <p className="field__hint">No website connections registered yet.</p>
+          <p className="field__hint">No websites connected.</p>
         </div>
       ) : (
         <div className="frame__scroll">
-          <table className="table">
+          <table className="table table--cards">
             <thead>
               <tr>
                 <th scope="col">Website</th>
@@ -204,9 +201,6 @@ export function WebsiteConnectionsSection({
                   <td>
                     <strong>{c.name}</strong>
                     <div className="table__sub pub-cell-clip">{c.endpointUrl}</div>
-                    <div className="table__sub">
-                      Key <code>{c.credentialPrefix}…</code> · v{c.protocolVersion}
-                    </div>
                     {c.lastError && <div className="table__sub pub-err">{c.lastError}</div>}
                   </td>
                   <td>

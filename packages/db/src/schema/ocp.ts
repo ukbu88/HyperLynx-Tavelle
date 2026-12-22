@@ -1,0 +1,403 @@
+import { sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+import { organisations } from "./orgs.js";
+import { businesses } from "./businesses.js";
+import { clients } from "./crm.js";
+import { opportunities } from "./sales.js";
+import { repairRecords, websiteConnections } from "./publishing.js";
+
+/**
+ * Registry of reusable HyperLynx OCP & TAP packages, versions, and compatibility.
+ */
+export const ocpPackages = sqliteTable(
+  "ocp_packages",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    platform: text("platform").notNull().default("ocp"), // "ocp" | "tap"
+    version: text("version").notNull(),
+    protocolVersion: text("protocol_version").notNull(),
+    description: text("description").notNull(),
+    capabilitiesJson: text("capabilities_json").notNull().default("[]"),
+    compatibilityJson: text("compatibility_json").notNull().default("{}"),
+    docsPath: text("docs_path"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [uniqueIndex("ocp_packages_name_uidx").on(table.name)],
+);
+
+/**
+ * First-class registered environments (websites, web apps, services, edge nodes)
+ * across OCP and future TAP platforms. Strictly scoped to (orgId, businessId).
+ */
+export const ocpEnvironments = sqliteTable(
+  "ocp_environments",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    appId: text("app_id").notNull(),
+    name: text("name").notNull(),
+    kind: text("kind").notNull().default("website"), // website | web_app | service | edge
+    platform: text("platform").notNull().default("ocp"), // ocp | tap
+    environment: text("environment").notNull().default("production"), // development | staging | production
+    origin: text("origin").notNull(),
+    siteKey: text("site_key").notNull(),
+    /** Write-only public telemetry ingestion key (ocp_pub_*). Zero read/admin access. */
+    ingestKey: text("ingest_key"),
+    connectionId: text("connection_id").references(() => websiteConnections.id, {
+      onDelete: "set null",
+    }),
+    appVersion: text("app_version").notNull().default("0.1.0"),
+    sdkVersion: text("sdk_version").notNull().default("0.1.0"),
+    protocolVersion: text("protocol_version").notNull().default("2026-03"),
+    capabilitiesJson: text("capabilities_json").notNull().default("[]"),
+    privacyConfigJson: text("privacy_config_json").notNull().default("{}"),
+    manifestJson: text("manifest_json"),
+    retentionDays: integer("retention_days").notNull().default(30),
+    status: text("status").notNull().default("active"), // active | disabled
+    healthStatus: text("health_status").notNull().default("pending"), // pending | healthy | degraded | offline
+    lastHandshakeAt: integer("last_handshake_at", { mode: "timestamp_ms" }),
+    lastEventAt: integer("last_event_at", { mode: "timestamp_ms" }),
+    lastError: text("last_error"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_environments_site_key_uidx").on(table.siteKey),
+    uniqueIndex("ocp_environments_ingest_key_uidx").on(table.ingestKey),
+    uniqueIndex("ocp_environments_biz_app_env_uidx").on(
+      table.orgId,
+      table.businessId,
+      table.appId,
+      table.environment,
+    ),
+    index("ocp_environments_org_biz_idx").on(table.orgId, table.businessId),
+  ],
+);
+
+/**
+ * Pseudonymous per-environment visitor sessions (no cross-site tracking).
+ */
+export const ocpSessions = sqliteTable(
+  "ocp_sessions",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    sessionKey: text("session_key").notNull(),
+    entryPath: text("entry_path").notNull(),
+    exitPath: text("exit_path").notNull(),
+    pageCount: integer("page_count").notNull().default(0),
+    pageSequenceJson: text("page_sequence_json").notNull().default("[]"),
+    referrerHost: text("referrer_host").notNull().default("direct"),
+    sourceChannel: text("source_channel").notNull().default("direct"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    browserFamily: text("browser_family"),
+    viewportBucket: text("viewport_bucket").notNull().default("md"),
+    maxScrollPct: integer("max_scroll_pct").notNull().default(0),
+    lastSectionId: text("last_section_id"),
+    intentCount: integer("intent_count").notNull().default(0),
+    converted: integer("converted", { mode: "boolean" }).notNull().default(false),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_sessions_env_key_uidx").on(table.environmentId, table.sessionKey),
+    index("ocp_sessions_biz_started_idx").on(
+      table.orgId,
+      table.businessId,
+      table.environmentId,
+      table.startedAt,
+    ),
+  ],
+);
+
+/**
+ * Short-TTL hot raw event buffer for idempotent deduplication.
+ * Pruned automatically by Cron according to each environment's retentionDays.
+ */
+export const ocpEventsRaw = sqliteTable(
+  "ocp_events_raw",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    eventId: text("event_id").notNull(),
+    sessionKey: text("session_key").notNull(),
+    eventType: text("event_type").notNull(),
+    path: text("path").notNull(),
+    payloadJson: text("payload_json").notNull(),
+    occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_events_raw_env_evt_uidx").on(table.environmentId, table.eventId),
+    index("ocp_events_raw_env_recv_idx").on(table.environmentId, table.receivedAt),
+  ],
+);
+
+/**
+ * Compact daily page rollups — fast queries without scanning raw event logs.
+ */
+export const ocpDailyPageMetrics = sqliteTable(
+  "ocp_daily_page_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(), // YYYY-MM-DD
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    sourceChannel: text("source_channel").notNull().default("direct"),
+    pageviews: integer("pageviews").notNull().default(0),
+    sessions: integer("sessions").notNull().default(0),
+    entries: integer("entries").notNull().default(0),
+    exits: integer("exits").notNull().default(0),
+    scroll25: integer("scroll_25").notNull().default(0),
+    scroll50: integer("scroll_50").notNull().default(0),
+    scroll75: integer("scroll_75").notNull().default(0),
+    scroll100: integer("scroll_100").notNull().default(0),
+    maxScrollSum: integer("max_scroll_sum").notNull().default(0),
+    callClicks: integer("call_clicks").notNull().default(0),
+    whatsappClicks: integer("whatsapp_clicks").notNull().default(0),
+    bookingClicks: integer("booking_clicks").notNull().default(0),
+    formStarts: integer("form_starts").notNull().default(0),
+    enquiries: integer("enquiries").notNull().default(0),
+    bookings: integer("bookings").notNull().default(0),
+    lcpSumMs: integer("lcp_sum_ms").notNull().default(0),
+    lcpCount: integer("lcp_count").notNull().default(0),
+    inpSumMs: integer("inp_sum_ms").notNull().default(0),
+    inpCount: integer("inp_count").notNull().default(0),
+    clsSumMilli: integer("cls_sum_milli").notNull().default(0),
+    clsCount: integer("cls_count").notNull().default(0),
+    jsErrors: integer("js_errors").notNull().default(0),
+    failedRequests: integer("failed_requests").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_page_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.path,
+      table.deviceCategory,
+      table.sourceChannel,
+    ),
+    index("ocp_daily_page_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily section-level engagement rollups (active viewing time + exits + CTA clicks).
+ */
+export const ocpDailySectionMetrics = sqliteTable(
+  "ocp_daily_section_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    path: text("path").notNull(),
+    sectionId: text("section_id").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    impressions: integer("impressions").notNull().default(0),
+    activeViewMsSum: integer("active_view_ms_sum").notNull().default(0),
+    exitsAfter: integer("exits_after").notNull().default(0),
+    ctaClicks: integer("cta_clicks").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_section_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.path,
+      table.sectionId,
+      table.deviceCategory,
+    ),
+  ],
+);
+
+/**
+ * Monthly aggregated click heatmap grid buckets (50x100 normalised grid).
+ */
+export const ocpHeatmapBuckets = sqliteTable(
+  "ocp_heatmap_buckets",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    month: text("month").notNull(), // YYYY-MM
+    path: text("path").notNull(),
+    pageVersion: text("page_version").notNull().default("v1"),
+    viewportBucket: text("viewport_bucket").notNull().default("md"),
+    sectionId: text("section_id").notNull().default(""),
+    semanticTarget: text("semantic_target").notNull().default(""),
+    gridX: integer("grid_x").notNull(),
+    gridY: integer("grid_y").notNull(),
+    clicks: integer("clicks").notNull().default(0),
+    frustrationClicks: integer("frustration_clicks").notNull().default(0),
+    nonInteractiveClicks: integer("non_interactive_clicks").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_heatmap_buckets_uidx").on(
+      table.environmentId,
+      table.month,
+      table.path,
+      table.pageVersion,
+      table.viewportBucket,
+      table.sectionId,
+      table.semanticTarget,
+      table.gridX,
+      table.gridY,
+    ),
+  ],
+);
+
+/**
+ * Explicit attribution links connecting website sessions and touched content slugs
+ * to real CRM leads, pipeline jobs, and repair records (zero fingerprinting).
+ */
+export const ocpLeadAttributions = sqliteTable(
+  "ocp_lead_attributions",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id").references(() => ocpEnvironments.id, {
+      onDelete: "set null",
+    }),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    opportunityId: text("opportunity_id").references(() => opportunities.id, {
+      onDelete: "set null",
+    }),
+    repairRecordId: text("repair_record_id").references(() => repairRecords.id, {
+      onDelete: "set null",
+    }),
+    externalReference: text("external_reference"),
+    sessionKey: text("session_key"),
+    entryPath: text("entry_path"),
+    conversionPath: text("conversion_path"),
+    referrerHost: text("referrer_host").notNull().default("direct"),
+    sourceChannel: text("source_channel").notNull().default("direct"),
+    utmSource: text("utm_source"),
+    utmMedium: text("utm_medium"),
+    utmCampaign: text("utm_campaign"),
+    touchedContentSlugsJson: text("touched_content_slugs_json").notNull().default("[]"),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_lead_attr_biz_client_idx").on(table.orgId, table.businessId, table.clientId),
+    index("ocp_lead_attr_biz_session_idx").on(table.orgId, table.businessId, table.sessionKey),
+  ],
+);
+
+/**
+ * Daily rollups of AI agent & crawler requests (live user fetchers, search crawlers,
+ * training crawlers, and browser agents). Strictly separate from human sessions/pageviews.
+ */
+export const ocpDailyAiAgentMetrics = sqliteTable(
+  "ocp_daily_ai_agent_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(), // YYYY-MM-DD
+    path: text("path").notNull(),
+    agentName: text("agent_name").notNull(),
+    agentOperator: text("agent_operator").notNull(),
+    agentClass: text("agent_class").notNull(),
+    detectionMethod: text("detection_method").notNull(),
+    confidence: text("confidence").notNull(),
+    hits: integer("hits").notNull().default(0),
+    jsHits: integer("js_hits").notNull().default(0),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_ai_agent_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.path,
+      table.agentName,
+      table.agentClass,
+      table.detectionMethod,
+    ),
+    index("ocp_daily_ai_agent_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);

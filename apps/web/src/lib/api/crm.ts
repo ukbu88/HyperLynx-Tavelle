@@ -12,7 +12,11 @@ export function listCustomers() {
   return api<{ op: string; customers: Customer[] }>("/api/customers");
 }
 
-export function createCustomer(input: { name: string; status?: string }) {
+export function createCustomer(input: {
+  name: string;
+  status?: string;
+  customerType?: "company" | "individual";
+}) {
   return api<{ op: string; customer: Customer }>("/api/customers", {
     method: "POST",
     body: JSON.stringify(input),

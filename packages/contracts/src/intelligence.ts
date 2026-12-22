@@ -10,6 +10,23 @@ export const IntelligenceOps = {
   listSessions: "intelligence.sessions.list",
   getSession: "intelligence.sessions.get",
   deleteSession: "intelligence.sessions.delete",
+  listMemories: "intelligence.memories.list",
+  createMemory: "intelligence.memories.create",
+  updateMemory: "intelligence.memories.update",
+  deleteMemory: "intelligence.memories.delete",
+  listProposals: "intelligence.proposals.list",
+  approveProposal: "intelligence.proposals.approve",
+  dismissProposal: "intelligence.proposals.dismiss",
+  listReminders: "intelligence.reminders.list",
+  createReminder: "intelligence.reminders.create",
+  updateReminder: "intelligence.reminders.update",
+  deleteReminder: "intelligence.reminders.delete",
+  listNotifications: "notifications.list",
+  markNotificationRead: "notifications.read",
+  markAllNotificationsRead: "notifications.readAll",
+  getNotificationPrefs: "notifications.prefs.get",
+  updateNotificationPrefs: "notifications.prefs.update",
+  checkNotificationsNow: "notifications.checkNow",
 } as const;
 
 export const UiContextSnapshotSchema = z.object({
@@ -35,6 +52,10 @@ export const IntelligenceCitationKindSchema = z.enum([
   "invoice",
   "message",
   "document",
+  "repair",
+  "content",
+  "outreach",
+  "reminder",
 ]);
 export type IntelligenceCitationKind = z.infer<typeof IntelligenceCitationKindSchema>;
 
@@ -65,6 +86,159 @@ export const IntelligenceDraftKindSchema = z.enum([
   "client_message",
 ]);
 export type IntelligenceDraftKind = z.infer<typeof IntelligenceDraftKindSchema>;
+
+export const AgentMemoryCategorySchema = z.enum([
+  "preference",
+  "fact",
+  "workflow",
+  "goal",
+  "style",
+]);
+export type AgentMemoryCategory = z.infer<typeof AgentMemoryCategorySchema>;
+
+export const AgentMemorySchema = z.object({
+  id: z.string(),
+  orgId: z.string(),
+  userId: z.string(),
+  businessId: z.string().nullable(),
+  category: AgentMemoryCategorySchema,
+  content: z.string(),
+  pinned: z.boolean(),
+  source: z.enum(["agent", "user"]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type AgentMemory = z.infer<typeof AgentMemorySchema>;
+
+export const AgentMemoryCreateInputSchema = z.object({
+  content: z.string().trim().min(1, "Enter what should be remembered.").max(400),
+  category: AgentMemoryCategorySchema.default("preference"),
+  scope: z.enum(["business", "personal"]).default("business"),
+  pinned: z.boolean().optional(),
+});
+export type AgentMemoryCreateInput = z.infer<typeof AgentMemoryCreateInputSchema>;
+
+export const AgentMemoryUpdateInputSchema = z.object({
+  content: z.string().trim().min(1).max(400).optional(),
+  category: AgentMemoryCategorySchema.optional(),
+  pinned: z.boolean().optional(),
+});
+export type AgentMemoryUpdateInput = z.infer<typeof AgentMemoryUpdateInputSchema>;
+
+export const AgentActionKindSchema = z.enum([
+  "create_task",
+  "set_reminder",
+  "log_customer_note",
+  "send_outreach",
+  "move_deal_stage",
+  "approve_content",
+  "schedule_content",
+  "create_calendar_event",
+]);
+export type AgentActionKind = z.infer<typeof AgentActionKindSchema>;
+
+export const AgentProposalStatusSchema = z.enum([
+  "pending",
+  "executed",
+  "dismissed",
+  "failed",
+  "expired",
+]);
+export type AgentProposalStatus = z.infer<typeof AgentProposalStatusSchema>;
+
+export const AgentActionProposalSchema = z.object({
+  id: z.string(),
+  actionKind: AgentActionKindSchema,
+  title: z.string(),
+  summary: z.string(),
+  payload: z.record(z.string(), z.unknown()),
+  status: AgentProposalStatusSchema,
+  resultSummary: z.string().nullable(),
+  resultHref: z.string().nullable(),
+  errorMessage: z.string().nullable(),
+  createdAt: z.string(),
+  resolvedAt: z.string().nullable(),
+});
+export type AgentActionProposal = z.infer<typeof AgentActionProposalSchema>;
+
+export const AgentReminderStatusSchema = z.enum([
+  "pending",
+  "notified",
+  "done",
+  "dismissed",
+]);
+export type AgentReminderStatus = z.infer<typeof AgentReminderStatusSchema>;
+
+export const AgentReminderSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  notes: z.string().nullable(),
+  dueAt: z.string(),
+  status: AgentReminderStatusSchema,
+  entityKind: z.string().nullable(),
+  entityId: z.string().nullable(),
+  href: z.string().nullable(),
+  notifiedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type AgentReminder = z.infer<typeof AgentReminderSchema>;
+
+export const AgentReminderCreateInputSchema = z.object({
+  title: z.string().trim().min(1, "Enter what to be reminded about.").max(200),
+  dueAt: z.string().trim().min(1, "Choose a reminder time."),
+  notes: z.string().trim().max(1000).optional(),
+  entityKind: z.string().trim().max(60).optional(),
+  entityId: z.string().trim().max(120).optional(),
+  href: z.string().trim().max(400).optional(),
+});
+export type AgentReminderCreateInput = z.infer<typeof AgentReminderCreateInputSchema>;
+
+export const AgentReminderUpdateInputSchema = z.object({
+  status: z.enum(["done", "dismissed", "pending"]).optional(),
+  snoozeMinutes: z.number().int().min(5).max(43200).optional(),
+  dueAt: z.string().trim().optional(),
+});
+export type AgentReminderUpdateInput = z.infer<typeof AgentReminderUpdateInputSchema>;
+
+export const StaffNotificationKindSchema = z.enum([
+  "reminder",
+  "enquiry_unanswered",
+  "content_review",
+  "followup_overdue",
+  "task_overdue",
+  "invoice_overdue",
+  "proactive_nudge",
+]);
+export type StaffNotificationKind = z.infer<typeof StaffNotificationKindSchema>;
+
+export const StaffNotificationSchema = z.object({
+  id: z.string(),
+  businessId: z.string(),
+  kind: StaffNotificationKindSchema,
+  title: z.string(),
+  body: z.string(),
+  href: z.string(),
+  agentPrompt: z.string().nullable(),
+  readAt: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type StaffNotification = z.infer<typeof StaffNotificationSchema>;
+
+export const StaffNotificationPrefsSchema = z.object({
+  proactiveEnabled: z.boolean(),
+  pushEnabled: z.boolean(),
+  remindUnansweredEnquiries: z.boolean(),
+  remindContentReview: z.boolean(),
+  remindOverdueItems: z.boolean(),
+  quietStartHour: z.number().int().min(0).max(23).nullable(),
+  quietEndHour: z.number().int().min(0).max(23).nullable(),
+  timezone: z.string().min(1).max(80),
+});
+export type StaffNotificationPrefs = z.infer<typeof StaffNotificationPrefsSchema>;
+
+export const StaffNotificationPrefsUpdateSchema = StaffNotificationPrefsSchema.partial();
+export type StaffNotificationPrefsUpdate = z.infer<typeof StaffNotificationPrefsUpdateSchema>;
 
 export const IntelligenceUiActionSchema = z.discriminatedUnion("type", [
   z.object({
@@ -99,6 +273,19 @@ export const IntelligenceUiActionSchema = z.discriminatedUnion("type", [
     body: z.string().max(4000).optional(),
     dueDate: z.string().max(20).optional(),
     visibility: z.enum(["internal", "customer"]).optional(),
+  }),
+  z.object({
+    type: z.literal("action_proposal"),
+    proposal: AgentActionProposalSchema,
+  }),
+  z.object({
+    type: z.literal("memory_saved"),
+    memoryId: z.string(),
+    content: z.string(),
+  }),
+  z.object({
+    type: z.literal("reminder_set"),
+    reminder: AgentReminderSchema,
   }),
 ]);
 export type IntelligenceUiAction = z.infer<typeof IntelligenceUiActionSchema>;

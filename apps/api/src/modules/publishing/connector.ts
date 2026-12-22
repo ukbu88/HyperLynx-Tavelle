@@ -1,6 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lte } from "drizzle-orm";
 import {
   contentItems,
+  memberships,
   publications,
   repairMedia,
   websiteConnections,
@@ -12,6 +13,7 @@ import {
   type ConnectorMediaPayload,
   type ConnectorPublishPayload,
   type ConnectorUnpublishPayload,
+  type ContentType,
   type DeviceCategory,
   type PublicationAction,
   type RepairImageMimeType,
@@ -153,6 +155,7 @@ export async function dispatchPublication(
   if (
     (opts.action === "publish" || opts.action === "update") &&
     content.status !== "approved" &&
+    content.status !== "scheduled" &&
     content.status !== "published"
   ) {
     return {
@@ -238,10 +241,13 @@ export async function dispatchPublication(
       action: opts.action,
       idempotencyKey,
       contentId: content.id,
+      contentType: ((content.contentType as ContentType) || "repair_case"),
       slug: content.slug,
       version: content.version,
       title: content.title,
+      summary: content.summary || undefined,
       faultDescription: content.faultDescription,
+      diagnosisSummary: content.diagnosisSummary || undefined,
       workSummary: content.workSummary,
       outcomeSummary: content.outcomeSummary,
       deviceCategory: content.deviceCategory as DeviceCategory,
@@ -350,7 +356,12 @@ export async function dispatchPublication(
 
     await db
       .update(contentItems)
-      .set({ status: nextStatus, updatedAt: finishedAt })
+      .set({
+        status: nextStatus,
+        scheduledFor: null,
+        scheduledConnectionId: null,
+        updatedAt: finishedAt,
+      })
       .where(eq(contentItems.id, content.id));
 
     await db
@@ -391,4 +402,107 @@ export async function dispatchPublication(
   }
 
   return { publication: pubRow, content: contentRow };
+}
+
+/**
+ * Publishes any approved content items whose scheduled release time has arrived.
+ * On failure, reverts status to "approved" and clears the schedule so the error
+ * is visible in the Publications log without infinite cron retry loops.
+ */
+export async function processScheduledPublications(
+  env: Env,
+  db: TavelleDb,
+  opts: { now?: Date; businessId?: string; limit?: number; fetchImpl?: typeof fetch } = {},
+): Promise<{ checked: number; published: number; failed: number }> {
+  const now = opts.now ?? new Date();
+  const limit = opts.limit ?? 20;
+
+  const due = await db
+    .select()
+    .from(contentItems)
+    .where(
+      and(
+        eq(contentItems.status, "scheduled"),
+        isNotNull(contentItems.scheduledFor),
+        isNotNull(contentItems.scheduledConnectionId),
+        lte(contentItems.scheduledFor, now),
+        opts.businessId ? eq(contentItems.businessId, opts.businessId) : undefined,
+      ),
+    )
+    .orderBy(asc(contentItems.scheduledFor))
+    .limit(limit)
+    .all();
+
+  let published = 0;
+  let failed = 0;
+
+  for (const item of due) {
+    const connId = item.scheduledConnectionId;
+    if (!connId) continue;
+
+    let actorUserId = item.approvedByUserId ?? "";
+    let role: "owner" | "admin" = "admin";
+    if (!actorUserId) {
+      const managers = await db
+        .select({ userId: memberships.userId, role: memberships.role })
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.orgId, item.orgId),
+            eq(memberships.status, "active"),
+            inArray(memberships.role, ["owner", "admin"]),
+          ),
+        )
+        .all();
+      const chosen = managers.find((m) => m.role === "owner") ?? managers[0];
+      if (!chosen) {
+        failed++;
+        await db
+          .update(contentItems)
+          .set({
+            status: "approved",
+            scheduledFor: null,
+            scheduledConnectionId: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(contentItems.id, item.id));
+        continue;
+      }
+      actorUserId = chosen.userId;
+      role = chosen.role as "owner" | "admin";
+    }
+
+    const tenant: BusinessTenantContext = {
+      orgId: item.orgId,
+      businessId: item.businessId,
+      actorUserId,
+      actorKind: "staff",
+      role,
+      modules: ["publishing"],
+    };
+
+    const res = await dispatchPublication(env, db, tenant, {
+      contentItemId: item.id,
+      websiteConnectionId: connId,
+      action: "publish",
+      fetchImpl: opts.fetchImpl,
+    });
+
+    if ("error" in res) {
+      failed++;
+      await db
+        .update(contentItems)
+        .set({
+          status: "approved",
+          scheduledFor: null,
+          scheduledConnectionId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(contentItems.id, item.id));
+    } else {
+      published++;
+    }
+  }
+
+  return { checked: due.length, published, failed };
 }

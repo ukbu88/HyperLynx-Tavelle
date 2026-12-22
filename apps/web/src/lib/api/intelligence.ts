@@ -1,9 +1,21 @@
 import type {
+  AgentActionProposal,
+  AgentMemory,
+  AgentMemoryCreateInput,
+  AgentMemoryUpdateInput,
+  AgentProposalStatus,
+  AgentReminder,
+  AgentReminderCreateInput,
+  AgentReminderUpdateInput,
   IntelligenceMessage,
   IntelligenceSessionSummary,
   IntelligenceStreamEvent,
   IntelligenceTurnInput,
   IntelligenceTurnResponse,
+  PushSubscribeInput,
+  StaffNotification,
+  StaffNotificationPrefs,
+  StaffNotificationPrefsUpdate,
 } from "@tavelle/contracts";
 import { api } from "./core";
 
@@ -116,4 +128,147 @@ export async function streamIntelligence(
     }
     return { ok: false, error: "Stream interrupted while receiving response." };
   }
+}
+
+/* ——— Persistent per-user memory ——— */
+
+export function listAgentMemories() {
+  return api<{ op: string; memories: AgentMemory[] }>("/api/intelligence/memories");
+}
+
+export function createAgentMemory(input: AgentMemoryCreateInput) {
+  return api<{ op: string; memory: AgentMemory }>("/api/intelligence/memories", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAgentMemory(id: string, patch: AgentMemoryUpdateInput) {
+  return api<{ op: string; memory: AgentMemory }>(`/api/intelligence/memories/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteAgentMemory(id: string) {
+  return api<{ op: string; id: string }>(`/api/intelligence/memories/${id}`, {
+    method: "DELETE",
+  });
+}
+
+/* ——— Inline action proposals ——— */
+
+export function listAgentProposals(opts: { sessionId?: string; status?: AgentProposalStatus } = {}) {
+  const params = new URLSearchParams();
+  if (opts.sessionId) params.set("sessionId", opts.sessionId);
+  if (opts.status) params.set("status", opts.status);
+  const qs = params.toString();
+  return api<{ op: string; proposals: AgentActionProposal[] }>(
+    `/api/intelligence/proposals${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export function approveAgentProposal(id: string) {
+  return api<{ op: string; proposal: AgentActionProposal }>(
+    `/api/intelligence/proposals/${id}/approve`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+export function dismissAgentProposal(id: string) {
+  return api<{ op: string; proposal: AgentActionProposal }>(
+    `/api/intelligence/proposals/${id}/dismiss`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+/* ——— Personal reminders ——— */
+
+export function listAgentReminders(status: "open" | "all" | "done" = "all") {
+  return api<{ op: string; reminders: AgentReminder[] }>(
+    `/api/intelligence/reminders?status=${encodeURIComponent(status)}`,
+  );
+}
+
+export function createAgentReminder(input: AgentReminderCreateInput) {
+  return api<{ op: string; reminder: AgentReminder }>("/api/intelligence/reminders", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAgentReminder(id: string, input: AgentReminderUpdateInput) {
+  return api<{ op: string; reminder: AgentReminder }>(`/api/intelligence/reminders/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAgentReminder(id: string) {
+  return api<{ op: string; id: string }>(`/api/intelligence/reminders/${id}`, {
+    method: "DELETE",
+  });
+}
+
+/* ——— Staff notifications, Web Push & proactive check ——— */
+
+export function listStaffNotifications() {
+  return api<{ op: string; notifications: StaffNotification[]; unreadCount: number }>(
+    "/api/notifications",
+  );
+}
+
+export function markStaffNotificationRead(id: string) {
+  return api<{ op: string; id: string }>(`/api/notifications/${id}/read`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function markAllStaffNotificationsRead() {
+  return api<{ op: string; count: number }>("/api/notifications/read-all", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function getStaffNotificationPrefs() {
+  return api<{ op: string; prefs: StaffNotificationPrefs }>("/api/notifications/prefs");
+}
+
+export function updateStaffNotificationPrefs(patch: StaffNotificationPrefsUpdate) {
+  return api<{ op: string; prefs: StaffNotificationPrefs }>("/api/notifications/prefs", {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function checkStaffNotificationsNow() {
+  return api<{
+    op: string;
+    summary: { remindersDelivered: number; proactiveCreated: number; pushed: number };
+    notifications: StaffNotification[];
+    unreadCount: number;
+  }>("/api/notifications/check-now", {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function getStaffPushKey() {
+  return api<{ publicKey: string | null }>("/api/notifications/push/key");
+}
+
+export function subscribeStaffPush(input: PushSubscribeInput) {
+  return api<{ ok: boolean }>("/api/notifications/push/subscribe", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function unsubscribeStaffPush(endpoint: string) {
+  return api<{ ok: boolean }>("/api/notifications/push/unsubscribe", {
+    method: "POST",
+    body: JSON.stringify({ endpoint }),
+  });
 }

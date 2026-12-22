@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "standard": "hyperlynx-security-baseline",
+  "baselineVersion": "1.0.0-draft",
+  "protocolVersion": "2026-03",
+  "connectorProtocolVersion": "2026-01",
+  "updatedAt": "2026-12-22",
+  "applicablePlatforms": ["ocp", "tap"],
+  "dataClassificationTiers": [
+    "T1_PUBLIC",
+    "T2_INTERNAL",
+    "T3_CONFIDENTIAL_PII",
+    "T4_RESTRICTED_CREDENTIALS_FINANCE"
+  ],
+  "domains": {
+    "authentication": {
+      "requireFailClosedRuntime": true,
+      "forbidDevAuthBypassOutsideLocalDev": true,
+      "forbidFallbackSecretsOutsideLocalDev": true,
+      "minPasswordEntropyBits": 64,
+      "forbidPlaintextPasswordsInComms": true,
+      "requireVerifiedEmailForInvites": true,
+      "revokeSessionsOnPasswordReset": true,
+      "cookieFlags": ["HttpOnly", "SameSite=Lax", "Secure (non-dev)"]
+    },
+    "multiTenancy": {
+      "deriveTenantStrictlyServerSide": true,
+      "explicitAccessScopeColumn": true,
+      "enforceBusinessAllowlistOnAllRoutes": true,
+      "validateForeignKeyTenantOwnership": true,
+      "redactFinancialFieldsWithoutFinanceManage": true
+    },
+    "ocpConnector": {
+      "separateAuthIdFromHmacSecret": true,
+      "indexedO1Lookup": true,
+      "canonicalHmacFields": ["method", "path", "protocolVersion", "timestamp", "nonce", "bodySha256"],
+      "maxTimestampSkewSeconds": 300,
+      "requireNonceReplayTable": true,
+      "requireMonotonicPublishVersion": true,
+      "cascadeRevocationToIngestEnvironments": true,
+      "ssrfRejectRedirects": true,
+      "ssrfTimeoutMs": 10000,
+      "enforceCapabilitiesServerSide": true
+    },
+    "observabilityAndPrivacy": {
+      "publicIngestKeyStrictlyWriteOnly": true,
+      "rejectClientForgedConfirmedConversions": true,
+      "maxIngestBodyBytes": 65536,
+      "maxBatchEvents": 50,
+      "requireTimestampClamping": true,
+      "requireKeyedIpHashingForRateLimits": true,
+      "defaultExcludePaths": ["/api", "/track", "/portal", "/admin"],
+      "requireInMemoryOptOutFallback": true,
+      "honourGlobalPrivacyControl": true,
+      "honourSecGpcHeader": true,
+      "forbidSyntheticClientIdInTelemetry": true,
+      "requireRetentionPruningOnAllTelemetryTables": true,
+      "defaultRawEventRetentionDays": 30
+    },
+    "aiIntelligence": {
+      "forbidUntrustedDataInSystemInstruction": true,
+      "requireProposalGateForPersistentMemoryWrites": true,
+      "requireAtomicProposalClaim": true,
+      "maxProposalTtlMinutes": 30,
+      "requireTargetResourceVersionBinding": true,
+      "forbidAiPrivacyReviewBypass": true,
+      "requireActivityAuditLogs": true,
+      "requireApiKeyInHeaderNotQuery": true,
+      "requirePaidEnterpriseAiTierForPii": true,
+      "excludeReadOnlyViewerFromLlmMutations": true
+    },
+    "mediaAndPublishing": {
+      "checkFileSizeBeforeBuffering": true,
+      "stripMetadataAtUploadTime": true,
+      "allowlistedMimeTypes": ["image/jpeg", "image/png", "image/webp"],
+      "forbidSvgPreview": true,
+      "resetApprovalOnPublishedEdits": true,
+      "blockApprovalWithUnresolvedPrivacyFlags": true,
+      "maxUnpublishedMediaCacheSeconds": 300,
+      "purgeCdnCacheOnUnpublish": true,
+      "forbidPrivateTechNotesInAiDrafts": true
+    },
+    "outreach": {
+      "bindRecipientToVerifiedCustomerContact": true,
+      "requireRateAndSpendLimits": true,
+      "requireIdempotencyKeys": true,
+      "requireSignedInboundOptOutWebhooks": true,
+      "requireSuppressionTableCheck": true,
+      "requireListUnsubscribeOnMarketingEmail": true,
+      "forbidUserInputAutoLinkifyInHtmlEmail": true
+    },
+    "headersAndCsrf": {
+      "applyToBothApiAndStaticAssets": true,
+      "requiredHeaders": [
+        "Content-Security-Policy",
+        "Strict-Transport-Security",
+        "X-Content-Type-Options",
+        "X-Frame-Options",
+        "Referrer-Policy",
+        "Permissions-Policy"
+      ],
+      "requireOriginOrFetchMetadataOnMutations": true,
+      "forbidStateMutationsOnGet": true
+    },
+    "cryptographyAndPqc": {
+      "targetTransportProtocol": "TLSv1.3",
+      "preferredHybridKem": "X25519MLKEM768",
+      "classicalFallbackKem": "X25519",
+      "trackedNistStandards": ["FIPS 203 (ML-KEM)", "FIPS 204 (ML-DSA)", "FIPS 205 (SLH-DSA)"],
+      "secretEnvelopeFormat": "v1:<iv_b64url>:<ciphertext_b64url>",
+      "secretKdf": "HKDF-SHA-256",
+      "requireAadOnCiphertext": true,
+      "requireDedicatedConnectorSecretKey": true,
+      "hashCapabilityTokensAtRest": true,
+      "requireIndependentEvidenceForPqcClaims": true
+    },
+    "loggingAndSupplyChain": {
+      "allowLoggedLinksOnlyInLocalDev": true,
+      "forbidPiiAndSecretsInLogs": true,
+      "verifyLockfileIntegrityOnCi": true,
+      "trackVendoredArtifactSha256": true
+    }
+  },
+  "requiredNegativeTests": [
+    "01_production_auth_enforcement",
+    "02_cross_org_access_denial",
+    "03_cross_business_access_denial",
+    "04_direct_api_permission_enforcement",
+    "05_connector_auth_and_revocation",
+    "06_replay_protection",
+    "07_public_analytics_key_restrictions",
+    "08_malformed_event_rejection",
+    "09_analytics_privacy_exclusions",
+    "10_analytics_opt_out_and_gpc",
+    "11_ai_tool_permission_enforcement",
+    "12_agent_proposal_approval_and_execution",
+    "13_private_media_protection",
+    "14_unapproved_content_publication_prevention",
+    "15_unauthorised_communication_dispatch_prevention",
+    "16_data_retention_and_deletion",
+    "17_sensitive_info_exclusion_from_logs"
+  ],
+  "environmentSecurityPostureSchema": {
+    "securityBaselineVersion": "string",
+    "softwareVersion": "string",
+    "verificationStatus": ["pending", "verified", "failed"],
+    "credentialRotationStatus": ["current", "rotation_due", "compromised"],
+    "openFindingsCount": {
+      "critical": "number",
+      "high": "number",
+      "medium": "number",
+      "low": "number"
+    },
+    "privacyPolicyReviewed": "boolean",
+    "pqcTransportVerified": {
+      "ingress": ["verified_x25519mlkem768", "classical_only", "unverified"],
+      "egressToOcp": ["verified_x25519mlkem768", "classical_only", "unverified"],
+      "database": ["verified_x25519mlkem768", "classical_only", "unverified"],
+      "thirdPartyApis": ["verified_x25519mlkem768", "classical_only", "unverified"]
+    },
+    "deploymentReadiness": ["no-go", "conditional-go", "go"]
+  }
+}

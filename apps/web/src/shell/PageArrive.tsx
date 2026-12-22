@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 /**
- * Wraps a route's content so navigation renders immediately with a subtle,
- * frost-safe settle instead of hiding the page behind a loading delay or blur.
- * Give it a key that changes with the route so each page settles cleanly.
+ * Wraps a route's content with a fresh key per pathname. Individual leaf surfaces
+ * (cards, headers, controls) animate directly so this wrapper never creates a
+ * CSS Backdrop Root that would flicker child frosted glass during navigation.
  */
 export function PageArrive({ children }: { children: ReactNode }) {
   return <div className="page__content">{children}</div>;

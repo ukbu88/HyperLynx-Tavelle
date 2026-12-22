@@ -177,6 +177,16 @@ export function updateMemberRole(id: string, role: "admin" | "member" | "viewer"
   });
 }
 
+export function updateMemberBusinesses(id: string, businessIds: string[]) {
+  return api<{ op: string; id: string; businessIds: string[] }>(
+    `/api/members/${id}/businesses`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ businessIds }),
+    },
+  );
+}
+
 export function getLeadWebhook(businessId: string) {
   return api<{ token: string | null }>(`/api/businesses/${businessId}/lead-webhook`);
 }

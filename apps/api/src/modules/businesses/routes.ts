@@ -30,8 +30,9 @@ import {
   enabledModulesByBusiness,
   getBusinessInOrg,
   getBusinessInOrgAnyStatus,
+  isBusinessAllowedForUser,
   listAllBusinessesForOrg,
-  listBusinessesForOrg,
+  listAllowedBusinessesForUser,
   listModuleConfigForBusiness,
   setModuleEnabled,
   updateBusiness,
@@ -74,7 +75,12 @@ businessRoutes.get("/businesses", async (c) => {
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
 
   const db = getDb(c.env);
-  const rows = await listBusinessesForOrg(db, tenant.orgId);
+  const rows = await listAllowedBusinessesForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+  );
   const modules = await enabledModulesByBusiness(db, tenant.orgId);
   return c.json({
     op: BusinessOps.list,
@@ -105,6 +111,19 @@ businessRoutes.post("/businesses/switch", async (c) => {
   if (!business) {
     return c.json(
       { error: "forbidden", message: "Business not in active organisation" },
+      403,
+    );
+  }
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    business.id,
+  );
+  if (!allowed) {
+    return c.json(
+      { error: "forbidden", message: "You do not have access to this business." },
       403,
     );
   }

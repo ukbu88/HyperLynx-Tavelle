@@ -3,6 +3,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,7 +23,12 @@ import type { IntelligenceUiAction, MeResponse, UiContextSnapshot } from "@tavel
 const IntelligenceDrawer = lazy(() =>
   import("./IntelligenceDrawer").then((m) => ({ default: m.IntelligenceDrawer })),
 );
+const RepairCaptureForm = lazy(() =>
+  import("./RepairCaptureForm").then((m) => ({ default: m.RepairCaptureForm })),
+);
+import { preloadWorkspaceRoutes } from "../App";
 import { authClient } from "../lib/auth-client";
+import { clearViewCache, prefetchWorkspaceData } from "../lib/view-cache";
 import {
   fetchMe,
   fetchPortalMe,
@@ -34,7 +40,8 @@ import { useAmbient } from "../shell/Ambient";
 import { Splash } from "../shell/Splash";
 import { PageArrive } from "../shell/PageArrive";
 import { focusElementByRecord, StagedDraftSlideOver } from "./IntelligenceStage";
-import { Icon, monogram, type IconName } from "./ui";
+import { NotificationsMenu } from "./NotificationsMenu";
+import { Icon, monogram, SlideOver, type IconName } from "./ui";
 import "./app.css";
 
 type Business = MeResponse["businesses"][number];
@@ -103,12 +110,47 @@ export function ModuleGate({ module, name }: { module: string; name: string }) {
 }
 
 type Env = "business" | "org" | "platform";
-type NavItem = { to: string; label: string; icon: IconName; end?: boolean };
+type NavItem = { to: string; label: string; shortLabel?: string; icon: IconName; end?: boolean };
+
+const DOCK_PRIORITY = ["/app", "/app/customers", "/app/pipeline", "/app/publishing"];
+
+function dockNavFor(env: Env, nav: NavItem[]): NavItem[] {
+  if (env !== "business") return nav.slice(0, 4);
+  const picked: NavItem[] = [];
+  for (const target of DOCK_PRIORITY) {
+    const match = nav.find((item) => item.to === target);
+    if (match) picked.push(match);
+  }
+  for (const item of nav) {
+    if (picked.length >= 4) break;
+    if (picked.some((p) => p.to === item.to) || item.to === "/app/settings") continue;
+    picked.push(item);
+  }
+  for (const item of nav) {
+    if (picked.length >= 4) break;
+    if (!picked.some((p) => p.to === item.to)) picked.push(item);
+  }
+  return picked;
+}
+
+function isNavItemActive(pathname: string, item: NavItem): boolean {
+  if (pathname === "/capture" && item.to === "/app/publishing") return true;
+  if (item.end) return pathname === item.to;
+  return pathname === item.to || pathname.startsWith(`${item.to}/`);
+}
 
 function envFor(pathname: string): Env {
   if (pathname.startsWith("/app/org")) return "org";
   if (pathname.startsWith("/app/platform")) return "platform";
   return "business";
+}
+
+function parentRouteFor(pathname: string): string {
+  if (pathname === "/capture") return "/app/publishing";
+  if (/^\/app\/customers\/[^/]+/.test(pathname)) return "/app/customers";
+  if (/^\/app\/pages\/[^/]+/.test(pathname)) return "/app/pages";
+  if (/^\/app\/org\/businesses\/[^/]+/.test(pathname)) return "/app/org/businesses";
+  return "/app";
 }
 
 function navFor(env: Env, business: Business | null, canManage: boolean): NavItem[] {
@@ -122,6 +164,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
   if (env === "platform") {
     return [{ to: "/app/platform", label: "Platform tools", icon: "shield", end: true }];
   }
+  const isAgency = Boolean(
+    business?.modules.includes("portal") || business?.modules.includes("projects"),
+  );
   return [
     { to: "/app", label: "Overview", icon: "overview", end: true },
     ...(business?.modules.includes("tasks")
@@ -134,7 +179,14 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
       ? [{ to: "/app/customers", label: "Customers", icon: "customers" as const }]
       : []),
     ...(business?.modules.includes("crm") && business.modules.includes("sales")
-      ? [{ to: "/app/pipeline", label: "Pipeline", icon: "pipeline" as const }]
+      ? [
+          {
+            to: "/app/pipeline",
+            label: isAgency ? "Pipeline" : "Jobs",
+            shortLabel: isAgency ? "Pipeline" : "Jobs",
+            icon: "pipeline" as const,
+          },
+        ]
       : []),
     ...(business?.modules.includes("crm") && business.modules.includes("projects")
       ? [{ to: "/app/projects", label: "Projects", icon: "projects" as const }]
@@ -146,7 +198,10 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
       ? [{ to: "/app/documents", label: "Documents", icon: "documents" as const }]
       : []),
     ...(business?.modules.includes("publishing")
-      ? [{ to: "/app/publishing", label: "Repairs & Content", icon: "camera" as const }]
+      ? [{ to: "/app/publishing", label: "Content", shortLabel: "Content", icon: "globe" as const }]
+      : []),
+    ...(business?.modules.includes("crm")
+      ? [{ to: "/app/website", label: "Website", shortLabel: "Website", icon: "finance" as const }]
       : []),
     // Money is for owners and admins only.
     ...(canManage && business?.modules.includes("financials")
@@ -185,8 +240,12 @@ export function AppLayout() {
   const [navOpen, setNavOpen] = useState(false);
   const [intelOpen, setIntelOpen] = useState(false);
   const [intelMounted, setIntelMounted] = useState(false);
-  // One menu in the bar is open at a time: the workspace switcher, New, or the account.
-  const [menu, setMenu] = useState<"switcher" | "new" | "account" | null>(null);
+  const [captureSheet, setCaptureSheet] = useState<{ open: boolean; customerId?: string }>({
+    open: false,
+  });
+  // One menu in the bar is open at a time: the workspace switcher, New, alerts, or the account.
+  const [menu, setMenu] = useState<"switcher" | "new" | "account" | "notifications" | null>(null);
+  const [queuedPrompt, setQueuedPrompt] = useState<{ id: number; text: string } | null>(null);
   const switcherOpen = menu === "switcher";
   const setSwitcherOpen = (open: boolean) => setMenu(open ? "switcher" : null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -194,6 +253,14 @@ export function AppLayout() {
   const [isCustomer, setIsCustomer] = useState(false);
   const [focusedRecord, setFocusedRecord] = useState<string | null>(null);
   const focusCleanupRef = useRef<(() => void) | null>(null);
+  const historyStackRef = useRef<string[]>([]);
+  const aiBtnRef = useRef<HTMLButtonElement>(null);
+  const [intelOrigin, setIntelOrigin] = useState<{
+    x: number;
+    y: number;
+    r: number;
+    maxR: number;
+  } | null>(null);
   const [stagedDraft, setStagedDraft] = useState<Extract<
     IntelligenceUiAction,
     { type: "stage_draft" }
@@ -218,6 +285,7 @@ export function AppLayout() {
     };
   }, [hasNoOrg]);
   const barRef = useRef<HTMLElement>(null);
+  const bnavRef = useRef<HTMLElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
   const userId = session?.user?.id;
@@ -249,11 +317,45 @@ export function AppLayout() {
     if (userId) void refreshMe();
   }, [userId, refreshMe]);
 
+  // Warm primary dock route chunks and workspace data while idle so tab switches hit Frame 0.
+  useEffect(() => {
+    if (!me) return;
+    const biz = me.businesses.find((b) => b.id === me.activeBusinessId) ?? null;
+    const warm = () => {
+      preloadWorkspaceRoutes();
+      if (biz) prefetchWorkspaceData(biz);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(warm, { timeout: 400 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(warm, 120);
+    return () => window.clearTimeout(timer);
+  }, [me, me?.activeBusinessId]);
+
+  // Track in-session route stack so the top-bar Back button uses real history cleanly.
+  useEffect(() => {
+    const entry = `${location.pathname}${location.search}`;
+    const stack = historyStackRef.current;
+    if (stack[stack.length - 1] === entry) return;
+    if (stack.length >= 2 && stack[stack.length - 2] === entry) {
+      stack.pop();
+      return;
+    }
+    stack.push(entry);
+    if (stack.length > 50) stack.shift();
+  }, [location.pathname, location.search]);
+
   // Close the mobile nav and any open menu whenever the route changes.
   useEffect(() => {
     setNavOpen(false);
     setMenu(null);
   }, [location.pathname, location.search]);
+
+  // Reset scroll cleanly when moving to a different page.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
 
   // ⌘K / Ctrl+K opens or closes Tavelle Intelligence anywhere in the workspace.
   useEffect(() => {
@@ -309,6 +411,41 @@ export function AppLayout() {
     [me],
   );
   const activeBusinessId = activeBusiness?.id ?? null;
+  const activeOrgId = activeOrg?.orgId ?? null;
+  const activeEnv = envFor(location.pathname);
+
+  // Measure the active dock tab and slide the shared black pill smoothly across.
+  useLayoutEffect(() => {
+    const navEl = bnavRef.current;
+    if (!navEl) return;
+
+    let raf = 0;
+    const syncPill = () => {
+      const activeEl = navEl.querySelector<HTMLElement>(".bnav__item--active");
+      if (!activeEl || activeEl.offsetWidth === 0) {
+        delete navEl.dataset.pill;
+        return;
+      }
+      navEl.style.setProperty("--pill-x", `${activeEl.offsetLeft}px`);
+      navEl.style.setProperty("--pill-w", `${activeEl.offsetWidth}px`);
+      if (!navEl.dataset.pill) {
+        navEl.dataset.pill = "ready";
+        raf = requestAnimationFrame(() => {
+          navEl.dataset.pill = "live";
+        });
+      }
+    };
+
+    syncPill();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncPill) : null;
+    ro?.observe(navEl);
+    window.addEventListener("resize", syncPill);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", syncPill);
+    };
+  }, [location.pathname, navOpen, activeEnv, activeBusinessId, activeOrgId]);
 
   const updateIntelOpen = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
@@ -389,7 +526,10 @@ export function AppLayout() {
             <button
               type="button"
               className="btn btn--ghost"
-              onClick={() => void authClient.signOut()}
+              onClick={() => {
+                clearViewCache();
+                void authClient.signOut();
+              }}
             >
               Sign out
             </button>
@@ -409,6 +549,7 @@ export function AppLayout() {
       notify(`Couldn’t open that business. ${res.error}`, "error");
       return false;
     }
+    clearViewCache();
     await refreshMe();
     return true;
   }
@@ -433,6 +574,7 @@ export function AppLayout() {
       notify(`Couldn’t switch organisation. ${res.error}`, "error");
       return;
     }
+    clearViewCache();
     await refreshMe();
     navigate("/app");
   }
@@ -450,6 +592,14 @@ export function AppLayout() {
     notify,
   };
   const nav = navFor(env, activeBusiness, canManage);
+  const dockItems = dockNavFor(env, nav);
+  const hasOverflow = env === "business" || nav.length > dockItems.length;
+  const moreIsActive =
+    navOpen ||
+    nav.some(
+      (item) =>
+        !dockItems.some((d) => d.to === item.to) && isNavItemActive(location.pathname, item),
+    );
   const here =
     env === "org"
       ? { name: orgName, sub: "Organisation" }
@@ -461,7 +611,32 @@ export function AppLayout() {
   const openCustomer = /^\/app\/customers\/([^/?#]+)/.exec(location.pathname)?.[1];
   const forCustomer = openCustomer ? `&customer=${encodeURIComponent(openCustomer)}` : "";
   const modules = env === "business" ? (activeBusiness?.modules ?? []) : [];
-  const newItems = [
+  const isAgency = modules.includes("portal") || modules.includes("projects");
+  const newItems: Array<{ label: string; to?: string; onClick?: () => void }> = [
+    ...(modules.includes("publishing")
+      ? [
+          {
+            label: "Capture repair",
+            onClick: () => setCaptureSheet({ open: true, customerId: openCustomer }),
+          },
+        ]
+      : []),
+    ...(modules.includes("crm")
+      ? [
+          { label: "New customer", to: "/app/customers?new=1" },
+          ...(modules.includes("sales")
+            ? [
+                {
+                  label: isAgency ? "New opportunity" : "New job",
+                  to: `/app/pipeline?new=1${forCustomer}`,
+                },
+              ]
+            : []),
+          ...(modules.includes("projects")
+            ? [{ label: "New project", to: `/app/projects?new=1${forCustomer}` }]
+            : []),
+        ]
+      : []),
     ...(modules.includes("tasks") ? [{ label: "New task", to: `/app/tasks?new=1${forCustomer}` }] : []),
     ...(modules.includes("calendar") ? [{ label: "New event", to: `/app/calendar?new=1${forCustomer}` }] : []),
     ...(modules.includes("pages") ? [{ label: "New page", to: `/app/pages?new=1${forCustomer}` }] : []),
@@ -469,23 +644,32 @@ export function AppLayout() {
       ? [{ label: "Upload files", to: `/app/documents?upload=1${forCustomer}` }]
       : []),
   ];
-  newItems.push(...(modules.includes("crm")
-    ? [
-        { label: "New lead", to: "/app/customers?new=lead" },
-        { label: "New customer", to: "/app/customers?new=1" },
-        ...(modules.includes("sales")
-          ? [{ label: "New opportunity", to: `/app/pipeline?new=1${forCustomer}` }]
-          : []),
-        ...(modules.includes("projects")
-          ? [{ label: "New project", to: `/app/projects?new=1${forCustomer}` }]
-          : []),
-      ]
-    : []));
   if (canManage && modules.includes("financials")) {
     newItems.push({ label: "New money entry", to: "/app/finance?new=1" });
   }
   const area = env === "org" ? "Organisation" : env === "platform" ? "Platform" : null;
   const initials = monogram(me.user.name || me.user.email);
+  const showBack = location.pathname !== "/app";
+
+  function measureAiOrigin() {
+    const rect = aiBtnRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return;
+    const x = Math.round(rect.left + rect.width / 2);
+    const y = Math.round(rect.top + rect.height / 2);
+    const r = Math.round(rect.width / 2);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxR = Math.ceil(Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y))) + 12;
+    setIntelOrigin({ x, y, r, maxR });
+  }
+
+  function onBack() {
+    if (historyStackRef.current.length > 1) {
+      navigate(-1);
+    } else {
+      navigate(parentRouteFor(location.pathname));
+    }
+  }
 
   return (
     <div className={activeBusiness && intelOpen ? "app app--intel" : "app"} data-env={env}>
@@ -493,7 +677,11 @@ export function AppLayout() {
         Skip to content
       </a>
 
-      <header className="appbar" ref={barRef}>
+      <header
+        className={menu ? "appbar appbar--menu-open" : "appbar"}
+        data-has-back={showBack ? "1" : undefined}
+        ref={barRef}
+      >
         {/* The HyperLynx menu frost: four blurs, each stronger and shorter, fading out below the bar. */}
         <div className="appbar__veil" aria-hidden="true">
           <span />
@@ -513,6 +701,18 @@ export function AppLayout() {
             <Icon name="menu" />
           </button>
 
+          {showBack && (
+            <button
+              type="button"
+              className="appbar__back"
+              aria-label="Go back"
+              onClick={onBack}
+            >
+              <Icon name="chevronLeft" />
+              <span className="appbar__back-label">Back</span>
+            </button>
+          )}
+
           <Link className="appbar__mark" to="/app" aria-label="Tavelle, go to the overview">
             <span className="tavelle-mark" aria-hidden="true" />
           </Link>
@@ -531,6 +731,8 @@ export function AppLayout() {
             </button>
             {switcherOpen && (
               <div className="switcher__menu" role="menu" aria-label="Switch workspace">
+                <div className="sheet-handle" aria-hidden="true" />
+                <p className="sheet-title">Switch workspace</p>
                 <p className="switcher__group">Organisation</p>
                 <button
                   type="button"
@@ -625,6 +827,19 @@ export function AppLayout() {
 
           <div className="appbar__end">
             {activeBusiness && (
+              <NotificationsMenu
+                open={menu === "notifications"}
+                businessId={activeBusiness.id}
+                onToggle={() => setMenu(menu === "notifications" ? null : "notifications")}
+                onClose={() => setMenu(null)}
+                onAskAgent={(text) => {
+                  measureAiOrigin();
+                  updateIntelOpen(true);
+                  setQueuedPrompt({ id: Date.now(), text });
+                }}
+              />
+            )}
+            {activeBusiness && (
               <button
                 type="button"
                 className={
@@ -657,15 +872,18 @@ export function AppLayout() {
                 </button>
                 {menu === "new" && (
                   <div className="switcher__menu barmenu__menu" role="menu" aria-label="New">
+                    <div className="sheet-handle" aria-hidden="true" />
+                    <p className="sheet-title">Create new</p>
                     {newItems.map((item) => (
                       <button
-                        key={item.to}
+                        key={item.label}
                         type="button"
                         role="menuitem"
                         className="switcher__item"
                         onClick={() => {
                           setMenu(null);
-                          navigate(item.to);
+                          if (item.onClick) item.onClick();
+                          else if (item.to) navigate(item.to);
                         }}
                       >
                         <span className="switcher__item-name">{item.label}</span>
@@ -738,7 +956,10 @@ export function AppLayout() {
                     type="button"
                     role="menuitem"
                     className="switcher__item"
-                    onClick={() => void authClient.signOut()}
+                    onClick={() => {
+                clearViewCache();
+                void authClient.signOut();
+              }}
                   >
                     <Icon name="signOut" />
                     <span className="switcher__item-name">Sign out</span>
@@ -750,22 +971,25 @@ export function AppLayout() {
         </div>
       </header>
 
-      {navOpen && (
-        <button
-          type="button"
-          className="scrim"
-          aria-label="Close menu"
-          tabIndex={-1}
-          onClick={() => setNavOpen(false)}
-        />
-      )}
+      <button
+        type="button"
+        className={navOpen || menu ? "scrim scrim--open" : "scrim"}
+        aria-label="Close menu"
+        aria-hidden={!(navOpen || menu)}
+        tabIndex={-1}
+        onClick={() => {
+          setNavOpen(false);
+          setMenu(null);
+        }}
+      />
 
-      {/* On a phone the page links live in a slide-out menu. */}
+      {/* Slide-out menu on tablet; thumb-reachable frosted bottom sheet on phones. */}
       <aside
         id="app-drawer"
         className={navOpen ? "drawer drawer--open" : "drawer"}
         aria-label="Menu"
       >
+        <div className="drawer__handle" aria-hidden="true" />
         <div className="drawer__top">
           <span className="tavelle-mark" aria-hidden="true" />
           <span className="drawer__name">{here.name}</span>
@@ -823,43 +1047,15 @@ export function AppLayout() {
             className="icon-btn"
             aria-label="Sign out"
             title="Sign out"
-            onClick={() => void authClient.signOut()}
+            onClick={() => {
+              clearViewCache();
+              void authClient.signOut();
+            }}
           >
             <Icon name="signOut" />
           </button>
         </div>
       </aside>
-
-      {/* Mobile browser quick nav: sits cleanly under the top bar so iOS Safari's bottom search bar never covers buttons. */}
-      {nav.length > 0 && (
-        <nav className="mnav" aria-label="Workspace sections">
-          {nav.slice(0, 4).map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                isActive ? "mnav__item mnav__item--active" : "mnav__item"
-              }
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-          {nav.length > 4 && (
-            <button
-              type="button"
-              className={navOpen ? "mnav__item mnav__item--active" : "mnav__item"}
-              aria-expanded={navOpen}
-              aria-controls="app-drawer"
-              onClick={() => setNavOpen((v) => !v)}
-            >
-              <Icon name="menu" />
-              <span>More</span>
-            </button>
-          )}
-        </nav>
-      )}
 
       <main id="main" className="page" key={`${env}:${activeBusiness?.id ?? "none"}`}>
         {/* Each page settles cleanly without hiding behind a loading wait. */}
@@ -868,35 +1064,68 @@ export function AppLayout() {
         </PageArrive>
       </main>
 
-      {/* Phone thumb bar: the top daily hubs plus More to open the full drawer. */}
-      {nav.length > 0 && (
-        <nav className="bnav" aria-label="Quick navigation">
-          {nav.slice(0, 4).map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                isActive ? "bnav__item bnav__item--active" : "bnav__item"
-              }
-            >
-              <Icon name={item.icon} />
-              <span className="bnav__label">{item.label}</span>
-            </NavLink>
-          ))}
-          {nav.length > 4 && (
-            <button
-              type="button"
-              className={navOpen ? "bnav__item bnav__item--active" : "bnav__item"}
-              aria-expanded={navOpen}
-              aria-controls="app-drawer"
-              onClick={() => setNavOpen((v) => !v)}
-            >
-              <Icon name="menu" />
-              <span className="bnav__label">More</span>
-            </button>
-          )}
-        </nav>
+      {/* Phone floating frosted dock: always visible in Safari and Home Screen PWA. */}
+      {dockItems.length > 0 && (
+        <>
+          <div className="bnav__veil" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className={navOpen || menu ? "bnav-wrap bnav-wrap--hidden" : "bnav-wrap"}>
+            <nav className="bnav" ref={bnavRef} aria-label="Quick navigation">
+              <span className="bnav__pill" aria-hidden="true" />
+              {dockItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) =>
+                    (isActive || isNavItemActive(location.pathname, item)) && !navOpen
+                      ? "bnav__item bnav__item--active"
+                      : "bnav__item"
+                  }
+                >
+                  <Icon name={item.icon} />
+                  <span className="bnav__label">{item.shortLabel ?? item.label}</span>
+                </NavLink>
+              ))}
+              {hasOverflow && (
+                <button
+                  type="button"
+                  className={moreIsActive ? "bnav__item bnav__item--active" : "bnav__item"}
+                  aria-expanded={navOpen}
+                  aria-controls="app-drawer"
+                  onClick={() => {
+                    setMenu(null);
+                    setNavOpen((v) => !v);
+                  }}
+                >
+                  <Icon name="more" />
+                  <span className="bnav__label">More</span>
+                </button>
+              )}
+            </nav>
+            {activeBusiness && (
+              <button
+                ref={aiBtnRef}
+                type="button"
+                className={intelOpen ? "bnav-ai bnav-ai--active" : "bnav-ai"}
+                aria-label="Open Tavelle AI chat"
+                aria-pressed={intelOpen}
+                onClick={() => {
+                  setNavOpen(false);
+                  setMenu(null);
+                  measureAiOrigin();
+                  updateIntelOpen((v) => !v);
+                }}
+              >
+                <Icon name="spark" />
+              </button>
+            )}
+          </div>
+        </>
       )}
 
       <ToastRegion toast={toast} />
@@ -906,14 +1135,40 @@ export function AppLayout() {
         onSaved={(msg) => notify(msg)}
       />
 
+      {activeBusiness && activeBusiness.modules.includes("publishing") && (
+        <SlideOver
+          open={captureSheet.open}
+          title="Capture repair"
+          onClose={() => setCaptureSheet({ open: false })}
+        >
+          {captureSheet.open && (
+            <Suspense fallback={<div className="frame__state"><span className="skeleton" style={{ width: "52%" }} /></div>}>
+              <RepairCaptureForm
+                embedded
+                business={activeBusiness}
+                notify={notify}
+                customerId={captureSheet.customerId}
+                onCancel={() => setCaptureSheet({ open: false })}
+              />
+            </Suspense>
+          )}
+        </SlideOver>
+      )}
+
       {activeBusiness && intelMounted && (
         <Suspense fallback={null}>
           <IntelligenceDrawer
             key={activeBusiness.id}
             open={intelOpen}
-            onClose={() => updateIntelOpen(false)}
+            origin={intelOrigin}
+            onClose={() => {
+              measureAiOrigin();
+              updateIntelOpen(false);
+            }}
             businessId={activeBusiness.id}
             businessName={activeBusiness.name}
+            queuedPrompt={queuedPrompt}
+            onConsumeQueuedPrompt={() => setQueuedPrompt(null)}
             uiContext={
               {
                 pathname: location.pathname,
@@ -940,6 +1195,12 @@ export function AppLayout() {
                   setFocusedRecord(`${act.kind}:${act.id}`);
                 } else if (act.type === "stage_draft") {
                   setStagedDraft(act);
+                } else if (
+                  act.type === "action_proposal" ||
+                  act.type === "memory_saved" ||
+                  act.type === "reminder_set"
+                ) {
+                  // Rendered inline inside the assistant message; never auto-executed.
                 }
               }
             }}

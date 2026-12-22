@@ -4,8 +4,9 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: "127.0.0.1",
+    host: true,
     port: 5173,
+    strictPort: true,
     proxy: {
       "/api": {
         // Keep Host as the Vite origin so Better Auth cookies bind to :5173.

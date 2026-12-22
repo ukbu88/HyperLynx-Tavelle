@@ -108,6 +108,27 @@ export const LeadCreateInputSchema = z.object({
   landingPage: optionalText(500),
   /** ISO timestamp when the lead was submitted on the external website. */
   submittedAt: optionalText(60),
+  /** Optional explicit first-party OCP attribution snapshot (zero fingerprinting). */
+  ocpAttribution: z
+    .object({
+      websiteKey: optionalText(120),
+      sessionId: z.string().trim().min(4).max(64),
+      entryPath: optionalText(200),
+      conversionPath: optionalText(200),
+      referrerHost: optionalText(120),
+      utm: z
+        .object({
+          source: optionalText(100),
+          medium: optionalText(100),
+          campaign: optionalText(140),
+          content: optionalText(140),
+          term: optionalText(140),
+        })
+        .optional(),
+      touchedContentSlugs: z.array(z.string().trim().min(1).max(120)).max(10).default([]),
+    })
+    .nullable()
+    .optional(),
 });
 export type LeadCreateInput = z.infer<typeof LeadCreateInputSchema>;
 

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type ReactNode,
   type SVGProps,
 } from "react";
@@ -53,12 +54,15 @@ const PATHS = {
   shield: "M8 1.8l5 1.9v3.8c0 3.1-2.1 5.5-5 6.7-2.9-1.2-5-3.6-5-6.7V3.7z",
   documents: "M1.5 3.5h4.5l1.5 1.5h7v8.5h-13zM1.5 7h13",
   download: "M8 2.5v8M4.5 7L8 10.5 11.5 7M2.5 13.5h11",
-  more: "M3.5 8h.01M8 8h.01M12.5 8h.01",
+  more: "M3 8a.75.75 0 1 0 1.5 0A.75.75 0 0 0 3 8zm4.25 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0zm4.25 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0z",
   spark: "M8 1.5l1.7 4.8L14.5 8l-4.8 1.7L8 14.5l-1.7-4.8L1.5 8l4.8-1.7z",
   history: "M8 14A6 6 0 1 0 2 8M2 8l-1.5-1.5M2 8l2-1.5M8 4.8V8l2.2 1.5",
   trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
   camera: "M2 5.5h2.2l1-1.8h5.6l1 1.8H14v7.5H2zM8 11.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
   globe: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM2.2 8h11.6M8 2c1.8 1.6 2.6 3.7 2.6 6S9.8 12.4 8 14C6.2 12.4 5.4 10.3 5.4 8S6.2 3.6 8 2z",
+  bell: "M8 2a4 4 0 0 0-4 4v2.6L2.5 11h11L12 8.6V6a4 4 0 0 0-4-4zM6.5 12.5a1.5 1.5 0 0 0 3 0",
+  clock: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM8 4.8V8l2.2 1.4",
+  bookmark: "M4 2.5h8v11L8 10.8 4 13.5z",
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -275,7 +279,7 @@ export function SlideOver({
     cachedChildren.current = children;
   }
 
-  const { rendered, state } = useAnimatedDialog(ref, open, 260, (el) => {
+  const { rendered, state } = useAnimatedDialog(ref, open, 190, (el) => {
     // showModal focuses the first focusable (the close button); start in the form instead.
     el.querySelector<HTMLElement>(
       ".slideover__body input, .slideover__body select, .slideover__body textarea",
@@ -299,6 +303,7 @@ export function SlideOver({
     >
       {rendered && (
         <div className="slideover__panel">
+          <div className="sheet-grabber" aria-hidden="true" />
           <div className="slideover__head">
             <h2 id={titleId} className="slideover__title">
               {open ? title : cachedTitle.current}
@@ -313,6 +318,82 @@ export function SlideOver({
             </button>
           </div>
           <div className="slideover__body">{open ? children : cachedChildren.current}</div>
+        </div>
+      )}
+    </dialog>
+  );
+}
+
+/* ——— Centered modal (native dialog: focus trap, Esc, inert background) ——— */
+
+export function CenterModal({
+  open,
+  title,
+  headerActions,
+  footer,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  headerActions?: ReactNode;
+  footer?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const cachedTitle = useRef(title);
+  const cachedActions = useRef(headerActions);
+  const cachedFooter = useRef(footer);
+  const cachedChildren = useRef(children);
+  if (open) {
+    cachedTitle.current = title;
+    cachedActions.current = headerActions;
+    cachedFooter.current = footer;
+    cachedChildren.current = children;
+  }
+
+  const { rendered, state } = useAnimatedDialog(ref, open, 190);
+
+  const activeFooter = open ? footer : cachedFooter.current;
+  const activeActions = open ? headerActions : cachedActions.current;
+
+  return (
+    <dialog
+      ref={ref}
+      className="cmodal"
+      data-state={state}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+    >
+      {rendered && (
+        <div className="cmodal__panel">
+          <div className="sheet-grabber" aria-hidden="true" />
+          <div className="cmodal__head">
+            <h2 id={titleId} className="cmodal__title">
+              {open ? title : cachedTitle.current}
+            </h2>
+            <div className="cmodal__head-actions">
+              {activeActions}
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onClose}
+                aria-label="Close"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          </div>
+          <div className="cmodal__body">{open ? children : cachedChildren.current}</div>
+          {activeFooter && <div className="cmodal__foot">{activeFooter}</div>}
         </div>
       )}
     </dialog>
@@ -379,6 +460,7 @@ export function Pager({
   note?: string;
 }) {
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (pageCount <= 1 && !note) return null;
   const current = Math.min(page, pageCount);
   const from = (current - 1) * PAGE_SIZE + 1;
   const to = Math.min(current * PAGE_SIZE, total);
@@ -388,27 +470,29 @@ export function Pager({
         {total === 0 ? `0 ${noun}s` : `${from}–${to} of ${total}`}
         {note ? ` ${note}` : ""}
       </span>
-      <div className="pager__nav">
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          disabled={current <= 1}
-          onClick={() => onPage(current - 1)}
-        >
-          Previous
-        </button>
-        <span className="pager__page">
-          Page {current} of {pageCount}
-        </span>
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          disabled={current >= pageCount}
-          onClick={() => onPage(current + 1)}
-        >
-          Next
-        </button>
-      </div>
+      {pageCount > 1 && (
+        <div className="pager__nav">
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            disabled={current <= 1}
+            onClick={() => onPage(current - 1)}
+          >
+            Previous
+          </button>
+          <span className="pager__page">
+            Page {current} of {pageCount}
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            disabled={current >= pageCount}
+            onClick={() => onPage(current + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
     </footer>
   );
 }
@@ -470,7 +554,7 @@ export function ConfirmDialog({
   const titleId = useId();
   const cached = useRef({ title, body, confirmLabel });
   if (open) cached.current = { title, body, confirmLabel };
-  const { rendered, state } = useAnimatedDialog(ref, open, 200);
+  const { rendered, state } = useAnimatedDialog(ref, open, 190);
   const shown = open ? { title, body, confirmLabel } : cached.current;
 
   return (
@@ -541,4 +625,60 @@ export function Progress({ done, total, label }: { done: number; total: number; 
       </div>
     </div>
   );
+}
+
+/* ——— Frosted sliding segmented control ——— */
+
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  className,
+}: {
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string; count?: number }>;
+  onChange: (value: T) => void;
+  label: string;
+  className?: string;
+}) {
+  const activeIdx = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  );
+  return (
+    <div
+      className={className ? `seg ${className}` : "seg"}
+      role="group"
+      aria-label={label}
+      data-pos={String(activeIdx)}
+      style={
+        {
+          "--seg-count": options.length,
+          "--seg-pos": activeIdx,
+        } as CSSProperties
+      }
+    >
+      <span className="seg__thumb" aria-hidden="true" />
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          aria-pressed={opt.value === value}
+          className={opt.value === value ? "seg__btn seg__btn--active" : "seg__btn"}
+          onClick={() => onChange(opt.value)}
+        >
+          {opt.label}
+          {opt.count !== undefined && <span className="seg__count num">{opt.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Strips inbound bracket prefixes like "[Booking] " into a clean display badge + title. */
+export function splitJobTitle(raw: string): { kind: string | null; title: string } {
+  const match = /^\[(Booking|Confirmed|Enquiry)\]\s*(.+)$/i.exec(raw.trim());
+  if (!match) return { kind: null, title: raw.trim() };
+  return { kind: match[1]!, title: match[2]!.trim() };
 }

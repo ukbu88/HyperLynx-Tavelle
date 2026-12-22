@@ -33,8 +33,10 @@ import {
   updateRecurring,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { formatDay, todayIso } from "../lib/dates";
 import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
+import { PageGate } from "./PageGate";
 
 const MONTH_LABEL = new Intl.DateTimeFormat("en-AU", { month: "long", year: "numeric" });
 const FREQUENCIES = Object.keys(FREQUENCY_LABEL) as Frequency[];
@@ -61,9 +63,17 @@ export function FinancePage() {
   const view = params.get("show") === "recurring" ? "recurring" : "entries";
   const hasProjects = activeBusiness.modules.includes("projects");
 
-  const [entries, setEntries] = useState<FinanceEntry[] | null>(null);
-  const [recurring, setRecurring] = useState<Recurring[] | null>(null);
-  const [summary, setSummary] = useState<FinanceSummary | null>(null);
+  const entriesKey = `finance:entries:${month}`;
+  const restKey = `finance:rest:${today}`;
+  const cachedEntries = getViewCache<FinanceEntry[]>(activeBusiness.id, entriesKey);
+  const cachedRest = getViewCache<{ recurring: Recurring[]; summary: FinanceSummary | null }>(
+    activeBusiness.id,
+    restKey,
+  );
+
+  const [entries, setEntries] = useState<FinanceEntry[] | null>(cachedEntries ?? null);
+  const [recurring, setRecurring] = useState<Recurring[] | null>(cachedRest?.recurring ?? null);
+  const [summary, setSummary] = useState<FinanceSummary | null>(cachedRest?.summary ?? null);
   const [error, setError] = useState<string | null>(null);
   const [entryPanel, setEntryPanel] = useState<EntryTarget | null>(null);
   const [recurringPanel, setRecurringPanel] = useState<RecurringTarget | null>(null);
@@ -78,22 +88,53 @@ export function FinancePage() {
     setParams(next, { replace: true });
   }
 
-  const loadEntries = useCallback(async () => {
-    const res = await listFinanceEntries(monthRange(month));
-    if (res.ok) setEntries(res.data.entries);
-    else setError(res.error);
-  }, [month]);
+  const loadEntries = useCallback(
+    async (force = false) => {
+      const cached = getViewCache<FinanceEntry[]>(activeBusiness.id, entriesKey);
+      if (!force && cached) setEntries(cached);
+      const res = await fetchApiCached(
+        activeBusiness.id,
+        entriesKey,
+        () => listFinanceEntries(monthRange(month)),
+        { force, map: (d) => d.entries },
+      );
+      if (res.ok) {
+        setEntries(res.data.entries);
+        setViewCache(activeBusiness.id, entriesKey, res.data.entries);
+      } else setError(res.error);
+    },
+    [activeBusiness.id, entriesKey, month],
+  );
 
-  const loadRest = useCallback(async () => {
-    const [recurringRes, summaryRes] = await Promise.all([listRecurring(), getFinanceSummary(today)]);
-    if (recurringRes.ok) setRecurring(recurringRes.data.recurring);
-    else setError(recurringRes.error);
-    if (summaryRes.ok) setSummary(summaryRes.data.summary);
-  }, [today]);
+  const loadRest = useCallback(
+    async (force = false) => {
+      const [recurringRes, summaryRes] = await Promise.all([
+        fetchApiCached(activeBusiness.id, `${restKey}:recurring`, listRecurring, {
+          force,
+          map: (d) => d.recurring,
+        }),
+        fetchApiCached(activeBusiness.id, `${restKey}:summary`, () => getFinanceSummary(today), {
+          force,
+          map: (d) => d.summary,
+        }),
+      ]);
+      const nextRecurring = recurringRes.ok ? recurringRes.data.recurring : null;
+      const nextSummary = summaryRes.ok ? summaryRes.data.summary : null;
+      if (nextRecurring) setRecurring(nextRecurring);
+      else if (!recurringRes.ok) setError(recurringRes.error);
+      if (nextSummary) setSummary(nextSummary);
+      if (nextRecurring || nextSummary) {
+        setViewCache(activeBusiness.id, restKey, {
+          recurring: nextRecurring ?? recurring ?? [],
+          summary: nextSummary ?? summary ?? null,
+        });
+      }
+    },
+    [activeBusiness.id, restKey, today],
+  );
 
   useEffect(() => {
     if (!canManage) return;
-    setEntries(null);
     setError(null);
     void loadEntries();
   }, [canManage, loadEntries]);
@@ -123,7 +164,8 @@ export function FinancePage() {
   }, [entries]);
 
   async function reloadAll() {
-    await Promise.all([loadEntries(), loadRest()]);
+    invalidateViewCache(activeBusiness.id, "overview:");
+    await Promise.all([loadEntries(true), loadRest(true)]);
   }
 
   async function record(item: Recurring) {
@@ -154,8 +196,10 @@ export function FinancePage() {
   const due = summary?.due ?? [];
   const categories = [...new Set((entries ?? []).map((e) => e.category))];
 
+  const ready = (entries !== null && recurring !== null) || error !== null;
+
   return (
-    <>
+    <PageGate ready={ready}>
       <PageHeader
         title="Finances"
         actions={
@@ -494,7 +538,7 @@ export function FinancePage() {
           />
         )}
       </SlideOver>
-    </>
+    </PageGate>
   );
 }
 

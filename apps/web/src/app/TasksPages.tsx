@@ -20,8 +20,10 @@ import {
   updateTask,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { formatDay, todayIso } from "../lib/dates";
-import { ConfirmDialog, Field, Icon, PageHeader, SlideOver } from "./ui";
+import { ConfirmDialog, Field, Icon, PageHeader, SegmentedControl, SlideOver } from "./ui";
+import { PageGate } from "./PageGate";
 
 const WEEKDAY = new Intl.DateTimeFormat("en-AU", { weekday: "short" });
 
@@ -69,7 +71,7 @@ function useMembers() {
  */
 export function TaskQuickAdd({
   customerId,
-  placeholder = "Add a task, e.g. Call Sam fri",
+  placeholder = "Add a task, e.g. Order parts fri",
   onAdded,
   compact,
 }: {
@@ -440,19 +442,33 @@ export function TasksPage() {
   const [params, setParams] = useSearchParams();
   const who: Who = params.get("who") === "all" ? "all" : "me";
   const [showDone, setShowDone] = useState(false);
-  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [tasks, setTasks] = useState<Task[] | null>(
+    () => getViewCache<Task[]>(activeBusiness.id, `tasks:${who}`) ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [open, setOpen] = useState<Task | null>(null);
   const today = todayIso();
   const addRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    const res = await listTasks({ ...(who === "me" ? { for: "me" as const } : {}), done: true });
-    if (res.ok) setTasks(res.data.tasks);
-    else setError(res.error);
-  }, [who]);
+  const load = useCallback(
+    async (force = false) => {
+      setError(null);
+      const cached = getViewCache<Task[]>(activeBusiness.id, `tasks:${who}`);
+      if (!force && cached) setTasks(cached);
+      const res = await fetchApiCached(
+        activeBusiness.id,
+        `tasks:${who}`,
+        () => listTasks({ ...(who === "me" ? { for: "me" as const } : {}), done: true }),
+        { force, map: (d) => d.tasks },
+      );
+      if (res.ok) {
+        setTasks(res.data.tasks);
+        setViewCache(activeBusiness.id, `tasks:${who}`, res.data.tasks);
+      } else setError(res.error);
+    },
+    [activeBusiness.id, who],
+  );
 
   useEffect(() => {
     void load();
@@ -489,36 +505,29 @@ export function TasksPage() {
   const doneCount = (tasks ?? []).filter((t) => t.done).length;
 
   return (
-    <>
-      <PageHeader title="Tasks" />
-
-      <div className="tasks-bar">
-        <div className="views views--inline" role="group" aria-label="Whose tasks">
-          {(
-            [
-              { key: "me", label: "Mine" },
-              { key: "all", label: "Everyone’s" },
-            ] as const
-          ).map((v) => (
-            <button
-              key={v.key}
-              type="button"
-              aria-pressed={who === v.key}
-              className={who === v.key ? "view view--active" : "view"}
-              onClick={() => setParams(v.key === "me" ? {} : { who: v.key }, { replace: true })}
-            >
-              {v.label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <PageGate ready={tasks !== null || error !== null}>
+      <PageHeader
+        title="Tasks"
+        actions={
+          <SegmentedControl
+            label="Whose tasks"
+            value={who}
+            options={[
+              { value: "me", label: "Mine" },
+              { value: "all", label: "Everyone’s" },
+            ]}
+            onChange={(v) => setParams(v === "me" ? {} : { who: v }, { replace: true })}
+          />
+        }
+      />
 
       <section className="frame tasks" aria-label="Tasks">
         <div className="tasks__add" ref={addRef}>
           <TaskQuickAdd
             onAdded={async (t) => {
               notify(t.dueDate ? `Added, due ${friendlyDue(t.dueDate, today)}` : "Added");
-              await load();
+              invalidateViewCache(activeBusiness.id, "overview:");
+              await load(true);
             }}
           />
         </div>
@@ -539,10 +548,7 @@ export function TasksPage() {
         {tasks !== null && openCount === 0 && (
           <div className="frame__state">
             <p className="frame__state-title">Nothing to do</p>
-            <p>
-              Add what’s on your mind above. Put a day on the end, like “tomorrow” or “fri”, and it
-              gets a due date.
-            </p>
+            <p>Add a task above — end with “tomorrow” or “fri” to set a due date.</p>
           </div>
         )}
 
@@ -607,10 +613,11 @@ export function TasksPage() {
         onChanged={async (message) => {
           setOpen(null);
           notify(message);
-          await load();
+          invalidateViewCache(activeBusiness.id, "overview:");
+          await load(true);
         }}
       />
-    </>
+    </PageGate>
   );
 }
 

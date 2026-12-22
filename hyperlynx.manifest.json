@@ -1,0 +1,46 @@
+{
+  "manifestVersion": "1",
+  "appId": "hyperlynx-tavelle",
+  "name": "Tavelle (HyperLynx OCP Core)",
+  "platform": "ocp",
+  "kind": "web_app",
+  "appVersion": "0.1.0",
+  "protocolVersion": "2026-03",
+  "sdk": {
+    "name": "@hyperlynx/ocp-contracts",
+    "version": "0.1.0"
+  },
+  "capabilities": [
+    "observability.traffic",
+    "observability.engagement",
+    "observability.heatmaps",
+    "observability.health",
+    "publishing.repair_cases",
+    "publishing.articles",
+    "leads.inbound",
+    "attribution.outcomes"
+  ],
+  "endpoints": {
+    "health": "/api/health"
+  },
+  "privacy": {
+    "consentMode": "notice_opt_out",
+    "respectGpc": true,
+    "retentionDays": 30,
+    "excludePaths": ["/api", "/track", "/portal", "/admin"],
+    "collectHeatmaps": true,
+    "collectHealth": true
+  },
+  "rules": [
+    "Tavelle consumes OCP capabilities; keep OCP code isolated under packages/ocp-* and apps/api/src/ocp/.",
+    "Two-plane auth: private HMAC secrets stay server-side; browser ingest keys (ocp_pub_*) are strictly write-only.",
+    "Enforce (orgId, businessId) tenant isolation and RBAC on every read, mutation, and AI tool.",
+    "Never store IP addresses, cross-site visitor IDs, keystrokes, or form contents in analytics.",
+    "Never send raw customer PII into AI analytics prompts without explicit authorisation."
+  ],
+  "verifyCommands": [
+    "pnpm.cmd typecheck",
+    "pnpm.cmd test",
+    "pnpm.cmd --filter @tavelle/web build"
+  ]
+}

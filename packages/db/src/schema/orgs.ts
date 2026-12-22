@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { user } from "./auth.js";
+import { businesses } from "./businesses.js";
 
 /** Staff roles within an organisation (portal_client is portal-only). */
 export const STAFF_ROLES = ["owner", "admin", "member", "viewer"] as const;
@@ -45,6 +46,37 @@ export const memberships = sqliteTable(
   (table) => [
     uniqueIndex("memberships_org_user_uidx").on(table.orgId, table.userId),
     index("memberships_user_idx").on(table.userId),
+  ],
+);
+
+/**
+ * Optional per-business access allowlist for non-owner org members.
+ * 0 rows for a membership = access to all org businesses (backward-compatible).
+ * 1+ rows = strictly restricted to the listed businesses. Owners always have all.
+ */
+export const membershipBusinessAccess = sqliteTable(
+  "membership_business_access",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    membershipId: text("membership_id")
+      .notNull()
+      .references(() => memberships.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("membership_business_access_uidx").on(
+      table.membershipId,
+      table.businessId,
+    ),
+    index("membership_business_access_org_idx").on(table.orgId, table.membershipId),
   ],
 );
 

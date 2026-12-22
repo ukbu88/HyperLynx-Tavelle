@@ -2,11 +2,20 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { intelligenceMessages, intelligenceSessions, type TavelleDb } from "@tavelle/db";
 import {
+  AgentMemoryCreateInputSchema,
+  AgentMemoryUpdateInputSchema,
+  AgentReminderCreateInputSchema,
+  AgentReminderUpdateInputSchema,
   IntelligenceMessageSchema,
   IntelligenceOps,
   IntelligenceSessionSummarySchema,
   IntelligenceTurnInputSchema,
   IntelligenceTurnResponseSchema,
+  PortalNotificationSchema,
+  PushSubscribeInputSchema,
+  PushUnsubscribeInputSchema,
+  StaffNotificationPrefsUpdateSchema,
+  type AgentProposalStatus,
   type IntelligenceCitation,
   type IntelligenceStreamEvent,
   type IntelligenceTurnInput,
@@ -16,8 +25,41 @@ import type { AppVariables, Env } from "../../env.js";
 import { getDb } from "../../lib/db.js";
 import { newId } from "../../lib/ids.js";
 import { guardBusiness } from "../../middleware/guards.js";
+import { requireSessionUser } from "../../middleware/session.js";
+import { listAccountsForUser } from "../portal/service.js";
+import {
+  latestNotificationFor,
+  removePushSubscription,
+  savePushSubscription,
+} from "../portal/notify.js";
 import { resolveIntelligenceContext } from "./context.js";
 import { runIntelligenceTurn } from "./gemini.js";
+import {
+  deleteUserMemory,
+  listUserMemories,
+  updateUserMemory,
+  upsertUserMemory,
+} from "./memory.js";
+import {
+  getOrDefaultPrefs,
+  latestStaffNotificationForUser,
+  listStaffNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  updatePrefs,
+} from "./notifications.js";
+import {
+  approveAndExecuteProposal,
+  dismissProposal,
+  listProposals,
+} from "./proposals.js";
+import {
+  createReminder,
+  deleteReminder,
+  listReminders,
+  updateReminder,
+} from "./reminders.js";
+import { processAgentWatcher } from "./watcher.js";
 
 type AppContext = Context<{ Bindings: Env; Variables: AppVariables }>;
 
@@ -324,6 +366,7 @@ intelligenceRoutes.post("/intelligence/turn", async (c) => {
     env: c.env,
     db: prep.db,
     ctx: prep.ctx,
+    sessionId: prep.sessionId,
     history: prep.priorRows.map((m) => ({
       role: m.role as "user" | "assistant",
       content: m.content,
@@ -377,6 +420,7 @@ intelligenceRoutes.post("/intelligence/turn/stream", async (c) => {
           env: c.env,
           db: prep.db,
           ctx: prep.ctx,
+          sessionId: prep.sessionId,
           history: prep.priorRows.map((m) => ({
             role: m.role as "user" | "assistant",
             content: m.content,
@@ -429,5 +473,297 @@ intelligenceRoutes.post("/intelligence/turn/stream", async (c) => {
       "cache-control": "no-cache, no-transform",
       "x-accel-buffering": "no",
     },
+  });
+});
+
+/* ——— Persistent per-user memories ——— */
+
+intelligenceRoutes.get("/intelligence/memories", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const memories = await listUserMemories(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    userId: guard.tenant.actorUserId,
+    businessId: guard.tenant.businessId,
+    limit: 100,
+  });
+  return c.json({ op: IntelligenceOps.listMemories, memories });
+});
+
+intelligenceRoutes.post("/intelligence/memories", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = AgentMemoryCreateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid memory." },
+      400,
+    );
+  }
+  const memory = await upsertUserMemory(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    userId: guard.tenant.actorUserId,
+    businessId: guard.tenant.businessId,
+    input: parsed.data,
+    source: "user",
+  });
+  return c.json({ op: IntelligenceOps.createMemory, memory }, 201);
+});
+
+intelligenceRoutes.patch("/intelligence/memories/:id", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = AgentMemoryUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const memory = await updateUserMemory(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    userId: guard.tenant.actorUserId,
+    id: c.req.param("id"),
+    patch: parsed.data,
+  });
+  if (!memory) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: IntelligenceOps.updateMemory, memory });
+});
+
+intelligenceRoutes.delete("/intelligence/memories/:id", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const deleted = await deleteUserMemory(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    userId: guard.tenant.actorUserId,
+    id: c.req.param("id"),
+  });
+  if (!deleted) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: IntelligenceOps.deleteMemory, id: c.req.param("id") });
+});
+
+/* ——— Inline action proposals (ask before acting) ——— */
+
+intelligenceRoutes.get("/intelligence/proposals", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const sessionId = c.req.query("sessionId") || undefined;
+  const status = c.req.query("status") as AgentProposalStatus | undefined;
+  const proposals = await listProposals(getDb(c.env), guard.tenant, {
+    sessionId,
+    status,
+  });
+  return c.json({ op: IntelligenceOps.listProposals, proposals });
+});
+
+intelligenceRoutes.post("/intelligence/proposals/:id/approve", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const res = await approveAndExecuteProposal(
+    c.env,
+    getDb(c.env),
+    guard.tenant,
+    c.req.param("id"),
+  );
+  if (!res.ok) {
+    return c.json(
+      {
+        error: "proposal_failed",
+        message: res.error,
+        ...(res.proposal ? { proposal: res.proposal } : {}),
+      },
+      res.status,
+    );
+  }
+  return c.json({ op: IntelligenceOps.approveProposal, proposal: res.proposal });
+});
+
+intelligenceRoutes.post("/intelligence/proposals/:id/dismiss", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const res = await dismissProposal(getDb(c.env), guard.tenant, c.req.param("id"));
+  if (!res.ok) return c.json({ error: "proposal_rejected", message: res.error }, res.status);
+  return c.json({ op: IntelligenceOps.dismissProposal, proposal: res.proposal });
+});
+
+/* ——— Personal reminders ——— */
+
+intelligenceRoutes.get("/intelligence/reminders", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const statusParam = c.req.query("status") as
+    | "open"
+    | "pending"
+    | "notified"
+    | "done"
+    | "dismissed"
+    | "all"
+    | undefined;
+  const reminders = await listReminders(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+    status: statusParam ?? "all",
+  });
+  return c.json({ op: IntelligenceOps.listReminders, reminders });
+});
+
+intelligenceRoutes.post("/intelligence/reminders", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = AgentReminderCreateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid reminder." },
+      400,
+    );
+  }
+  const res = await createReminder(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+    input: parsed.data,
+  });
+  if (!res.ok) return c.json({ error: "invalid_due_at", message: res.error }, 400);
+  return c.json({ op: IntelligenceOps.createReminder, reminder: res.reminder }, 201);
+});
+
+intelligenceRoutes.patch("/intelligence/reminders/:id", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const parsed = AgentReminderUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const res = await updateReminder(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+    id: c.req.param("id"),
+    input: parsed.data,
+  });
+  if (!res.ok) return c.json({ error: "reminder_error", message: res.error }, res.status);
+  return c.json({ op: IntelligenceOps.updateReminder, reminder: res.reminder });
+});
+
+intelligenceRoutes.delete("/intelligence/reminders/:id", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const deleted = await deleteReminder(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+    id: c.req.param("id"),
+  });
+  if (!deleted) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: IntelligenceOps.deleteReminder, id: c.req.param("id") });
+});
+
+/* ——— Staff notifications, Web Push & proactive watcher ——— */
+
+intelligenceRoutes.get("/notifications/push/key", (c) => {
+  if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
+  const ready = Boolean(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY);
+  return c.json({ publicKey: ready ? c.env.VAPID_PUBLIC_KEY : null });
+});
+
+intelligenceRoutes.post("/notifications/push/subscribe", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = PushSubscribeInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message }, 400);
+  }
+  await savePushSubscription(getDb(c.env), user.id, parsed.data);
+  return c.json({ ok: true }, 201);
+});
+
+intelligenceRoutes.post("/notifications/push/unsubscribe", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = PushUnsubscribeInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  await removePushSubscription(getDb(c.env), user.id, parsed.data.endpoint);
+  return c.json({ ok: true });
+});
+
+/** Zero-payload Service Worker fetch: staff alert first, then portal fallback. */
+intelligenceRoutes.get("/notifications/latest", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const db = getDb(c.env);
+  const staffLatest = await latestStaffNotificationForUser(db, user.id);
+  if (staffLatest) {
+    return c.json({ notification: PortalNotificationSchema.parse(staffLatest) });
+  }
+  const accounts = await listAccountsForUser(db, user.id);
+  const portalLatest = await latestNotificationFor(db, accounts);
+  return c.json({
+    notification: portalLatest ? PortalNotificationSchema.parse(portalLatest) : null,
+  });
+});
+
+intelligenceRoutes.get("/notifications", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const data = await listStaffNotifications(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+  });
+  return c.json({ op: IntelligenceOps.listNotifications, ...data });
+});
+
+intelligenceRoutes.post("/notifications/:id/read", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const ok = await markNotificationRead(getDb(c.env), user.id, c.req.param("id"));
+  if (!ok) return c.json({ error: "not_found" }, 404);
+  return c.json({ op: IntelligenceOps.markNotificationRead, id: c.req.param("id") });
+});
+
+intelligenceRoutes.post("/notifications/read-all", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const count = await markAllNotificationsRead(getDb(c.env), {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+  });
+  return c.json({ op: IntelligenceOps.markAllNotificationsRead, count });
+});
+
+intelligenceRoutes.get("/notifications/prefs", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const prefs = await getOrDefaultPrefs(getDb(c.env), user.id);
+  return c.json({ op: IntelligenceOps.getNotificationPrefs, prefs });
+});
+
+intelligenceRoutes.patch("/notifications/prefs", async (c) => {
+  const user = requireSessionUser(c);
+  if (!user) return c.json({ error: "unauthorized" }, 401);
+  const parsed = StaffNotificationPrefsUpdateSchema.safeParse(
+    await c.req.json().catch(() => null),
+  );
+  if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
+  const prefs = await updatePrefs(getDb(c.env), user.id, parsed.data);
+  return c.json({ op: IntelligenceOps.updateNotificationPrefs, prefs });
+});
+
+intelligenceRoutes.post("/notifications/check-now", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const db = getDb(c.env);
+  const summary = await processAgentWatcher(c.env, db, {
+    onlyUserId: guard.tenant.actorUserId,
+    onlyBusinessId: guard.tenant.businessId,
+  });
+  const data = await listStaffNotifications(db, {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+  });
+  return c.json({
+    op: IntelligenceOps.checkNotificationsNow,
+    summary,
+    ...data,
   });
 });

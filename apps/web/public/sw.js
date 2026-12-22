@@ -42,9 +42,9 @@ self.addEventListener("fetch", (event) => {
 self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
-      let note = { title: "Tavelle", body: "There’s something new on your account.", url: "/portal" };
+      let note = { title: "Tavelle", body: "There’s something new waiting for you.", url: "/app" };
       try {
-        const res = await fetch("/api/portal/notifications/latest", { credentials: "include" });
+        const res = await fetch("/api/notifications/latest", { credentials: "include" });
         if (res.ok) {
           const data = await res.json();
           if (data && data.notification) note = data.notification;
@@ -57,7 +57,7 @@ self.addEventListener("push", (event) => {
         icon: "/icons/tavelle-192.png",
         badge: "/icons/tavelle-192.png",
         tag: note.id || "tavelle",
-        data: { url: note.url || "/portal" },
+        data: { url: note.url || "/app" },
       });
     })(),
   );
@@ -65,7 +65,7 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL(event.notification.data?.url || "/portal", self.location.origin).href;
+  const url = new URL(event.notification.data?.url || "/app", self.location.origin).href;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

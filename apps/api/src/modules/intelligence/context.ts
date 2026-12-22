@@ -1,8 +1,16 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { businesses, clients, organisations, pages, type TavelleDb } from "@tavelle/db";
-import type { Permission, StaffRole, UiContextSnapshot } from "@tavelle/contracts";
+import type {
+  AgentMemory,
+  AgentReminder,
+  Permission,
+  StaffRole,
+  UiContextSnapshot,
+} from "@tavelle/contracts";
 import { ROLE_PERMISSIONS } from "@tavelle/contracts";
 import type { AppSessionUser, BusinessTenantContext } from "../../env.js";
+import { listUserMemories } from "./memory.js";
+import { listReminders } from "./reminders.js";
 
 export type ResolvedIntelligenceContext = {
   orgId: string;
@@ -13,6 +21,7 @@ export type ResolvedIntelligenceContext = {
   enabledModules: readonly string[];
   user: AppSessionUser;
   role: StaffRole;
+  membershipId?: string;
   permissions: readonly Permission[];
   today: string;
   ui: UiContextSnapshot;
@@ -21,6 +30,8 @@ export type ResolvedIntelligenceContext = {
   focusedRecord: string | null;
   activeCustomer: { id: string; name: string; status: string } | null;
   activePage: { id: string; title: string; kind: string } | null;
+  memories: AgentMemory[];
+  upcomingReminders: AgentReminder[];
 };
 
 /** Extract entity IDs from Tavelle workspace URLs when not explicitly supplied. */
@@ -63,7 +74,7 @@ export async function resolveIntelligenceContext(
 
   const { customerId, pageId } = inferUiIds(ui);
 
-  const [activeCustomer, activePage] = await Promise.all([
+  const [activeCustomer, activePage, memories, upcomingReminders] = await Promise.all([
     customerId && tenant.modules.includes("crm")
       ? db
           .select({ id: clients.id, name: clients.name, status: clients.status })
@@ -92,6 +103,19 @@ export async function resolveIntelligenceContext(
           )
           .get()
       : Promise.resolve(undefined),
+    listUserMemories(db, {
+      orgId: tenant.orgId,
+      userId: user.id,
+      businessId: tenant.businessId,
+      limit: 30,
+    }),
+    listReminders(db, {
+      orgId: tenant.orgId,
+      businessId: tenant.businessId,
+      userId: user.id,
+      status: "open",
+      limit: 8,
+    }),
   ]);
 
   const activeTab =
@@ -108,6 +132,7 @@ export async function resolveIntelligenceContext(
     enabledModules: tenant.modules,
     user,
     role: tenant.role,
+    membershipId: tenant.membershipId,
     permissions: ROLE_PERMISSIONS[tenant.role],
     today: new Date().toISOString().slice(0, 10),
     ui: ui ?? { pathname: "/app", env: "business" },
@@ -116,5 +141,7 @@ export async function resolveIntelligenceContext(
     focusedRecord,
     activeCustomer: activeCustomer ?? null,
     activePage: activePage ?? null,
+    memories,
+    upcomingReminders,
   };
 }

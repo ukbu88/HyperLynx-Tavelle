@@ -32,15 +32,41 @@ describe("isDevAuthBypass", () => {
     }
   });
 
-  it("is off on any non-loopback host", () => {
+  it("is on for private LAN, Tailscale, and .local hosts in development", () => {
+    for (const url of [
+      "http://192.168.1.107:5173/api/me",
+      "http://10.0.0.5:5173/api/me",
+      "http://172.16.0.2:5173/api/me",
+      "http://100.122.203.63:5173/api/me",
+      "http://my-pc.local:5173/api/me",
+    ]) {
+      expect(isDevAuthBypass(env(ON), url)).toBe(true);
+    }
+  });
+
+  it("is off on any non-local host, range boundary, or non-dev environment", () => {
     for (const url of [
       "https://tavelle-api-staging.ukbu88.workers.dev/api/me",
       "https://tavelle-api.ukbu88.workers.dev/api/me",
       "http://localhost.example.com/api/me",
+      "http://203.0.113.10:5173/api/me",
+      "http://172.15.0.1:5173/api/me",
+      "http://172.32.0.1:5173/api/me",
+      "http://100.63.0.1:5173/api/me",
+      "http://100.128.0.1:5173/api/me",
       "not a url",
     ]) {
       expect(isDevAuthBypass(env(ON), url)).toBe(false);
     }
+
+    for (const ENVIRONMENT of ["staging", "production", undefined]) {
+      expect(
+        isDevAuthBypass(env({ ENVIRONMENT, DEV_AUTH_BYPASS: "1" }), "http://192.168.1.107:5173/api/me"),
+      ).toBe(false);
+    }
+    expect(
+      isDevAuthBypass(env({ ENVIRONMENT: "development" }), "http://192.168.1.107:5173/api/me"),
+    ).toBe(false);
   });
 });
 

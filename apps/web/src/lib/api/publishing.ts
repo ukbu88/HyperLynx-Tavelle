@@ -7,6 +7,8 @@ import type {
   RepairMedia,
   RepairMediaRole,
   RepairRecord,
+  RepairUpdateInput,
+  ScheduleCadence,
   WebsiteConnection,
   WebsiteConnectionCreateInput,
 } from "@tavelle/contracts";
@@ -29,6 +31,16 @@ export function createRepair(input: RepairCreateInput) {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function updateRepair(id: string, patch: RepairUpdateInput) {
+  return api<{ op: string; repair: RepairRecord; justCompleted?: boolean }>(
+    `/api/repairs/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    },
+  );
 }
 
 export function uploadRepairMedia(
@@ -96,6 +108,61 @@ export function rejectContent(id: string, reason: string) {
       method: "POST",
       body: JSON.stringify({ reason }),
     },
+  );
+}
+
+export function scheduleContent(
+  id: string,
+  websiteConnectionId: string,
+  scheduledFor: string,
+) {
+  return api<{ op: string; item: ContentItem }>(
+    `/api/content/${encodeURIComponent(id)}/schedule`,
+    {
+      method: "POST",
+      body: JSON.stringify({ websiteConnectionId, scheduledFor }),
+    },
+  );
+}
+
+export function unscheduleContent(id: string) {
+  return api<{ op: string; item: ContentItem }>(
+    `/api/content/${encodeURIComponent(id)}/unschedule`,
+    { method: "POST" },
+  );
+}
+
+export function batchApproveContent(contentItemIds: string[]) {
+  return api<{
+    op: string;
+    approved: ContentItem[];
+    skipped: Array<{ id: string; reason: string }>;
+  }>("/api/content/batch-approve", {
+    method: "POST",
+    body: JSON.stringify({ contentItemIds }),
+  });
+}
+
+export function batchScheduleContent(input: {
+  contentItemIds: string[];
+  websiteConnectionId: string;
+  cadence: ScheduleCadence;
+  startFrom?: string;
+}) {
+  return api<{
+    op: string;
+    scheduled: ContentItem[];
+    skipped: Array<{ id: string; reason: string }>;
+  }>("/api/content/batch-schedule", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function runScheduledPublications() {
+  return api<{ op: string; checked: number; published: number; failed: number }>(
+    "/api/publishing/run-scheduled",
+    { method: "POST" },
   );
 }
 

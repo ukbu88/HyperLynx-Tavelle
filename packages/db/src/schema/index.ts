@@ -11,6 +11,7 @@ export {
 export {
   organisations,
   memberships,
+  membershipBusinessAccess,
   invitations,
   orgBranding,
   workspaceNotes,
@@ -46,7 +47,15 @@ export { calendarEvents } from "./calendar.js";
 export { pages, pageLinks } from "./pages.js";
 export { libraryFiles } from "./documents.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";
-export { intelligenceSessions, intelligenceMessages } from "./intelligence.js";
+export {
+  intelligenceSessions,
+  intelligenceMessages,
+  agentMemories,
+  agentActionProposals,
+  agentReminders,
+  staffNotifications,
+  staffNotificationPrefs,
+} from "./intelligence.js";
 export {
   repairRecords,
   repairMedia,
@@ -57,3 +66,14 @@ export {
 export { rateLimits } from "./security.js";
 export { websiteEvents } from "./analytics.js";
 export { outreachTemplates, outreachMessages } from "./outreach.js";
+export {
+  ocpPackages,
+  ocpEnvironments,
+  ocpSessions,
+  ocpEventsRaw,
+  ocpDailyPageMetrics,
+  ocpDailySectionMetrics,
+  ocpHeatmapBuckets,
+  ocpLeadAttributions,
+  ocpDailyAiAgentMetrics,
+} from "./ocp.js";
