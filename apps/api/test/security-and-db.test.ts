@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import {
   activityEvents,
@@ -286,6 +286,134 @@ describe("cross-business isolation & inbound webhook actor selection", () => {
       expect(events.length).toBeGreaterThan(0);
       expect(events.every((e) => e.actorUserId === ownerId)).toBe(true);
     } finally {
+      sqlite.close();
+    }
+  });
+
+  it("sends one Twilio SMS to the business phone on booking_request and skips duplicate replays", async () => {
+    const { sqlite, d1, db } = createMigratedTestDb();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ sid: "SM123" }), { status: 201 }),
+    );
+    try {
+      const orgId = "org_sms";
+      const bizId = "biz_sms";
+      const ownerId = "usr_sms_owner";
+      const token = "sms_tok_1234567890abcdef123456";
+
+      await db.insert(user).values({
+        id: ownerId,
+        name: "Owner",
+        email: "team@huskytechrepairs.com.au",
+        emailVerified: true,
+      });
+      await db.insert(organisations).values({ id: orgId, name: "Husky", slug: "husky" });
+      await db.insert(memberships).values({
+        id: "mem_sms",
+        orgId,
+        userId: ownerId,
+        role: "owner",
+        status: "active",
+      });
+      await db.insert(businesses).values({
+        id: bizId,
+        orgId,
+        name: "Husky Tech Repairs",
+        slug: "husky-tech-repairs",
+        kind: "service",
+        inboundLeadToken: token,
+      });
+      await db.insert(businessModuleConfig).values([
+        {
+          id: "mod_sms_crm",
+          orgId,
+          businessId: bizId,
+          moduleKey: "crm",
+          enabled: true,
+        },
+        {
+          id: "mod_sms_portal",
+          orgId,
+          businessId: bizId,
+          moduleKey: "portal",
+          enabled: false,
+          settings: JSON.stringify({
+            issuer: {
+              tradingName: "Husky Tech Repairs",
+              email: "team@huskytechrepairs.com.au",
+              phone: "0404 406 644",
+            },
+          }),
+        },
+      ]);
+
+      const waitUntilPromises: Promise<unknown>[] = [];
+      const ctx = {
+        waitUntil(p: Promise<unknown>) {
+          waitUntilPromises.push(p);
+        },
+        passThroughOnException() {},
+      } as unknown as ExecutionContext;
+
+      const env = makeEnv(d1, {
+        TWILIO_ACCOUNT_SID: "AC_TEST_SID",
+        TWILIO_AUTH_TOKEN: "test-auth-token",
+        TWILIO_FROM: "+61400000000",
+      });
+
+      const payload = JSON.stringify({
+        name: "Jordan Lee",
+        contactName: "Jordan Lee",
+        email: "jordan@example.com",
+        phone: "0412345678",
+        externalId: "HUS-001042",
+        leadKind: "booking_request",
+        wants: "Apple iPhone 15 — screen-cracked",
+        deviceSummary: "Apple iPhone 15",
+      });
+
+      const res1 = await app.fetch(
+        new Request(`https://tavelle.example.com/api/inbound/leads/${token}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: payload,
+        }),
+        env,
+        ctx,
+      );
+      expect(res1.status).toBe(201);
+      await Promise.all(waitUntilPromises);
+
+      const twilioCalls = fetchSpy.mock.calls.filter(([url]) =>
+        String(url).includes("api.twilio.com"),
+      );
+      expect(twilioCalls).toHaveLength(1);
+      const formBody = new URLSearchParams(String(twilioCalls[0]?.[1]?.body ?? ""));
+      expect(formBody.get("To")).toBe("+61404406644");
+      expect(formBody.get("Body")).toContain("New booking request: Jordan Lee");
+      expect(formBody.get("Body")).toContain("HUS-001042");
+      expect(formBody.get("Body")).toContain("Apple iPhone 15 — screen-cracked");
+      expect(formBody.get("Body")).toContain("0412345678");
+      expect(formBody.get("Body")).toContain("/app/customers/");
+
+      // Replaying the same externalId must return 200 duplicate without sending a second SMS.
+      const res2 = await app.fetch(
+        new Request(`https://tavelle.example.com/api/inbound/leads/${token}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: payload,
+        }),
+        env,
+        ctx,
+      );
+      expect(res2.status).toBe(200);
+      expect(await res2.json()).toMatchObject({ duplicate: true });
+      await Promise.all(waitUntilPromises);
+      expect(
+        fetchSpy.mock.calls.filter(([url]) => String(url).includes("api.twilio.com")),
+      ).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
       sqlite.close();
     }
   });

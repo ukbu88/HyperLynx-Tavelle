@@ -370,7 +370,7 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
         : `New website enquiry: ${made.customer.name}`;
   const summaryParts = [
     parsed.data.externalId,
-    parsed.data.deviceSummary ?? parsed.data.wants,
+    parsed.data.wants ?? parsed.data.deviceSummary,
     parsed.data.phone ?? parsed.data.email,
   ].filter(Boolean);
   const alertWork = notifyStaffInstant(
