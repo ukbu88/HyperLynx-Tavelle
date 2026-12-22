@@ -311,6 +311,11 @@ export async function dispatchPublication(
         lastError = null;
         break;
       }
+      if (res.status === 413) {
+        lastError =
+          "Payload too large for destination website (HTTP 413). Select fewer photos or re-upload smaller images.";
+        break;
+      }
       const errText = await res.text().catch(() => "");
       lastError = `HTTP ${res.status}${errText ? `: ${errText.slice(0, 180)}` : ""}`;
       // Do not retry non-transient 4xx errors other than 429.

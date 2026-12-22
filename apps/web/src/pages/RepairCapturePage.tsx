@@ -8,6 +8,7 @@ import {
   type RepairOutcome,
 } from "@tavelle/contracts";
 import { createRepair, fetchMe, switchBusiness, uploadRepairMedia } from "../lib/api";
+import { compressRepairImage } from "../lib/image-resize";
 import { authClient } from "../lib/auth-client";
 import { Icon } from "../app/ui";
 import { Splash } from "../shell/Splash";
@@ -200,7 +201,8 @@ export function RepairCapturePage() {
     const uploadWarnings: string[] = [];
     let uploaded = 0;
     for (const photo of photos) {
-      const up = await uploadRepairMedia(res.data.repair.id, photo.file, photo.role);
+      const compressed = await compressRepairImage(photo.file);
+      const up = await uploadRepairMedia(res.data.repair.id, compressed, photo.role);
       if (up.ok) {
         uploaded++;
       } else {
