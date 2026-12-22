@@ -31,6 +31,7 @@ import {
 import { useOrgWorkspace, useWorkspace } from "./AppLayout";
 import { LeadWebhookSection } from "./LeadWebhookSection";
 import { PortalSettingsSection } from "./PortalSettingsSection";
+import { WebsiteConnectionsSection } from "./WebsiteConnectionsSection";
 import {
   ConfirmDialog,
   Field,
@@ -162,6 +163,9 @@ function BusinessSettings({
             ...(scope === "business" && canManage && business.modules.includes("crm")
               ? [{ id: "lead-webhook", label: "Lead capture" }]
               : []),
+            ...(scope === "business" && business.modules.includes("publishing")
+              ? [{ id: "website-connections", label: "Website connections" }]
+              : []),
             ...(canManage ? [{ id: "archive", label: archived ? "Restore" : "Archive" }] : []),
           ]}
         />
@@ -196,6 +200,12 @@ function BusinessSettings({
           {scope === "business" && business.modules.includes("crm") && (
             <LeadWebhookSection
               businessId={business.id}
+              businessName={business.name}
+              canManage={canManage && !archived}
+            />
+          )}
+          {scope === "business" && business.modules.includes("publishing") && (
+            <WebsiteConnectionsSection
               businessName={business.name}
               canManage={canManage && !archived}
             />

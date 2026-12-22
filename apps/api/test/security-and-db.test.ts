@@ -42,11 +42,11 @@ const dummyCtx = {
 } as unknown as ExecutionContext;
 
 describe("database migrations & schema integrity", () => {
-  it("applies every migration 0000-0031 cleanly with foreign keys enabled", () => {
+  it("applies every migration 0000-0032 cleanly with foreign keys enabled", () => {
     const { sqlite, appliedMigrations } = createMigratedTestDb();
     try {
-      expect(appliedMigrations.length).toBeGreaterThanOrEqual(32);
-      expect(appliedMigrations.some((t) => t.startsWith("0031_"))).toBe(true);
+      expect(appliedMigrations.length).toBeGreaterThanOrEqual(33);
+      expect(appliedMigrations.some((t) => t.startsWith("0032_"))).toBe(true);
 
       const tables = sqlite
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -60,6 +60,11 @@ describe("database migrations & schema integrity", () => {
         "intelligence_sessions",
         "clients",
         "customer_signoffs",
+        "repair_records",
+        "repair_media",
+        "content_items",
+        "website_connections",
+        "publications",
       ]) {
         expect(names.has(expected)).toBe(true);
       }

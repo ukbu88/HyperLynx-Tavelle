@@ -47,4 +47,11 @@ export { pages, pageLinks } from "./pages.js";
 export { libraryFiles } from "./documents.js";
 export { financeEntries, financeRecurring, customerInvoices } from "./finance.js";
 export { intelligenceSessions, intelligenceMessages } from "./intelligence.js";
+export {
+  repairRecords,
+  repairMedia,
+  contentItems,
+  websiteConnections,
+  publications,
+} from "./publishing.js";
 export { rateLimits } from "./security.js";

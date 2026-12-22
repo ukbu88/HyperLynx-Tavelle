@@ -11,6 +11,8 @@ export type SendEmailInput = {
   to: string;
   subject: string;
   text: string;
+  replyTo?: string;
+  html?: string;
 };
 
 export async function sendTransactionalEmail(
@@ -30,6 +32,8 @@ export async function sendTransactionalEmail(
           to: [input.to],
           subject: input.subject,
           text: input.text,
+          ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+          ...(input.html ? { html: input.html } : {}),
         }),
       });
       if (res.ok) return "sent";

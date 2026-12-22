@@ -32,6 +32,8 @@ const PagesPage = lazyNamed(() => import("./app/PagesPages"), "PagesPage");
 const PageEditor = lazy(() => import("./app/PageEditor"));
 const DocumentsPage = lazyNamed(() => import("./app/DocumentsPages"), "DocumentsPage");
 const FinancePage = lazyNamed(() => import("./app/FinancePages"), "FinancePage");
+const PublishingPage = lazyNamed(() => import("./app/PublishingPages"), "PublishingPage");
+const RepairCapturePage = lazyNamed(() => import("./pages/RepairCapturePage"), "RepairCapturePage");
 const SettingsPage = lazyNamed(() => import("./app/SettingsPage"), "SettingsPage");
 const OrgBusinessPage = lazyNamed(() => import("./app/SettingsPage"), "OrgBusinessPage");
 const PlatformPage = lazyNamed(() => import("./app/SettingsPage"), "PlatformPage");
@@ -93,6 +95,15 @@ export function App() {
             </Suspense>
           }
         />
+        {/* Dedicated mobile-first repair capture route (bookmarkable / Add to Home Screen) */}
+        <Route
+          path="/capture"
+          element={
+            <Suspense fallback={<RouteLoad full />}>
+              <RepairCapturePage />
+            </Suspense>
+          }
+        />
         <Route path="/app" element={<AppLayout />}>
           {/* Organisation management */}
           <Route path="org" element={<Suspense fallback={<RouteLoad />}><OrgOverviewPage /></Suspense>} />
@@ -133,6 +144,9 @@ export function App() {
             </Route>
             <Route element={<ModuleGate module="documents" name="Documents" />}>
               <Route path="documents" element={<Suspense fallback={<RouteLoad />}><DocumentsPage /></Suspense>} />
+            </Route>
+            <Route element={<ModuleGate module="publishing" name="Repairs & publishing" />}>
+              <Route path="publishing" element={<Suspense fallback={<RouteLoad />}><PublishingPage /></Suspense>} />
             </Route>
             <Route element={<ModuleGate module="financials" name="Finances" />}>
               <Route path="finance" element={<Suspense fallback={<RouteLoad />}><FinancePage /></Suspense>} />

@@ -225,6 +225,13 @@
       "when": 1797555105096,
       "tag": "0031_certain_network",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797828515429,
+      "tag": "0032_careful_thundra",
+      "breakpoints": true
     }
   ]
 }

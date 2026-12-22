@@ -84,6 +84,12 @@ export const MODULE_CATALOG = [
     status: "available",
   },
   {
+    key: "publishing",
+    name: "Repairs & publishing",
+    description: "Capture repair work, generate factual website drafts, approve and publish to connected websites.",
+    status: "available",
+  },
+  {
     key: "subscriptions",
     name: "Subscriptions",
     description: "Recurring plans and licences.",

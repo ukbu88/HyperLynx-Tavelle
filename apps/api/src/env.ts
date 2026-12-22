@@ -36,6 +36,8 @@ export type Env = {
   VAPID_PRIVATE_KEY?: string;
   /** Who a push service can contact about these notifications: a mailto: or https: address. */
   VAPID_SUBJECT?: string;
+  /** Optional AES-GCM key material for encrypting stored website connector secrets (falls back to BETTER_AUTH_SECRET). */
+  CONNECTOR_SECRET_KEY?: string;
 };
 
 export type AppSessionUser = {

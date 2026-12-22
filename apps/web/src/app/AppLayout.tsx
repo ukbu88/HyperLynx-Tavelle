@@ -145,6 +145,9 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
     ...(business?.modules.includes("crm") && business.modules.includes("documents")
       ? [{ to: "/app/documents", label: "Documents", icon: "documents" as const }]
       : []),
+    ...(business?.modules.includes("publishing")
+      ? [{ to: "/app/publishing", label: "Repairs & Content", icon: "camera" as const }]
+      : []),
     // Money is for owners and admins only.
     ...(canManage && business?.modules.includes("financials")
       ? [{ to: "/app/finance", label: "Finances", icon: "finance" as const }]

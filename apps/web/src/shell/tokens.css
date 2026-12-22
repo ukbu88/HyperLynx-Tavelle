@@ -163,20 +163,8 @@
   }
 }
 
-/* People who ask their device for less transparency get solid surfaces instead of frost. */
-@media (prefers-reduced-transparency: reduce) {
-  :root {
-    --frost: none;
-    --panel: var(--surface);
-    --panel-strong: var(--surface);
-    --sunken: #ecece7;
-    --glass: #f2f2ee;
-    --glass-strong: #fbfbfa;
-    --glass-org: #eef0ee;
-    --glass-platform: #e8e8e4;
-    --lane: #dfdfda;
-  }
-}
+/* Keep frosted glass enabled regardless of the OS prefers-reduced-transparency query
+   (Windows reports "reduce" whenever system Transparency Effects is turned off). */
 
 @media (prefers-reduced-motion: reduce) {
   :root {

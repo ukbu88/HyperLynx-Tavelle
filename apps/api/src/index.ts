@@ -25,6 +25,8 @@ import { getDb, pruneExpiredRateLimits } from "./lib/db.js";
 import { processUnseenMessageNudges } from "./modules/portal/message-nudges.js";
 import { documentRoutes } from "./modules/documents/routes.js";
 import { intelligenceRoutes } from "./modules/intelligence/routes.js";
+import { publishingRoutes } from "./modules/publishing/routes.js";
+import { mockWebsiteRoutes } from "./modules/publishing/mock-receiver.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -83,6 +85,8 @@ app.route("/api", calendarRoutes);
 app.route("/api", pageRoutes);
 app.route("/api", documentRoutes);
 app.route("/api", intelligenceRoutes);
+app.route("/api", publishingRoutes);
+app.route("/api", mockWebsiteRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {

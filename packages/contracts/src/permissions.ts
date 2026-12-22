@@ -17,6 +17,12 @@ export const PermissionSchema = z.enum([
   "task:write",
   "portal:invite",
   "finance:manage",
+  "repair:read",
+  "repair:write",
+  "content:read",
+  "content:write",
+  "content:approve",
+  "connector:manage",
 ]);
 export type Permission = z.infer<typeof PermissionSchema>;
 
@@ -35,6 +41,12 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "task:write",
     "portal:invite",
     "finance:manage",
+    "repair:read",
+    "repair:write",
+    "content:read",
+    "content:write",
+    "content:approve",
+    "connector:manage",
   ],
   admin: [
     "org:manage",
@@ -49,6 +61,12 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "task:write",
     "portal:invite",
     "finance:manage",
+    "repair:read",
+    "repair:write",
+    "content:read",
+    "content:write",
+    "content:approve",
+    "connector:manage",
   ],
   member: [
     "member:read",
@@ -59,12 +77,18 @@ export const ROLE_PERMISSIONS: Record<StaffRole, readonly Permission[]> = {
     "project:read",
     "project:write",
     "task:write",
+    "repair:read",
+    "repair:write",
+    "content:read",
+    "content:write",
   ],
   viewer: [
     "member:read",
     "note:read",
     "client:read",
     "project:read",
+    "repair:read",
+    "content:read",
   ],
 } as const;
 

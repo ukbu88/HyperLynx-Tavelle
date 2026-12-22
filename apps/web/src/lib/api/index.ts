@@ -8,3 +8,4 @@ export * from "./projects";
 export * from "./finance";
 export * from "./workspace";
 export * from "./intelligence";
+export * from "./publishing";

@@ -57,6 +57,8 @@ const PATHS = {
   spark: "M8 1.5l1.7 4.8L14.5 8l-4.8 1.7L8 14.5l-1.7-4.8L1.5 8l4.8-1.7z",
   history: "M8 14A6 6 0 1 0 2 8M2 8l-1.5-1.5M2 8l2-1.5M8 4.8V8l2.2 1.5",
   trash: "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
+  camera: "M2 5.5h2.2l1-1.8h5.6l1 1.8H14v7.5H2zM8 11.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4z",
+  globe: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM2.2 8h11.6M8 2c1.8 1.6 2.6 3.7 2.6 6S9.8 12.4 8 14C6.2 12.4 5.4 10.3 5.4 8S6.2 3.6 8 2z",
 } as const;
 
 export type IconName = keyof typeof PATHS;
