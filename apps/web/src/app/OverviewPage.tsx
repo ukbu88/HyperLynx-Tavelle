@@ -37,6 +37,7 @@ import { useWorkspace } from "./AppLayout";
 import { BarList, ChartOrTable, LineChart, type LinePoint, type LineSeries } from "./Charts";
 import { longDay, timeRange, formatDay, todayIso } from "../lib/dates";
 import { TaskSlideOver } from "./TasksPages";
+import { WebsiteAnalyticsCard } from "./WebsiteAnalyticsCard";
 import { Icon, SlideOver, StatusBadge, formatDate } from "./ui";
 
 const THIRTY_DAYS = 1000 * 60 * 60 * 24 * 30;
@@ -1072,6 +1073,10 @@ export function OverviewPage() {
         </section>
         </div>
       </div>
+
+      {activeBusiness.modules.includes("crm") && (
+        <WebsiteAnalyticsCard businessId={activeBusiness.id} />
+      )}
 
       <TaskSlideOver
         task={openTask}

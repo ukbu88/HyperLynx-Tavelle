@@ -24,6 +24,7 @@ import { CustomerMoneyCard } from "./FinancePages";
 import { BillingSection } from "./CustomerBilling";
 import { JourneyStrip, LockInPanel } from "./CustomerJourney";
 import { MessagesTab } from "./CustomerMessages";
+import { CustomerOutreachTab } from "./CustomerOutreachTab";
 import { OnboardingTab } from "./CustomerWorkTabs";
 import { useWorkspace } from "./AppLayout";
 import {
@@ -36,7 +37,7 @@ import {
   formatDate,
 } from "./ui";
 
-type Tab = "notes" | "contacts" | "sales" | "onboarding" | "portal";
+type Tab = "notes" | "outreach" | "contacts" | "sales" | "onboarding" | "portal";
 /** What goes back and forth through the customer's portal. */
 const PORTAL_VIEWS = [
   { key: "requests", label: "Messages" },
@@ -49,6 +50,7 @@ type PortalView = (typeof PORTAL_VIEWS)[number]["key"];
 
 const TAB_LABEL: Record<Tab, string> = {
   notes: "Timeline",
+  outreach: "Outreach",
   contacts: "Contacts",
   sales: "Sales",
   onboarding: "Onboarding",
@@ -67,6 +69,7 @@ export function CustomerDetailPage() {
   const canBill = showMoney;
   const tabs: Tab[] = [
     "notes",
+    "outreach",
     "contacts",
     ...(hasSales ? (["sales"] as const) : []),
     "onboarding",
@@ -145,6 +148,7 @@ export function CustomerDetailPage() {
   }, []);
 
   const onNotesCount = useCallback((n: number) => setCount("notes", n), [setCount]);
+  const onOutreachCount = useCallback((n: number) => setCount("outreach", n), [setCount]);
   const loadContacts = useCallback(async () => {
     setContactsError(null);
     const res = await listContacts(id);
@@ -326,6 +330,15 @@ export function CustomerDetailPage() {
                 customerName={customer.name}
                 canShare={hasPortal}
                 onCount={onNotesCount}
+              />
+            )}
+            {tab === "outreach" && (
+              <CustomerOutreachTab
+                customerId={customer.id}
+                customerName={customer.name}
+                businessName={activeBusiness.name}
+                contacts={contacts ?? []}
+                onCount={onOutreachCount}
               />
             )}
             {tab === "contacts" && (

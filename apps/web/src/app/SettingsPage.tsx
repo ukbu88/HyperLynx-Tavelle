@@ -30,6 +30,7 @@ import {
 } from "../lib/api";
 import { useOrgWorkspace, useWorkspace } from "./AppLayout";
 import { LeadWebhookSection } from "./LeadWebhookSection";
+import { WebsiteAnalyticsSection } from "./WebsiteAnalyticsSection";
 import { PortalSettingsSection } from "./PortalSettingsSection";
 import { WebsiteConnectionsSection } from "./WebsiteConnectionsSection";
 import {
@@ -161,7 +162,10 @@ function BusinessSettings({
               : []),
             ...(scope === "business" ? [{ id: "templates", label: "Onboarding templates" }] : []),
             ...(scope === "business" && canManage && business.modules.includes("crm")
-              ? [{ id: "lead-webhook", label: "Lead capture" }]
+              ? [
+                  { id: "lead-webhook", label: "Lead capture" },
+                  { id: "website-analytics", label: "Website analytics" },
+                ]
               : []),
             ...(scope === "business" && business.modules.includes("publishing")
               ? [{ id: "website-connections", label: "Website connections" }]
@@ -198,11 +202,18 @@ function BusinessSettings({
           )}
           {scope === "business" && <TemplatesSection businessName={business.name} />}
           {scope === "business" && business.modules.includes("crm") && (
-            <LeadWebhookSection
-              businessId={business.id}
-              businessName={business.name}
-              canManage={canManage && !archived}
-            />
+            <>
+              <LeadWebhookSection
+                businessId={business.id}
+                businessName={business.name}
+                canManage={canManage && !archived}
+              />
+              <WebsiteAnalyticsSection
+                businessId={business.id}
+                businessName={business.name}
+                canManage={canManage && !archived}
+              />
+            </>
           )}
           {scope === "business" && business.modules.includes("publishing") && (
             <WebsiteConnectionsSection

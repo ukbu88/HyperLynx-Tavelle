@@ -534,3 +534,33 @@ export {
   type ConnectorUnpublishPayload,
   type ConnectorResponse,
 } from "./publishing.js";
+
+export {
+  WebsiteEventTypeSchema,
+  WebsiteSourceChannelSchema,
+  WebsiteEventCollectInputSchema,
+  WebsiteAnalyticsSummarySchema,
+  type WebsiteEventType,
+  type WebsiteSourceChannel,
+  type WebsiteEventCollectInput,
+  type WebsiteAnalyticsSummary,
+} from "./analytics.js";
+
+export {
+  OutreachOps,
+  OutreachChannelSchema,
+  OutreachStatusSchema,
+  OutreachTemplateSchema,
+  OutreachTemplateCreateInputSchema,
+  OutreachTemplateUpdateInputSchema,
+  OutreachMessageSchema,
+  OutreachSendInputSchema,
+  renderOutreachTemplate,
+  type OutreachChannel,
+  type OutreachStatus,
+  type OutreachTemplate,
+  type OutreachTemplateCreateInput,
+  type OutreachTemplateUpdateInput,
+  type OutreachMessage,
+  type OutreachSendInput,
+} from "./outreach.js";

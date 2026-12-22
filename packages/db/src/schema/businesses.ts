@@ -26,6 +26,8 @@ export const businesses = sqliteTable(
     kind: text("kind").notNull().default("custom"),
     /** Optional secret token allowing a business's website contact form to post leads. */
     inboundLeadToken: text("inbound_lead_token"),
+    /** Optional separate write-only key for public browser website analytics collection. */
+    analyticsKey: text("analytics_key"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -38,6 +40,7 @@ export const businesses = sqliteTable(
     index("businesses_org_idx").on(table.orgId),
     uniqueIndex("businesses_org_slug_uidx").on(table.orgId, table.slug),
     uniqueIndex("businesses_inbound_lead_token_uidx").on(table.inboundLeadToken),
+    uniqueIndex("businesses_analytics_key_uidx").on(table.analyticsKey),
   ],
 );
 

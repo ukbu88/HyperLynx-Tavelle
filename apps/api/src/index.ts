@@ -27,6 +27,8 @@ import { documentRoutes } from "./modules/documents/routes.js";
 import { intelligenceRoutes } from "./modules/intelligence/routes.js";
 import { publishingRoutes } from "./modules/publishing/routes.js";
 import { mockWebsiteRoutes } from "./modules/publishing/mock-receiver.js";
+import { analyticsRoutes } from "./modules/analytics/routes.js";
+import { outreachRoutes } from "./modules/outreach/routes.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -46,6 +48,10 @@ app.use(
 app.use(
   "/api/inbound/*",
   createRateLimiter({ bucket: "inbound", limit: 20, windowSeconds: 60, methods: ["POST"] }),
+);
+app.use(
+  "/api/collect/*",
+  createRateLimiter({ bucket: "collect", limit: 120, windowSeconds: 60, methods: ["POST"] }),
 );
 app.use(
   "/api/intelligence/turn*",
@@ -87,6 +93,8 @@ app.route("/api", documentRoutes);
 app.route("/api", intelligenceRoutes);
 app.route("/api", publishingRoutes);
 app.route("/api", mockWebsiteRoutes);
+app.route("/api", analyticsRoutes);
+app.route("/api", outreachRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {

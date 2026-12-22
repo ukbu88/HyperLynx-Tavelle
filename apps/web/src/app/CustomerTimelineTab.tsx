@@ -26,6 +26,8 @@ export function describeActivity(item: CustomerActivityItem): string | null {
       return null;
     case "customers.create":
       return "Customer record created";
+    case "outreach.send":
+      return `${text("channel") === "sms" ? "SMS" : "Email"} sent to ${text("recipient") || "customer"} (${text("status") || "logged"})`;
     case "customers.update": {
       if (text("status") === "archived") return "Customer archived";
       if (text("previousStatus") === "archived") return "Customer restored from the archive";
