@@ -346,12 +346,57 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
     { salesOn },
   );
   if ("error" in made) return c.json({ error: made.error }, 400, WEBHOOK_CORS);
+
+  if (made.duplicate) {
+    return c.json(
+      {
+        ok: true,
+        op: JourneyOps.addLead,
+        customerId: made.customer.id,
+        opportunityId: made.opportunityId,
+        duplicate: true,
+      },
+      200,
+      WEBHOOK_CORS,
+    );
+  }
+
+  const origin = resolvePublicOrigin(c.env, c.req.url);
+  const subject =
+    parsed.data.leadKind === "booking_request"
+      ? `New booking request: ${made.customer.name}`
+      : parsed.data.leadKind === "confirmed_booking"
+        ? `Confirmed booking: ${made.customer.name}`
+        : `New website enquiry: ${made.customer.name}`;
+  const summaryParts = [
+    parsed.data.externalId,
+    parsed.data.deviceSummary ?? parsed.data.wants,
+    parsed.data.phone ?? parsed.data.email,
+  ].filter(Boolean);
+  const alertWork = notifyStaffInstant(
+    c.env,
+    db,
+    { orgId: business.orgId, businessId: business.id, clientId: made.customer.id },
+    origin,
+    {
+      subject,
+      summary: summaryParts.join(" · ") || "New lead received from your website.",
+      path: `/app/customers/${made.customer.id}`,
+    },
+  );
+  try {
+    c.executionCtx.waitUntil(alertWork);
+  } catch {
+    void alertWork;
+  }
+
   return c.json(
     {
       ok: true,
       op: JourneyOps.addLead,
       customerId: made.customer.id,
       opportunityId: made.opportunityId,
+      duplicate: false,
     },
     201,
     WEBHOOK_CORS,

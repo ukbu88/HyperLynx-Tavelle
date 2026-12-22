@@ -1,5 +1,5 @@
 import { and, asc, eq, isNotNull, isNull, ne } from "drizzle-orm";
-import { clients, customerSteps, projects, type TavelleDb } from "@tavelle/db";
+import { clients, customerSteps, opportunities, projects, type TavelleDb } from "@tavelle/db";
 import {
   CustomersCreateInputSchema,
   CustomersUpdateInputSchema,
@@ -42,17 +42,68 @@ import { createSignoff } from "./signoffs.js";
  * be several, using the same services those steps use on their own.
  */
 
-/** A lead, their contact, what they're after and a note, straight after a call. */
+/** A lead, their contact, what they're after and a note, straight after a call or website form. */
 export async function addLead(
   db: TavelleDb,
   tenant: BusinessTenantContext,
   input: LeadCreateInput,
   opts: { salesOn: boolean },
 ) {
+  if (input.externalId) {
+    const existing = await db
+      .select()
+      .from(clients)
+      .where(
+        and(
+          eq(clients.orgId, tenant.orgId),
+          eq(clients.businessId, tenant.businessId),
+          eq(clients.externalId, input.externalId),
+          isNull(clients.deletedAt),
+        ),
+      )
+      .get();
+    if (existing) {
+      const existingOpp = await db
+        .select({ id: opportunities.id })
+        .from(opportunities)
+        .where(
+          and(
+            eq(opportunities.orgId, tenant.orgId),
+            eq(opportunities.businessId, tenant.businessId),
+            eq(opportunities.clientId, existing.id),
+          ),
+        )
+        .get();
+      return {
+        customer: existing,
+        opportunityId: existingOpp?.id ?? null,
+        duplicate: true,
+      };
+    }
+  }
+
+  const leadKindTag =
+    input.leadKind === "booking_request"
+      ? "booking-request"
+      : input.leadKind === "confirmed_booking"
+        ? "confirmed-booking"
+        : input.leadKind === "enquiry"
+          ? "enquiry"
+          : null;
+  const tagSet = new Set<string>(input.tags ?? []);
+  if (leadKindTag) tagSet.add(leadKindTag);
+  const tags = tagSet.size > 0 ? [...tagSet].slice(0, 20) : undefined;
+
   const made = await createCustomer(
     db,
     tenant,
-    CustomersCreateInputSchema.parse({ name: input.name, status: "prospect", source: input.source }),
+    CustomersCreateInputSchema.parse({
+      name: input.name,
+      status: "prospect",
+      source: input.source,
+      externalId: input.externalId ?? undefined,
+      tags,
+    }),
   );
   if ("error" in made) return { error: made.error };
   const customer = made.customer;
@@ -69,13 +120,22 @@ export async function addLead(
   }
 
   let opportunityId: string | null = null;
-  if (opts.salesOn && (input.wants || input.valueCents > 0)) {
+  if (opts.salesOn && (input.wants || input.valueCents > 0 || input.deviceSummary)) {
     const pipeline = (await listPipelines(db, tenant))[0];
     if (pipeline) {
+      const prefix =
+        input.leadKind === "booking_request"
+          ? "[Booking] "
+          : input.leadKind === "confirmed_booking"
+            ? "[Confirmed] "
+            : input.leadKind === "enquiry"
+              ? "[Enquiry] "
+              : "";
+      const rawTitle = input.wants ?? input.deviceSummary ?? `Work for ${input.name}`;
       const opp = await createOpportunity(db, tenant, {
         clientId: customer.id,
         pipelineId: pipeline.id,
-        title: input.wants ?? `Work for ${input.name}`.slice(0, 160),
+        title: `${prefix}${rawTitle}`.slice(0, 160),
         valueCents: input.valueCents,
         nextFollowUp: input.nextFollowUp ?? null,
       });
@@ -83,15 +143,25 @@ export async function addLead(
     }
   }
 
-  if (input.note) {
+  const metaLines = [
+    input.externalId ? `Reference: ${input.externalId}` : null,
+    input.leadKind ? `Type: ${input.leadKind.replace(/_/g, " ")}` : null,
+    input.deviceSummary ? `Device: ${input.deviceSummary}` : null,
+    input.submittedAt ? `Submitted: ${input.submittedAt}` : null,
+    input.landingPage ? `Landing page: ${input.landingPage}` : null,
+    input.referrer ? `Referrer: ${input.referrer}` : null,
+  ].filter((line): line is string => Boolean(line));
+  const noteBody = [metaLines.join("\n"), input.note].filter(Boolean).join("\n\n").slice(0, 4000);
+
+  if (noteBody) {
     await createClientNote(db, tenant, {
       clientId: customer.id,
-      body: input.note,
+      body: noteBody,
       visibility: "internal",
     });
   }
 
-  return { customer, opportunityId };
+  return { customer, opportunityId, duplicate: false };
 }
 
 /** Where a customer is up to, and what is owed from lock-in. */

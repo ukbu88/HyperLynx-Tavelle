@@ -70,6 +70,10 @@ function optionalText(max: number) {
     .transform((v) => (v ? v : null));
 }
 
+/** Kind of inbound website lead. Keeps ordinary enquiries distinguishable from bookings. */
+export const LeadKindSchema = z.enum(["enquiry", "booking_request", "confirmed_booking"]);
+export type LeadKind = z.infer<typeof LeadKindSchema>;
+
 /** Everything worth writing down straight after a call, in one go. */
 export const LeadCreateInputSchema = z.object({
   /** The business, or the person if there is no business name yet. */
@@ -90,6 +94,20 @@ export const LeadCreateInputSchema = z.object({
   nextFollowUp: day.nullable().optional(),
   source: optionalText(120),
   note: optionalText(4000),
+  /** Optional stable external key (e.g. HUS-001042) for idempotent website webhook delivery. */
+  externalId: optionalText(120),
+  /** Distinguishes booking requests from general enquiries and confirmed bookings. */
+  leadKind: LeadKindSchema.optional(),
+  /** Optional short tags to apply to the created customer record. */
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  /** Short summary of the device/subject (e.g. "Apple iPhone 15"). */
+  deviceSummary: optionalText(200),
+  /** Referral URL or source recorded on the website submission. */
+  referrer: optionalText(500),
+  /** Landing page path/URL recorded on the website submission. */
+  landingPage: optionalText(500),
+  /** ISO timestamp when the lead was submitted on the external website. */
+  submittedAt: optionalText(60),
 });
 export type LeadCreateInput = z.infer<typeof LeadCreateInputSchema>;
 

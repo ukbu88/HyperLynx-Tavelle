@@ -67,6 +67,24 @@ describe("taking down a lead", () => {
     expect(LeadCreateInputSchema.safeParse({ name: "Sam", nextFollowUp: "2026-12-01" }).success).toBe(true);
     expect(LeadCreateInputSchema.safeParse({ name: "Sam", nextFollowUp: "next week" }).success).toBe(false);
   });
+
+  it("accepts enriched website booking fields and validates leadKind", () => {
+    const parsed = LeadCreateInputSchema.parse({
+      name: "Alex Smith",
+      email: "alex@example.com",
+      externalId: "HUS-001042",
+      leadKind: "booking_request",
+      tags: ["website", "phones"],
+      deviceSummary: "Apple iPhone 15",
+      referrer: "https://google.com",
+      landingPage: "/book?device=phones",
+      submittedAt: "2026-12-22T01:00:00.000Z",
+    });
+    expect(parsed.externalId).toBe("HUS-001042");
+    expect(parsed.leadKind).toBe("booking_request");
+    expect(parsed.tags).toEqual(["website", "phones"]);
+    expect(LeadCreateInputSchema.safeParse({ name: "Sam", leadKind: "unknown" }).success).toBe(false);
+  });
 });
 
 describe("locking in", () => {
