@@ -85,3 +85,9 @@ run_worker_first = ["/api/*"]
 
 [env.production.triggers]
 crons = ["*/5 * * * *"]
+
+[env.production.observability]
+enabled = true
+
+[env.production.observability.traces]
+enabled = true
