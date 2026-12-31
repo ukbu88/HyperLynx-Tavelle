@@ -80,4 +80,10 @@ export {
   ocpDeployments,
   ocpHandshakeReplays,
   ocpDailyIntentMetrics,
+  ocpBlueprints,
+  ocpDailyFormMetrics,
+  ocpDailyCtaMetrics,
+  ocpDailyMediaMetrics,
+  ocpDailyNavigationMetrics,
+  ocpBusinessContexts,
 } from "./ocp.js";

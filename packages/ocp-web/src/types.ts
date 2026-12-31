@@ -1,4 +1,4 @@
-export const OCP_SDK_VERSION = "0.3.0";
+export const OCP_SDK_VERSION = "0.4.0";
 export const OCP_EVENT_SCHEMA_VERSION = "2026-03";
 
 export type OcpDeploymentEnv = "development" | "staging" | "production";
@@ -94,6 +94,20 @@ export interface OcpBaseEvent {
   pageVersion?: string;
 }
 
+export type OcpNavRegion =
+  | "header"
+  | "footer"
+  | "sidebar"
+  | "inline"
+  | "breadcrumb"
+  | "mobile";
+
+export type OcpFormInteractionAction =
+  | "start"
+  | "submit_attempt"
+  | "validation_error"
+  | "abandon";
+
 export type OcpEventItem =
   | (OcpBaseEvent & {
       type: "pageview";
@@ -149,6 +163,30 @@ export type OcpEventItem =
       sectionId?: string | null;
     })
   | (OcpBaseEvent & {
+      type: "cta_impression";
+      targetId: string;
+      sectionId?: string | null;
+      label?: string | null;
+      intent?: string | null;
+    })
+  | (OcpBaseEvent & {
+      type: "navigation_click";
+      targetId?: string | null;
+      label?: string | null;
+      destinationPath: string;
+      navRegion?: OcpNavRegion;
+    })
+  | (OcpBaseEvent & {
+      type: "form_interaction";
+      formId: string;
+      action: OcpFormInteractionAction;
+      sectionId?: string | null;
+      lastFocusedField?: string | null;
+      errorFields?: string[];
+      errorCount?: number;
+      fieldCount?: number;
+    })
+  | (OcpBaseEvent & {
       type: "web_vital";
       metric: "LCP" | "INP" | "CLS" | "TTFB";
       value: number;
@@ -177,6 +215,7 @@ export interface OcpEventBatch {
   schemaVersion: string;
   siteKey?: string;
   siteVersion?: string;
+  deploymentId?: string;
   environment?: OcpDeploymentEnv;
   sessionId: string;
   deviceCategory: OcpDeviceCategory;
@@ -192,6 +231,7 @@ export interface OcpClientConfig {
   endpoint: string;
   siteKey?: string;
   siteVersion?: string;
+  deploymentId?: string;
   environment?: OcpDeploymentEnv;
   experiments?: Record<string, string>;
   consentMode?: OcpConsentMode;
@@ -234,6 +274,41 @@ export interface OcpClient {
     mediaId: string,
     milestone: "play" | 25 | 50 | 75 | 100,
     opts?: { path?: string; sectionId?: string | null },
+  ): void;
+  trackCtaImpression(
+    targetId: string,
+    opts?: {
+      path?: string;
+      sectionId?: string | null;
+      label?: string | null;
+      intent?: string | null;
+    },
+  ): void;
+  trackNavigationClick(
+    destinationPath: string,
+    opts?: {
+      path?: string;
+      targetId?: string | null;
+      label?: string | null;
+      navRegion?: OcpNavRegion;
+    },
+  ): void;
+  trackFormStart(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
+  ): void;
+  trackFormAttempt(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
+  ): void;
+  trackFormValidationError(
+    formId: string,
+    errorFields?: string[],
+    opts?: { path?: string; sectionId?: string | null; errorCount?: number; fieldCount?: number; lastFocusedField?: string | null },
+  ): void;
+  trackFormAbandon(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
   ): void;
   trackSectionEngagement(
     sectionId: string,

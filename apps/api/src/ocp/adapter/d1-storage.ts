@@ -2,9 +2,16 @@ import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import {
   businesses,
   clientNotes,
+  clients,
+  ocpBlueprints,
+  ocpBusinessContexts,
   ocpDailyAiAgentMetrics,
+  ocpDailyCtaMetrics,
   ocpDailyCustomEvents,
+  ocpDailyFormMetrics,
   ocpDailyIntentMetrics,
+  ocpDailyMediaMetrics,
+  ocpDailyNavigationMetrics,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
   ocpDeployments,
@@ -17,6 +24,9 @@ import {
   ocpSessions,
   opportunities,
   outreachMessages,
+  pipelineStages,
+  pipelines,
+  repairRecords,
   websiteConnections,
   type TavelleDb,
 } from "@tavelle/db";
@@ -77,6 +87,26 @@ function parseJsonArray<T>(raw: string | null | undefined): T[] {
   } catch {
     return [];
   }
+}
+
+function mergeCountMapJson(rawJson: string | null | undefined, keys: readonly string[]): string {
+  if (keys.length === 0) return rawJson ?? "{}";
+  let map: Record<string, number> = {};
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        map = parsed as Record<string, number>;
+      }
+    } catch {
+      map = {};
+    }
+  }
+  for (const key of keys) {
+    if (!key) continue;
+    map[key] = (typeof map[key] === "number" ? map[key] : 0) + 1;
+  }
+  return JSON.stringify(map);
 }
 
 /**
@@ -333,6 +363,10 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
           db.delete(ocpDailyAiAgentMetrics).where(eq(ocpDailyAiAgentMetrics.environmentId, envId)),
           db.delete(ocpDailyCustomEvents).where(eq(ocpDailyCustomEvents.environmentId, envId)),
           db.delete(ocpDailyIntentMetrics).where(eq(ocpDailyIntentMetrics.environmentId, envId)),
+          db.delete(ocpDailyFormMetrics).where(eq(ocpDailyFormMetrics.environmentId, envId)),
+          db.delete(ocpDailyCtaMetrics).where(eq(ocpDailyCtaMetrics.environmentId, envId)),
+          db.delete(ocpDailyMediaMetrics).where(eq(ocpDailyMediaMetrics.environmentId, envId)),
+          db.delete(ocpDailyNavigationMetrics).where(eq(ocpDailyNavigationMetrics.environmentId, envId)),
         ]);
         await db
           .update(ocpEnvironments)
@@ -423,6 +457,78 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
       await db.insert(ocpDeployments).values(record);
     },
 
+    async updateDeployment(deploymentId, patch) {
+      await db
+        .update(ocpDeployments)
+        .set({
+          ...(patch.blueprintId !== undefined ? { blueprintId: patch.blueprintId } : {}),
+          ...(patch.blueprintHash !== undefined ? { blueprintHash: patch.blueprintHash } : {}),
+        })
+        .where(eq(ocpDeployments.id, deploymentId));
+    },
+
+    async getBlueprintByHash(environmentId, contentHash) {
+      const row = await db
+        .select()
+        .from(ocpBlueprints)
+        .where(
+          and(
+            eq(ocpBlueprints.environmentId, environmentId),
+            eq(ocpBlueprints.contentHash, contentHash.toLowerCase()),
+          ),
+        )
+        .get();
+      return row ?? null;
+    },
+
+    async getBlueprintById(scope, blueprintId) {
+      const row = await db
+        .select()
+        .from(ocpBlueprints)
+        .where(
+          and(
+            eq(ocpBlueprints.id, blueprintId),
+            eq(ocpBlueprints.orgId, scope.orgId),
+            eq(ocpBlueprints.businessId, scope.businessId),
+          ),
+        )
+        .get();
+      return row ?? null;
+    },
+
+    async getLatestBlueprint(environmentId) {
+      const row = await db
+        .select()
+        .from(ocpBlueprints)
+        .where(eq(ocpBlueprints.environmentId, environmentId))
+        .orderBy(desc(ocpBlueprints.createdAt))
+        .limit(1)
+        .get();
+      return row ?? null;
+    },
+
+    async listBlueprints(scope, opts) {
+      const conds = [
+        eq(ocpBlueprints.orgId, scope.orgId),
+        eq(ocpBlueprints.businessId, scope.businessId),
+      ];
+      if (opts?.environmentId) conds.push(eq(ocpBlueprints.environmentId, opts.environmentId));
+      return db
+        .select()
+        .from(ocpBlueprints)
+        .where(and(...conds))
+        .orderBy(desc(ocpBlueprints.createdAt))
+        .limit(opts?.limit ?? 50)
+        .all();
+    },
+
+    async insertBlueprint(record) {
+      await db
+        .insert(ocpBlueprints)
+        .values({ ...record, contentHash: record.contentHash.toLowerCase() })
+        .onConflictDoNothing();
+    },
+
     async insertRawEventIfAbsent(record) {
       const inserted = await db
         .insert(ocpEventsRaw)
@@ -451,6 +557,27 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
         ...r,
         eventAuthority: r.eventAuthority as OcpEventAuthority,
       }));
+    },
+
+    async listRawEventsSummary(scope, sinceDate) {
+      const row = await db
+        .select({
+          total: sql<number>`count(*)`,
+          lateCount: sql<number>`coalesce(sum(case when ${ocpEventsRaw.isLate} = 1 then 1 else 0 end), 0)`,
+        })
+        .from(ocpEventsRaw)
+        .where(
+          and(
+            eq(ocpEventsRaw.orgId, scope.orgId),
+            eq(ocpEventsRaw.businessId, scope.businessId),
+            gte(ocpEventsRaw.receivedAt, sinceDate),
+          ),
+        )
+        .get();
+      return {
+        total: Number(row?.total ?? 0),
+        lateCount: Number(row?.lateCount ?? 0),
+      };
     },
 
     async pruneExpiredRawEvents(environmentId, cutoff) {
@@ -497,6 +624,8 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
           ...(patch.intentCount !== undefined ? { intentCount: patch.intentCount } : {}),
           ...(patch.activeTimeMs !== undefined ? { activeTimeMs: patch.activeTimeMs } : {}),
           ...(patch.appVersion !== undefined ? { appVersion: patch.appVersion } : {}),
+          ...(patch.deploymentId !== undefined ? { deploymentId: patch.deploymentId } : {}),
+          ...(patch.eventsSummaryJson !== undefined ? { eventsSummaryJson: patch.eventsSummaryJson } : {}),
           ...(patch.experimentsJson !== undefined ? { experimentsJson: patch.experimentsJson } : {}),
           ...(patch.converted !== undefined ? { converted: patch.converted } : {}),
           ...(patch.lastSeenAt !== undefined ? { lastSeenAt: patch.lastSeenAt } : {}),
@@ -814,6 +943,235 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
         .all();
     },
 
+    async incrementDailyFormMetric(key, inc, now) {
+      const focusedKeys = inc.lastFocusedField ? [inc.lastFocusedField] : [];
+      const errKeys = inc.errorFields ?? [];
+      const existing = await db
+        .select({
+          id: ocpDailyFormMetrics.id,
+          lastFocusedFieldsJson: ocpDailyFormMetrics.lastFocusedFieldsJson,
+          errorFieldsJson: ocpDailyFormMetrics.errorFieldsJson,
+        })
+        .from(ocpDailyFormMetrics)
+        .where(
+          and(
+            eq(ocpDailyFormMetrics.environmentId, key.environmentId),
+            eq(ocpDailyFormMetrics.day, key.day),
+            eq(ocpDailyFormMetrics.formId, key.formId),
+            eq(ocpDailyFormMetrics.path, key.path),
+            eq(ocpDailyFormMetrics.deviceCategory, key.deviceCategory),
+          ),
+        )
+        .get();
+      if (existing) {
+        await db
+          .update(ocpDailyFormMetrics)
+          .set({
+            starts: sql`${ocpDailyFormMetrics.starts} + ${inc.starts}`,
+            submitAttempts: sql`${ocpDailyFormMetrics.submitAttempts} + ${inc.submitAttempts}`,
+            validationErrors: sql`${ocpDailyFormMetrics.validationErrors} + ${inc.validationErrors}`,
+            abandons: sql`${ocpDailyFormMetrics.abandons} + ${inc.abandons}`,
+            lastFocusedFieldsJson: mergeCountMapJson(existing.lastFocusedFieldsJson, focusedKeys),
+            errorFieldsJson: mergeCountMapJson(existing.errorFieldsJson, errKeys),
+            updatedAt: now,
+          })
+          .where(eq(ocpDailyFormMetrics.id, existing.id));
+        return;
+      }
+      await db
+        .insert(ocpDailyFormMetrics)
+        .values({
+          ...key,
+          starts: inc.starts,
+          submitAttempts: inc.submitAttempts,
+          validationErrors: inc.validationErrors,
+          abandons: inc.abandons,
+          lastFocusedFieldsJson: mergeCountMapJson("{}", focusedKeys),
+          errorFieldsJson: mergeCountMapJson("{}", errKeys),
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            ocpDailyFormMetrics.environmentId,
+            ocpDailyFormMetrics.day,
+            ocpDailyFormMetrics.formId,
+            ocpDailyFormMetrics.path,
+            ocpDailyFormMetrics.deviceCategory,
+          ],
+          set: {
+            starts: sql`${ocpDailyFormMetrics.starts} + ${inc.starts}`,
+            submitAttempts: sql`${ocpDailyFormMetrics.submitAttempts} + ${inc.submitAttempts}`,
+            validationErrors: sql`${ocpDailyFormMetrics.validationErrors} + ${inc.validationErrors}`,
+            abandons: sql`${ocpDailyFormMetrics.abandons} + ${inc.abandons}`,
+            updatedAt: now,
+          },
+        });
+    },
+
+    async listDailyFormMetrics(scope, sinceDay) {
+      return db
+        .select()
+        .from(ocpDailyFormMetrics)
+        .where(
+          and(
+            eq(ocpDailyFormMetrics.orgId, scope.orgId),
+            eq(ocpDailyFormMetrics.businessId, scope.businessId),
+            gte(ocpDailyFormMetrics.day, sinceDay),
+          ),
+        )
+        .all();
+    },
+
+    async incrementDailyCtaMetric(key, inc, now) {
+      await db
+        .insert(ocpDailyCtaMetrics)
+        .values({ ...key, ...inc, updatedAt: now })
+        .onConflictDoUpdate({
+          target: [
+            ocpDailyCtaMetrics.environmentId,
+            ocpDailyCtaMetrics.day,
+            ocpDailyCtaMetrics.targetId,
+            ocpDailyCtaMetrics.sectionId,
+            ocpDailyCtaMetrics.path,
+            ocpDailyCtaMetrics.deviceCategory,
+          ],
+          set: {
+            impressions: sql`${ocpDailyCtaMetrics.impressions} + ${inc.impressions}`,
+            clicks: sql`${ocpDailyCtaMetrics.clicks} + ${inc.clicks}`,
+            ...(key.intent
+              ? {
+                  intent: sql`CASE WHEN ${ocpDailyCtaMetrics.intent} = '' THEN ${key.intent} ELSE ${ocpDailyCtaMetrics.intent} END`,
+                }
+              : {}),
+            updatedAt: now,
+          },
+        });
+    },
+
+    async listDailyCtaMetrics(scope, sinceDay) {
+      return db
+        .select()
+        .from(ocpDailyCtaMetrics)
+        .where(
+          and(
+            eq(ocpDailyCtaMetrics.orgId, scope.orgId),
+            eq(ocpDailyCtaMetrics.businessId, scope.businessId),
+            gte(ocpDailyCtaMetrics.day, sinceDay),
+          ),
+        )
+        .all();
+    },
+
+    async incrementDailyMediaMetric(key, inc, now) {
+      await db
+        .insert(ocpDailyMediaMetrics)
+        .values({ ...key, ...inc, updatedAt: now })
+        .onConflictDoUpdate({
+          target: [
+            ocpDailyMediaMetrics.environmentId,
+            ocpDailyMediaMetrics.day,
+            ocpDailyMediaMetrics.mediaId,
+            ocpDailyMediaMetrics.sectionId,
+            ocpDailyMediaMetrics.path,
+            ocpDailyMediaMetrics.deviceCategory,
+          ],
+          set: {
+            plays: sql`${ocpDailyMediaMetrics.plays} + ${inc.plays}`,
+            progress25: sql`${ocpDailyMediaMetrics.progress25} + ${inc.progress25}`,
+            progress50: sql`${ocpDailyMediaMetrics.progress50} + ${inc.progress50}`,
+            progress75: sql`${ocpDailyMediaMetrics.progress75} + ${inc.progress75}`,
+            progress100: sql`${ocpDailyMediaMetrics.progress100} + ${inc.progress100}`,
+            updatedAt: now,
+          },
+        });
+    },
+
+    async listDailyMediaMetrics(scope, sinceDay) {
+      return db
+        .select()
+        .from(ocpDailyMediaMetrics)
+        .where(
+          and(
+            eq(ocpDailyMediaMetrics.orgId, scope.orgId),
+            eq(ocpDailyMediaMetrics.businessId, scope.businessId),
+            gte(ocpDailyMediaMetrics.day, sinceDay),
+          ),
+        )
+        .all();
+    },
+
+    async incrementDailyNavigationMetric(key, now) {
+      await db
+        .insert(ocpDailyNavigationMetrics)
+        .values({ ...key, clicks: 1, updatedAt: now })
+        .onConflictDoUpdate({
+          target: [
+            ocpDailyNavigationMetrics.environmentId,
+            ocpDailyNavigationMetrics.day,
+            ocpDailyNavigationMetrics.fromPath,
+            ocpDailyNavigationMetrics.toPath,
+            ocpDailyNavigationMetrics.navRegion,
+            ocpDailyNavigationMetrics.deviceCategory,
+          ],
+          set: {
+            clicks: sql`${ocpDailyNavigationMetrics.clicks} + 1`,
+            ...(key.label
+              ? {
+                  label: sql`CASE WHEN ${ocpDailyNavigationMetrics.label} = '' THEN ${key.label} ELSE ${ocpDailyNavigationMetrics.label} END`,
+                }
+              : {}),
+            updatedAt: now,
+          },
+        });
+    },
+
+    async listDailyNavigationMetrics(scope, sinceDay) {
+      return db
+        .select()
+        .from(ocpDailyNavigationMetrics)
+        .where(
+          and(
+            eq(ocpDailyNavigationMetrics.orgId, scope.orgId),
+            eq(ocpDailyNavigationMetrics.businessId, scope.businessId),
+            gte(ocpDailyNavigationMetrics.day, sinceDay),
+          ),
+        )
+        .all();
+    },
+
+    async getBusinessContext(scope, environmentId) {
+      const row = await db
+        .select()
+        .from(ocpBusinessContexts)
+        .where(
+          and(
+            eq(ocpBusinessContexts.orgId, scope.orgId),
+            eq(ocpBusinessContexts.businessId, scope.businessId),
+            eq(ocpBusinessContexts.environmentId, environmentId),
+          ),
+        )
+        .get();
+      return row ?? null;
+    },
+
+    async upsertBusinessContext(record) {
+      await db
+        .insert(ocpBusinessContexts)
+        .values(record)
+        .onConflictDoUpdate({
+          target: [
+            ocpBusinessContexts.orgId,
+            ocpBusinessContexts.businessId,
+            ocpBusinessContexts.environmentId,
+          ],
+          set: {
+            contextJson: record.contextJson,
+            updatedBy: record.updatedBy,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
     async getLeadAttributionByExternalRef(scope, externalReference) {
       const row = await db
         .select()
@@ -873,38 +1231,81 @@ export function createTavelleOutcomesAdapter(db: TavelleDb): OcpCommercialOutcom
       const result = new Map<string, OcpCommercialOutcome>();
       if (attributions.length === 0) return result;
 
-      const [oppRows, noteRows, msgRows] = await Promise.all([
-        db
-          .select({
-            id: opportunities.id,
-            status: opportunities.status,
-            valueCents: opportunities.valueCents,
-          })
-          .from(opportunities)
-          .where(
-            and(eq(opportunities.orgId, scope.orgId), eq(opportunities.businessId, scope.businessId)),
-          )
-          .all(),
-        db
-          .select({ clientId: clientNotes.clientId, createdAt: clientNotes.createdAt })
-          .from(clientNotes)
-          .where(
-            and(eq(clientNotes.orgId, scope.orgId), eq(clientNotes.businessId, scope.businessId)),
-          )
-          .all(),
-        db
-          .select({ clientId: outreachMessages.clientId, createdAt: outreachMessages.createdAt })
-          .from(outreachMessages)
-          .where(
-            and(
-              eq(outreachMessages.orgId, scope.orgId),
-              eq(outreachMessages.businessId, scope.businessId),
-            ),
-          )
-          .all(),
-      ]);
+      const [clientRows, oppRows, pipelineRows, stageRows, repairRows, noteRows, msgRows] =
+        await Promise.all([
+          db
+            .select({ id: clients.id, status: clients.status })
+            .from(clients)
+            .where(and(eq(clients.orgId, scope.orgId), eq(clients.businessId, scope.businessId)))
+            .all(),
+          db
+            .select({
+              id: opportunities.id,
+              clientId: opportunities.clientId,
+              pipelineId: opportunities.pipelineId,
+              stageId: opportunities.stageId,
+              status: opportunities.status,
+              valueCents: opportunities.valueCents,
+            })
+            .from(opportunities)
+            .where(
+              and(
+                eq(opportunities.orgId, scope.orgId),
+                eq(opportunities.businessId, scope.businessId),
+              ),
+            )
+            .all(),
+          db
+            .select({ id: pipelines.id, name: pipelines.name })
+            .from(pipelines)
+            .where(
+              and(eq(pipelines.orgId, scope.orgId), eq(pipelines.businessId, scope.businessId)),
+            )
+            .all(),
+          db
+            .select({ id: pipelineStages.id, name: pipelineStages.name })
+            .from(pipelineStages)
+            .where(
+              and(
+                eq(pipelineStages.orgId, scope.orgId),
+                eq(pipelineStages.businessId, scope.businessId),
+              ),
+            )
+            .all(),
+          db
+            .select({ id: repairRecords.id })
+            .from(repairRecords)
+            .where(
+              and(
+                eq(repairRecords.orgId, scope.orgId),
+                eq(repairRecords.businessId, scope.businessId),
+              ),
+            )
+            .all(),
+          db
+            .select({ clientId: clientNotes.clientId, createdAt: clientNotes.createdAt })
+            .from(clientNotes)
+            .where(
+              and(eq(clientNotes.orgId, scope.orgId), eq(clientNotes.businessId, scope.businessId)),
+            )
+            .all(),
+          db
+            .select({ clientId: outreachMessages.clientId, createdAt: outreachMessages.createdAt })
+            .from(outreachMessages)
+            .where(
+              and(
+                eq(outreachMessages.orgId, scope.orgId),
+                eq(outreachMessages.businessId, scope.businessId),
+              ),
+            )
+            .all(),
+        ]);
 
+      const clientById = new Map(clientRows.map((c) => [c.id, c]));
       const oppById = new Map(oppRows.map((o) => [o.id, o]));
+      const pipelineById = new Map(pipelineRows.map((p) => [p.id, p]));
+      const stageById = new Map(stageRows.map((s) => [s.id, s]));
+      const repairIdSet = new Set(repairRows.map((r) => r.id));
       const responsesByClient = new Map<string, number[]>();
       for (const r of [...noteRows, ...msgRows]) {
         if (!r.clientId) continue;
@@ -915,6 +1316,16 @@ export function createTavelleOutcomesAdapter(db: TavelleDb): OcpCommercialOutcom
 
       for (const attr of attributions) {
         const opp = attr.opportunityId ? oppById.get(attr.opportunityId) : undefined;
+        const client = attr.clientId ? clientById.get(attr.clientId) : undefined;
+        const pipeline = opp ? pipelineById.get(opp.pipelineId) : undefined;
+        const stage = opp ? stageById.get(opp.stageId) : undefined;
+        const hasRepair = Boolean(attr.repairRecordId && repairIdSet.has(attr.repairRecordId));
+        const confirmedBooking = Boolean(attr.repairRecordId);
+        const wonCustomer = opp?.status === "won";
+        const qualified = Boolean(
+          opp || confirmedBooking || (client && client.status && client.status !== "lead"),
+        );
+
         const submittedMs = attr.submittedAt.getTime();
         const firstResp = attr.clientId
           ? (responsesByClient.get(attr.clientId) ?? [])
@@ -929,7 +1340,13 @@ export function createTavelleOutcomesAdapter(db: TavelleDb): OcpCommercialOutcom
           status: (opp?.status as "open" | "won" | "lost" | undefined) ?? null,
           valueCents: opp?.valueCents ?? 0,
           responseMinutes,
-          linkedEntityCount: attr.repairRecordId ? 1 : 0,
+          linkedEntityCount: (hasRepair ? 1 : 0) + (opp ? 1 : 0),
+          qualified,
+          opportunityId: opp?.id ?? attr.opportunityId ?? null,
+          pipelineName: pipeline?.name ?? null,
+          stageName: stage?.name ?? null,
+          confirmedBooking,
+          wonCustomer,
         });
       }
 

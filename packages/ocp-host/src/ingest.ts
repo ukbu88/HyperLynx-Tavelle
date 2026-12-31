@@ -27,6 +27,96 @@ import {
 } from "./classify.js";
 
 const DEFAULT_MAX_DISTINCT_CUSTOM_EVENTS_PER_DAY = 100;
+const LATE_EVENT_THRESHOLD_MS = 5 * 60 * 1000;
+const MAX_SESSION_SUMMARY_ITEMS = 40;
+
+interface SessionEventsSummary {
+  sections: string[];
+  ctaImpressions: string[];
+  ctaClicks: string[];
+  navDestinations: string[];
+  intents: string[];
+  formStarts: string[];
+  formAttempts: string[];
+  mediaPlays: string[];
+  customEvents: string[];
+}
+
+function emptySessionSummary(): SessionEventsSummary {
+  return {
+    sections: [],
+    ctaImpressions: [],
+    ctaClicks: [],
+    navDestinations: [],
+    intents: [],
+    formStarts: [],
+    formAttempts: [],
+    mediaPlays: [],
+    customEvents: [],
+  };
+}
+
+function parseSessionSummary(raw: string | null | undefined): SessionEventsSummary {
+  if (!raw) return emptySessionSummary();
+  try {
+    const parsed = JSON.parse(raw) as Partial<Record<keyof SessionEventsSummary, unknown>>;
+    const arr = (v: unknown) =>
+      Array.isArray(v)
+        ? v.filter((x): x is string => typeof x === "string").slice(0, MAX_SESSION_SUMMARY_ITEMS)
+        : [];
+    return {
+      sections: arr(parsed.sections),
+      ctaImpressions: arr(parsed.ctaImpressions),
+      ctaClicks: arr(parsed.ctaClicks),
+      navDestinations: arr(parsed.navDestinations),
+      intents: arr(parsed.intents),
+      formStarts: arr(parsed.formStarts),
+      formAttempts: arr(parsed.formAttempts),
+      mediaPlays: arr(parsed.mediaPlays),
+      customEvents: arr(parsed.customEvents),
+    };
+  } catch {
+    return emptySessionSummary();
+  }
+}
+
+function appendUniqueCapped(list: string[], value: string | null | undefined): void {
+  if (!value) return;
+  const clean = value.trim();
+  if (!clean) return;
+  if (list.includes(clean)) return;
+  if (list.length < MAX_SESSION_SUMMARY_ITEMS) {
+    list.push(clean);
+  }
+}
+
+function updateSessionSummaryForEvent(summary: SessionEventsSummary, ev: OcpEventItem): boolean {
+  let changed = false;
+  const push = (key: keyof SessionEventsSummary, value: string | null | undefined) => {
+    const before = summary[key].length;
+    appendUniqueCapped(summary[key], value);
+    if (summary[key].length !== before) changed = true;
+  };
+  if (ev.type === "section_engagement") {
+    push("sections", ev.sectionId.slice(0, 80));
+  } else if (ev.type === "cta_impression") {
+    push("ctaImpressions", ev.targetId.slice(0, 120));
+  } else if (ev.type === "interaction_click" && ev.isInteractive && ev.semanticTarget) {
+    push("ctaClicks", ev.semanticTarget.slice(0, 120));
+  } else if (ev.type === "navigation_click") {
+    push("navDestinations", sanitizeEventPath(ev.destinationPath));
+  } else if (ev.type === "conversion_intent") {
+    push("intents", ev.intent.slice(0, 64));
+  } else if (ev.type === "form_interaction") {
+    if (ev.action === "start") push("formStarts", ev.formId.slice(0, 64));
+    if (ev.action === "submit_attempt") push("formAttempts", ev.formId.slice(0, 64));
+  } else if (ev.type === "media_progress" && ev.milestone === "play") {
+    push("mediaPlays", ev.mediaId.slice(0, 80));
+  } else if (ev.type === "custom_event") {
+    push("customEvents", ev.name.slice(0, 64));
+  }
+  return changed;
+}
 
 function dayKey(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -178,6 +268,23 @@ function sanitizeEventForStorage(ev: OcpEventItem, cleanPath: string): OcpEventI
         : null,
     };
   }
+  if (ev.type === "cta_impression") {
+    return {
+      ...ev,
+      path: cleanPath,
+      targetId: sanitizeErrorMessage(ev.targetId).slice(0, 120),
+      label: ev.label ? sanitizeErrorMessage(ev.label).slice(0, 120) : ev.label,
+    };
+  }
+  if (ev.type === "navigation_click") {
+    return {
+      ...ev,
+      path: cleanPath,
+      destinationPath: sanitizeEventPath(ev.destinationPath),
+      targetId: ev.targetId ? sanitizeErrorMessage(ev.targetId).slice(0, 120) : ev.targetId,
+      label: ev.label ? sanitizeErrorMessage(ev.label).slice(0, 120) : ev.label,
+    };
+  }
   return { ...ev, path: cleanPath };
 }
 
@@ -233,6 +340,8 @@ export async function ingestOcpEventBatch(
 
   let sessionRow = null as Awaited<ReturnType<typeof deps.storage.getSession>>;
   let sessionLoaded = false;
+  let resolvedDeploymentId: string | null = batch.deploymentId?.trim() || null;
+  let deploymentLookedUp = Boolean(resolvedDeploymentId);
 
   for (const ev of batch.events) {
     // Defense in depth (HLX-SEC-010).
@@ -260,6 +369,7 @@ export async function ingestOcpEventBatch(
     const path = sanitizeEventPath(ev.path);
     const occurredMs = ev.occurredAt ? Date.parse(ev.occurredAt) : NaN;
     const occurredAt = Number.isNaN(occurredMs) ? now : new Date(occurredMs);
+    const isLate = now.getTime() - occurredAt.getTime() > LATE_EVENT_THRESHOLD_MS;
     const sanitizedEvent = sanitizeEventForStorage(ev, path);
 
     const inserted = await deps.storage.insertRawEventIfAbsent({
@@ -273,6 +383,7 @@ export async function ingestOcpEventBatch(
       eventAuthority: authority,
       path,
       payloadJson: JSON.stringify(sanitizedEvent),
+      isLate,
       occurredAt,
       receivedAt: now,
     });
@@ -313,6 +424,16 @@ export async function ingestOcpEventBatch(
       continue;
     }
 
+    if (!deploymentLookedUp) {
+      deploymentLookedUp = true;
+      if (batch.siteVersion && batch.siteVersion !== "local") {
+        const matchedDeploy = await deps.storage.getLatestDeployment(envRow.id, {
+          appVersion: batch.siteVersion,
+        });
+        resolvedDeploymentId = matchedDeploy?.id ?? null;
+      }
+    }
+
     const acq =
       ev.type === "pageview"
         ? classifyAcquisition({ referrer: ev.referrer, originHost, utm: ev.utm })
@@ -323,6 +444,8 @@ export async function ingestOcpEventBatch(
 
     const isNewSession = !sessionRow;
     if (!sessionRow) {
+      const summary = emptySessionSummary();
+      updateSessionSummaryForEvent(summary, sanitizedEvent);
       const newSession = {
         id: ids.newId(),
         orgId: envRow.orgId,
@@ -346,6 +469,8 @@ export async function ingestOcpEventBatch(
         intentCount: 0,
         activeTimeMs: 0,
         appVersion: batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : null,
+        deploymentId: resolvedDeploymentId,
+        eventsSummaryJson: JSON.stringify(summary),
         experimentsJson: batch.experiments ? JSON.stringify(batch.experiments) : null,
         converted: authority === "host_confirmed" && ev.type === "conversion_confirmed",
         startedAt: occurredAt,
@@ -385,6 +510,12 @@ export async function ingestOcpEventBatch(
       const nextAppVersion =
         sessionRow.appVersion ??
         (batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : null);
+      const nextDeploymentId = sessionRow.deploymentId ?? resolvedDeploymentId;
+      const summary = parseSessionSummary(sessionRow.eventsSummaryJson);
+      const summaryChanged = updateSessionSummaryForEvent(summary, sanitizedEvent);
+      const nextEventsSummaryJson = summaryChanged
+        ? JSON.stringify(summary)
+        : (sessionRow.eventsSummaryJson ?? JSON.stringify(summary));
       const nextExperimentsJson =
         sessionRow.experimentsJson ?? (batch.experiments ? JSON.stringify(batch.experiments) : null);
       const nextConverted =
@@ -400,6 +531,8 @@ export async function ingestOcpEventBatch(
         intentCount: nextIntentCount,
         activeTimeMs: nextActiveTimeMs,
         appVersion: nextAppVersion,
+        deploymentId: nextDeploymentId,
+        eventsSummaryJson: nextEventsSummaryJson,
         experimentsJson: nextExperimentsJson,
         converted: nextConverted,
         lastSeenAt: occurredAt,
@@ -533,7 +666,86 @@ export async function ingestOcpEventBatch(
       );
     }
 
+    if (sanitizedEvent.type === "cta_impression") {
+      await deps.storage.incrementDailyCtaMetric(
+        {
+          id: ids.newId(),
+          orgId: envRow.orgId,
+          businessId: envRow.businessId,
+          environmentId: envRow.id,
+          day,
+          targetId: sanitizedEvent.targetId.slice(0, 120),
+          sectionId: (sanitizedEvent.sectionId ?? "").slice(0, 80),
+          intent: (sanitizedEvent.intent ?? "").slice(0, 64),
+          path,
+          deviceCategory: device,
+        },
+        { impressions: 1, clicks: 0 },
+        now,
+      );
+    }
+
+    if (sanitizedEvent.type === "navigation_click") {
+      await deps.storage.incrementDailyNavigationMetric(
+        {
+          id: ids.newId(),
+          orgId: envRow.orgId,
+          businessId: envRow.businessId,
+          environmentId: envRow.id,
+          day,
+          fromPath: path,
+          toPath: sanitizeEventPath(sanitizedEvent.destinationPath),
+          navRegion: sanitizedEvent.navRegion ?? "inline",
+          label: (sanitizedEvent.label ?? "").slice(0, 120),
+          deviceCategory: device,
+        },
+        now,
+      );
+    }
+
+    if (sanitizedEvent.type === "form_interaction") {
+      await deps.storage.incrementDailyFormMetric(
+        {
+          id: ids.newId(),
+          orgId: envRow.orgId,
+          businessId: envRow.businessId,
+          environmentId: envRow.id,
+          day,
+          formId: sanitizedEvent.formId.slice(0, 64),
+          path,
+          deviceCategory: device,
+        },
+        {
+          starts: sanitizedEvent.action === "start" ? 1 : 0,
+          submitAttempts: sanitizedEvent.action === "submit_attempt" ? 1 : 0,
+          validationErrors: sanitizedEvent.action === "validation_error" ? 1 : 0,
+          abandons: sanitizedEvent.action === "abandon" ? 1 : 0,
+          lastFocusedField: sanitizedEvent.lastFocusedField ?? null,
+          errorFields: sanitizedEvent.errorFields ?? [],
+        },
+        now,
+      );
+    }
+
     if (sanitizedEvent.type === "interaction_click") {
+      if (sanitizedEvent.isInteractive && sanitizedEvent.semanticTarget) {
+        await deps.storage.incrementDailyCtaMetric(
+          {
+            id: ids.newId(),
+            orgId: envRow.orgId,
+            businessId: envRow.businessId,
+            environmentId: envRow.id,
+            day,
+            targetId: sanitizedEvent.semanticTarget.slice(0, 120),
+            sectionId: (sanitizedEvent.sectionId ?? "").slice(0, 80),
+            intent: "",
+            path,
+            deviceCategory: device,
+          },
+          { impressions: 0, clicks: 1 },
+          now,
+        );
+      }
       if (sanitizedEvent.sectionId) {
         await deps.storage.incrementDailySectionMetric(
           {
@@ -604,6 +816,27 @@ export async function ingestOcpEventBatch(
     }
 
     if (sanitizedEvent.type === "media_progress") {
+      await deps.storage.incrementDailyMediaMetric(
+        {
+          id: ids.newId(),
+          orgId: envRow.orgId,
+          businessId: envRow.businessId,
+          environmentId: envRow.id,
+          day,
+          mediaId: sanitizedEvent.mediaId.slice(0, 80),
+          sectionId: (sanitizedEvent.sectionId ?? "").slice(0, 80),
+          path,
+          deviceCategory: device,
+        },
+        {
+          plays: sanitizedEvent.milestone === "play" ? 1 : 0,
+          progress25: sanitizedEvent.milestone === 25 ? 1 : 0,
+          progress50: sanitizedEvent.milestone === 50 ? 1 : 0,
+          progress75: sanitizedEvent.milestone === 75 ? 1 : 0,
+          progress100: sanitizedEvent.milestone === 100 ? 1 : 0,
+        },
+        now,
+      );
       await deps.storage.incrementDailyIntentMetric(
         {
           id: ids.newId(),

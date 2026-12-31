@@ -22,8 +22,10 @@ import {
   type OcpClientConfig,
   type OcpEventItem,
   type OcpEventPropValue,
+  type OcpFormInteractionAction,
   type OcpIntentCategory,
   type OcpIntentKind,
+  type OcpNavRegion,
 } from "./types.js";
 
 const RESERVED_CONVERSION_NAMES = new Set([
@@ -102,6 +104,133 @@ function classifyIntentHref(href: string | null | undefined): OcpIntentKind | nu
     return null;
   }
   return null;
+}
+
+const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+const VALID_NAV_REGIONS = new Set<string>([
+  "header",
+  "footer",
+  "sidebar",
+  "inline",
+  "breadcrumb",
+  "mobile",
+]);
+
+function sanitizeSafeIdentifier(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!SAFE_IDENTIFIER_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
+function isSensitiveFormField(el: Element): boolean {
+  const getAttr = (name: string): string =>
+    typeof el.getAttribute === "function" ? (el.getAttribute(name) ?? "") : "";
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "INPUT") {
+    const type = getAttr("type").trim().toLowerCase();
+    if (type === "password" || type === "hidden") return true;
+  }
+  if (typeof el.hasAttribute === "function" && el.hasAttribute("data-ocp-sensitive")) {
+    return true;
+  }
+  const autocomplete = getAttr("autocomplete").trim().toLowerCase();
+  if (autocomplete.includes("cc-") || autocomplete === "one-time-code") {
+    return true;
+  }
+  return false;
+}
+
+function extractSafeFieldId(el: Element): string | null {
+  if (isSensitiveFormField(el)) return null;
+  if (typeof el.getAttribute !== "function") return null;
+  const candidates = [
+    el.getAttribute("data-ocp-field"),
+    el.getAttribute("name"),
+    el.getAttribute("id"),
+  ];
+  for (const cand of candidates) {
+    const clean = sanitizeSafeIdentifier(cand);
+    if (clean) return clean;
+  }
+  return null;
+}
+
+function resolveTrackedForm(target: Element): { form: Element; formId: string } | null {
+  if (typeof target.closest !== "function") return null;
+  const form = target.closest("form");
+  if (!form || typeof form.getAttribute !== "function") return null;
+  const rawId =
+    form.getAttribute("data-ocp-form") ??
+    form.getAttribute("id") ??
+    form.getAttribute("name");
+  const formId = sanitizeSafeIdentifier(rawId);
+  if (!formId) return null;
+  return { form, formId };
+}
+
+function countFormFields(form: Element): number | undefined {
+  if (typeof form.querySelectorAll !== "function") return undefined;
+  try {
+    const fields = form.querySelectorAll("input, select, textarea");
+    let count = 0;
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (!f) continue;
+      const type =
+        typeof f.getAttribute === "function" ? (f.getAttribute("type") ?? "").toLowerCase() : "";
+      if (type === "hidden") continue;
+      count += 1;
+    }
+    return count;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractDestinationPath(href: string | null | undefined): string | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (!trimmed || trimmed.startsWith("#")) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("tel:") ||
+    lower.startsWith("mailto:") ||
+    lower.startsWith("javascript:") ||
+    lower.startsWith("data:")
+  ) {
+    return null;
+  }
+  try {
+    const u = new URL(trimmed, "https://ocp.invalid");
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return sanitizePath(u.pathname);
+  } catch {
+    return null;
+  }
+}
+
+function inferNavRegion(anchor: Element): OcpNavRegion | null {
+  if (typeof anchor.closest !== "function") return null;
+  const ocpNavEl = anchor.closest("[data-ocp-nav]");
+  const headerEl = anchor.closest("header");
+  const footerEl = anchor.closest("footer");
+  const navEl = anchor.closest("nav");
+  if (!ocpNavEl && !headerEl && !footerEl && !navEl) return null;
+
+  if (ocpNavEl && typeof ocpNavEl.getAttribute === "function") {
+    const explicit = ocpNavEl.getAttribute("data-ocp-nav")?.trim().toLowerCase() ?? "";
+    if (VALID_NAV_REGIONS.has(explicit)) return explicit as OcpNavRegion;
+  }
+  if (footerEl) return "footer";
+  if (anchor.closest("aside")) return "sidebar";
+  if (navEl && typeof navEl.getAttribute === "function") {
+    const ariaLabel = (navEl.getAttribute("aria-label") ?? "").toLowerCase();
+    if (ariaLabel.includes("breadcrumb")) return "breadcrumb";
+  }
+  if (headerEl) return "header";
+  if (navEl) return anchor.closest("main") ? "inline" : "header";
+  return "inline";
 }
 
 function sanitizeEventName(raw: string): string | null {
@@ -206,11 +335,34 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   type SectionTimer = { visible: boolean; activeSince: number | null; accumulatedMs: number };
   const sectionTimers = new Map<string, SectionTimer>();
   let sectionObserver: IntersectionObserver | null = null;
+  let ctaObserver: IntersectionObserver | null = null;
+  const seenCtaImpressions = new Set<string>();
   let rescanTimer: ReturnType<typeof setTimeout> | null = null;
   let lastInteractionAt = Date.now();
   let lastInteractionMarkAt = 0;
   let idleCheckTimer: ReturnType<typeof setInterval> | null = null;
   let windowFocused = true;
+
+  // Form friction state (NEVER stores field values!)
+  type FormState = {
+    formId: string;
+    sectionId: string | null;
+    started: boolean;
+    submitted: boolean;
+    lastFocusedField: string | null;
+    fieldCount?: number;
+    errorDebounce: Map<string, number>;
+  };
+  const formStates = new Map<string, FormState>();
+
+  // Media milestone auto-instrumentation state
+  const seenMediaMilestones = new Map<string, Set<string | number>>();
+  const mediaBindings: Array<{
+    el: Element;
+    onPlay: () => void;
+    onTimeUpdate: () => void;
+    onEnded: () => void;
+  }> = [];
 
   // Core Web Vitals state (flushed once per pageview)
   let lcpValue: number | null = null;
@@ -226,6 +378,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   let onActivity: (() => void) | null = null;
   let onPageHide: (() => void) | null = null;
   let onClick: ((ev: MouseEvent) => void) | null = null;
+  let onFocusIn: ((ev: Event) => void) | null = null;
+  let onInvalid: ((ev: Event) => void) | null = null;
+  let onSubmit: ((ev: Event) => void) | null = null;
   let onScroll: (() => void) | null = null;
   let onError: ((ev: ErrorEvent) => void) | null = null;
   let onRejection: ((ev: PromiseRejectionEvent) => void) | null = null;
@@ -247,6 +402,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
         schemaVersion: OCP_EVENT_SCHEMA_VERSION,
         ...(config.siteKey ? { siteKey: config.siteKey } : {}),
         ...(config.siteVersion ? { siteVersion: config.siteVersion } : {}),
+        ...(config.deploymentId ? { deploymentId: config.deploymentId } : {}),
         ...(config.environment ? { environment: config.environment } : {}),
         sessionId: s.sessionId,
         deviceCategory,
@@ -376,6 +532,148 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     }
   }
 
+  function disconnectCtaObserver() {
+    if (ctaObserver) {
+      ctaObserver.disconnect();
+      ctaObserver = null;
+    }
+  }
+
+  function disconnectMediaListeners() {
+    while (mediaBindings.length > 0) {
+      const b = mediaBindings.pop();
+      if (!b) continue;
+      if (typeof b.el.removeEventListener === "function") {
+        b.el.removeEventListener("play", b.onPlay);
+        b.el.removeEventListener("timeupdate", b.onTimeUpdate);
+        b.el.removeEventListener("ended", b.onEnded);
+      }
+    }
+  }
+
+  function rescanCtas() {
+    if (!collectEngagement || !started || isAutomatedBrowser || typeof document === "undefined") return;
+    if (typeof IntersectionObserver === "undefined") return;
+    disconnectCtaObserver();
+    if (!enabled() || isExcludedPath(currentPath, excludePaths)) return;
+    const nodes = document.querySelectorAll("[data-ocp-cta], [data-ocp-intent]");
+    if (!nodes || nodes.length === 0) return;
+    ctaObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.5) continue;
+          const el = entry.target;
+          if (typeof el.getAttribute !== "function") continue;
+          const targetId = (
+            el.getAttribute("data-ocp-cta") ??
+            el.getAttribute("data-ocp-target") ??
+            el.getAttribute("data-ocp-intent") ??
+            ""
+          ).trim().slice(0, 120);
+          if (!targetId || seenCtaImpressions.has(targetId)) continue;
+          seenCtaImpressions.add(targetId);
+          const sectionId =
+            typeof el.closest === "function"
+              ? el.closest("[data-ocp-section]")?.getAttribute("data-ocp-section") ?? null
+              : null;
+          const label =
+            el.getAttribute("data-ocp-label") ??
+            el.getAttribute("data-ocp-track") ??
+            ((el.textContent || "").trim().slice(0, 80) || null);
+          const intent = el.getAttribute("data-ocp-intent")?.trim().slice(0, 64) ?? null;
+          trackCtaImpression(targetId, {
+            path: currentPath,
+            sectionId,
+            label,
+            intent,
+          });
+        }
+      },
+      { threshold: [0, 0.5] },
+    );
+    nodes.forEach((node) => ctaObserver?.observe(node));
+  }
+
+  function recordMediaMilestone(
+    mediaId: string,
+    milestone: "play" | 25 | 50 | 75 | 100,
+    sectionId: string | null,
+  ) {
+    let seen = seenMediaMilestones.get(mediaId);
+    if (!seen) {
+      seen = new Set<string | number>();
+      seenMediaMilestones.set(mediaId, seen);
+    }
+    if (seen.has(milestone)) return;
+    seen.add(milestone);
+    trackMedia(mediaId, milestone, { path: currentPath, sectionId });
+  }
+
+  function rescanMedia() {
+    if (!collectEngagement || !started || isAutomatedBrowser || typeof document === "undefined") return;
+    disconnectMediaListeners();
+    if (!enabled() || isExcludedPath(currentPath, excludePaths)) return;
+    const nodes = document.querySelectorAll("video[data-ocp-media], audio[data-ocp-media]");
+    if (!nodes || nodes.length === 0) return;
+    nodes.forEach((el) => {
+      if (typeof el.getAttribute !== "function" || typeof el.addEventListener !== "function") return;
+      const mediaId = el.getAttribute("data-ocp-media")?.trim().slice(0, 80);
+      if (!mediaId) return;
+      const sectionId =
+        typeof el.closest === "function"
+          ? el.closest("[data-ocp-section]")?.getAttribute("data-ocp-section") ?? null
+          : null;
+      const onPlay = () => {
+        if (!enabled()) return;
+        recordMediaMilestone(mediaId, "play", sectionId);
+      };
+      const onTimeUpdate = () => {
+        if (!enabled()) return;
+        const mediaEl = el as { currentTime?: number; duration?: number };
+        const duration = mediaEl.duration;
+        const currentTime = mediaEl.currentTime;
+        if (
+          typeof duration !== "number" ||
+          !Number.isFinite(duration) ||
+          duration <= 0 ||
+          typeof currentTime !== "number" ||
+          !Number.isFinite(currentTime)
+        ) {
+          return;
+        }
+        const pct = (currentTime / duration) * 100;
+        for (const m of [25, 50, 75, 100] as const) {
+          if (pct >= m) {
+            recordMediaMilestone(mediaId, m, sectionId);
+          }
+        }
+      };
+      const onEnded = () => {
+        if (!enabled()) return;
+        recordMediaMilestone(mediaId, 100, sectionId);
+      };
+      el.addEventListener("play", onPlay);
+      el.addEventListener("timeupdate", onTimeUpdate);
+      el.addEventListener("ended", onEnded);
+      mediaBindings.push({ el, onPlay, onTimeUpdate, onEnded });
+    });
+  }
+
+  function flushAbandonedForms(path: string) {
+    if (isAutomatedBrowser) return;
+    for (const state of formStates.values()) {
+      if (state.started && !state.submitted) {
+        trackFormAbandon(state.formId, {
+          path,
+          sectionId: state.sectionId,
+          fieldCount: state.fieldCount,
+          lastFocusedField: state.lastFocusedField,
+        });
+      }
+    }
+    formStates.clear();
+  }
+
   function disconnectSectionObserver() {
     if (rescanTimer !== null) {
       clearTimeout(rescanTimer);
@@ -386,6 +684,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       sectionObserver = null;
     }
     sectionTimers.clear();
+    disconnectCtaObserver();
+    disconnectMediaListeners();
   }
 
   function rescanSections() {
@@ -429,6 +729,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     rescanTimer = setTimeout(() => {
       rescanTimer = null;
       rescanSections();
+      rescanCtas();
+      rescanMedia();
     }, 0);
   }
 
@@ -532,6 +834,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     const cleanPath = sanitizePath(rawPath);
     if (isExcludedPath(cleanPath, excludePaths)) {
       if (currentPath !== cleanPath) {
+        flushAbandonedForms(currentPath);
         flushAllSections({ path: currentPath });
         flushVitals(currentPath);
         disconnectSectionObserver();
@@ -541,6 +844,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     }
 
     if (started && currentPath !== cleanPath) {
+      flushAbandonedForms(currentPath);
       flushAllSections({ path: currentPath });
       flushVitals(currentPath);
     }
@@ -549,6 +853,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     maxScrollPct = 0;
     lastSectionId = null;
     seenMilestones.clear();
+    seenCtaImpressions.clear();
+    seenMediaMilestones.clear();
     lcpValue = null;
     clsValue = 0;
     clsSeen = false;
@@ -696,6 +1002,143 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     });
   }
 
+  function trackCtaImpression(
+    targetId: string,
+    opts?: {
+      path?: string;
+      sectionId?: string | null;
+      label?: string | null;
+      intent?: string | null;
+    },
+  ) {
+    const cleanTargetId = targetId.trim().slice(0, 120);
+    if (!cleanTargetId) return;
+    emit({
+      eventId: makeId("evt"),
+      occurredAt: new Date().toISOString(),
+      type: "cta_impression",
+      path: sanitizePath(opts?.path ?? currentPath),
+      pageVersion: config.siteVersion,
+      targetId: cleanTargetId,
+      sectionId: opts?.sectionId?.slice(0, 80) ?? null,
+      label: opts?.label ? sanitizeErrorText(opts.label).slice(0, 120) : null,
+      intent: opts?.intent ? sanitizeEventName(opts.intent) : null,
+    });
+  }
+
+  function trackNavigationClick(
+    destinationPath: string,
+    opts?: {
+      path?: string;
+      targetId?: string | null;
+      label?: string | null;
+      navRegion?: OcpNavRegion;
+    },
+  ) {
+    const cleanDest = sanitizePath(destinationPath);
+    if (!cleanDest) return;
+    const navRegion =
+      opts?.navRegion && VALID_NAV_REGIONS.has(opts.navRegion) ? opts.navRegion : undefined;
+    emit({
+      eventId: makeId("evt"),
+      occurredAt: new Date().toISOString(),
+      type: "navigation_click",
+      path: sanitizePath(opts?.path ?? currentPath),
+      pageVersion: config.siteVersion,
+      targetId: opts?.targetId ? opts.targetId.trim().slice(0, 120) : null,
+      label: opts?.label ? sanitizeErrorText(opts.label).slice(0, 120) : null,
+      destinationPath: cleanDest,
+      ...(navRegion ? { navRegion } : {}),
+    });
+  }
+
+  function emitFormInteraction(
+    action: OcpFormInteractionAction,
+    formId: string,
+    opts?: {
+      path?: string;
+      sectionId?: string | null;
+      lastFocusedField?: string | null;
+      errorFields?: string[];
+      errorCount?: number;
+      fieldCount?: number;
+    },
+  ) {
+    const cleanFormId = sanitizeSafeIdentifier(formId);
+    if (!cleanFormId) return;
+    const cleanLastFocused = sanitizeSafeIdentifier(opts?.lastFocusedField ?? null);
+    let cleanErrorFields: string[] | undefined;
+    if (Array.isArray(opts?.errorFields) && opts.errorFields.length > 0) {
+      const unique = new Set<string>();
+      for (const raw of opts.errorFields) {
+        const clean = sanitizeSafeIdentifier(raw);
+        if (clean) unique.add(clean);
+        if (unique.size >= 10) break;
+      }
+      if (unique.size > 0) cleanErrorFields = [...unique];
+    }
+    const cleanErrorCount =
+      typeof opts?.errorCount === "number" && Number.isFinite(opts.errorCount) && opts.errorCount >= 0
+        ? Math.min(100, Math.round(opts.errorCount))
+        : cleanErrorFields?.length;
+    const cleanFieldCount =
+      typeof opts?.fieldCount === "number" && Number.isFinite(opts.fieldCount) && opts.fieldCount >= 0
+        ? Math.min(200, Math.round(opts.fieldCount))
+        : undefined;
+    emit({
+      eventId: makeId("evt"),
+      occurredAt: new Date().toISOString(),
+      type: "form_interaction",
+      path: sanitizePath(opts?.path ?? currentPath),
+      pageVersion: config.siteVersion,
+      formId: cleanFormId,
+      action,
+      sectionId: opts?.sectionId?.slice(0, 80) ?? null,
+      lastFocusedField: cleanLastFocused,
+      ...(cleanErrorFields ? { errorFields: cleanErrorFields } : {}),
+      ...(cleanErrorCount !== undefined ? { errorCount: cleanErrorCount } : {}),
+      ...(cleanFieldCount !== undefined ? { fieldCount: cleanFieldCount } : {}),
+    });
+  }
+
+  function trackFormStart(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
+  ) {
+    emitFormInteraction("start", formId, opts);
+  }
+
+  function trackFormAttempt(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
+  ) {
+    emitFormInteraction("submit_attempt", formId, opts);
+  }
+
+  function trackFormValidationError(
+    formId: string,
+    errorFields?: string[],
+    opts?: {
+      path?: string;
+      sectionId?: string | null;
+      errorCount?: number;
+      fieldCount?: number;
+      lastFocusedField?: string | null;
+    },
+  ) {
+    emitFormInteraction("validation_error", formId, {
+      ...opts,
+      errorFields,
+    });
+  }
+
+  function trackFormAbandon(
+    formId: string,
+    opts?: { path?: string; sectionId?: string | null; fieldCount?: number; lastFocusedField?: string | null },
+  ) {
+    emitFormInteraction("abandon", formId, opts);
+  }
+
   function trackSectionEngagement(
     sectionId: string,
     activeViewMs: number,
@@ -778,6 +1221,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   function emitSessionEnd() {
     if (isAutomatedBrowser) return;
     if (!enabled() || isExcludedPath(currentPath, excludePaths)) return;
+    flushAbandonedForms(currentPath);
     flushAllSections({ path: currentPath, markLastExit: true });
     if (pageviewTracked) {
       flushVitals(currentPath);
@@ -894,6 +1338,27 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
           });
         }
       }
+      if (anchor && typeof anchor.getAttribute === "function") {
+        const navRegion = inferNavRegion(anchor);
+        if (navRegion) {
+          const destPath = extractDestinationPath(anchor.getAttribute("href"));
+          if (destPath) {
+            const targetId =
+              anchor.getAttribute("data-ocp-cta") ??
+              anchor.getAttribute("data-ocp-target") ??
+              anchor.getAttribute("data-ocp-nav") ??
+              null;
+            trackNavigationClick(destPath, {
+              path: window.location.pathname,
+              targetId,
+              label:
+                anchor.getAttribute("data-ocp-label") ??
+                ((anchor.textContent || "").trim().slice(0, 80) || null),
+              navRegion,
+            });
+          }
+        }
+      }
       if (eventTarget) {
         const rawEvent = eventTarget.getAttribute("data-ocp-event");
         if (rawEvent) {
@@ -996,6 +1461,92 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     window.addEventListener("mousemove", onActivity, { passive: true });
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("click", onClick, { passive: true });
+
+    // Form friction auto-instrumentation (strictly zero field values read!)
+    const getOrCreateFormState = (form: Element, formId: string): FormState => {
+      let state = formStates.get(formId);
+      if (!state) {
+        const sectionId =
+          typeof form.closest === "function"
+            ? form.closest("[data-ocp-section]")?.getAttribute("data-ocp-section") ?? null
+            : null;
+        state = {
+          formId,
+          sectionId,
+          started: false,
+          submitted: false,
+          lastFocusedField: null,
+          fieldCount: countFormFields(form),
+          errorDebounce: new Map<string, number>(),
+        };
+        formStates.set(formId, state);
+      }
+      return state;
+    };
+
+    onFocusIn = (ev: Event) => {
+      if (!enabled() || isExcludedPath(window.location.pathname, excludePaths)) return;
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      const tracked = resolveTrackedForm(target);
+      if (!tracked) return;
+      // Skip non-eligible fields (password, hidden, sensitive, cc-*, one-time-code)
+      if (isSensitiveFormField(target)) return;
+      const state = getOrCreateFormState(tracked.form, tracked.formId);
+      const fieldId = extractSafeFieldId(target);
+      if (fieldId) state.lastFocusedField = fieldId;
+      if (!state.started) {
+        state.started = true;
+        trackFormStart(state.formId, {
+          path: window.location.pathname,
+          sectionId: state.sectionId,
+          fieldCount: state.fieldCount,
+          lastFocusedField: state.lastFocusedField,
+        });
+      }
+    };
+
+    onInvalid = (ev: Event) => {
+      if (!enabled() || isExcludedPath(window.location.pathname, excludePaths)) return;
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      const tracked = resolveTrackedForm(target);
+      if (!tracked) return;
+      const state = getOrCreateFormState(tracked.form, tracked.formId);
+      const fieldId = extractSafeFieldId(target);
+      const debounceKey = fieldId ?? "__invalid__";
+      const now = Date.now();
+      const lastAt = state.errorDebounce.get(debounceKey) ?? 0;
+      if (now - lastAt < 500) return;
+      state.errorDebounce.set(debounceKey, now);
+      trackFormValidationError(state.formId, fieldId ? [fieldId] : undefined, {
+        path: window.location.pathname,
+        sectionId: state.sectionId,
+        errorCount: 1,
+        fieldCount: state.fieldCount,
+        lastFocusedField: state.lastFocusedField,
+      });
+    };
+
+    onSubmit = (ev: Event) => {
+      if (!enabled() || isExcludedPath(window.location.pathname, excludePaths)) return;
+      const target = ev.target;
+      if (!(target instanceof Element)) return;
+      const tracked = resolveTrackedForm(target);
+      if (!tracked) return;
+      const state = getOrCreateFormState(tracked.form, tracked.formId);
+      state.submitted = true;
+      trackFormAttempt(state.formId, {
+        path: window.location.pathname,
+        sectionId: state.sectionId,
+        fieldCount: state.fieldCount,
+        lastFocusedField: state.lastFocusedField,
+      });
+    };
+
+    document.addEventListener("focusin", onFocusIn, { passive: true });
+    document.addEventListener("invalid", onInvalid, { capture: true, passive: true });
+    document.addEventListener("submit", onSubmit, { passive: true });
   }
 
   function stop() {
@@ -1012,6 +1563,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     }
     if (onPageHide) window.removeEventListener("pagehide", onPageHide);
     if (onClick) document.removeEventListener("click", onClick);
+    if (onFocusIn) document.removeEventListener("focusin", onFocusIn);
+    if (onInvalid) document.removeEventListener("invalid", onInvalid, true);
+    if (onSubmit) document.removeEventListener("submit", onSubmit);
     if (onScroll) window.removeEventListener("scroll", onScroll);
     if (onError) window.removeEventListener("error", onError);
     if (onRejection) window.removeEventListener("unhandledrejection", onRejection);
@@ -1019,6 +1573,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       clearInterval(idleCheckTimer);
       idleCheckTimer = null;
     }
+    formStates.clear();
+    seenCtaImpressions.clear();
+    seenMediaMilestones.clear();
     disconnectSectionObserver();
     stopVitalsObservers();
     if (clientApi && getActiveOcpClient() === clientApi) {
@@ -1043,6 +1600,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
         ? { experiments: config.experiments }
         : {}),
       ...(appVersion ? { appVersion } : {}),
+      ...(config.deploymentId ? { deploymentId: config.deploymentId } : {}),
       touchedContentSlugs: s.touchedContentSlugs,
     };
   }
@@ -1074,6 +1632,12 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     trackIntent,
     trackEvent,
     trackMedia,
+    trackCtaImpression,
+    trackNavigationClick,
+    trackFormStart,
+    trackFormAttempt,
+    trackFormValidationError,
+    trackFormAbandon,
     trackSectionEngagement,
     trackClick,
     trackWebVital,

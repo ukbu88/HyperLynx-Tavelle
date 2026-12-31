@@ -10,6 +10,7 @@ import {
   type CapabilityKey,
   type HyperlynxPackageManifest,
   type OcpArchitectureGraph,
+  type OcpBlueprintStatus,
   type OcpEnvironment,
   type OcpEnvironmentCreateInput,
   type OcpEnvironmentUpdateInput,
@@ -27,6 +28,7 @@ import {
   type OcpHostDeps,
   type OcpTenantScope,
 } from "./adapters.js";
+import { verifyAndStoreBlueprint } from "./blueprints.js";
 import { constantTimeEqual, sha256Hex, verifyOcpSignature } from "./crypto.js";
 
 export const DEFAULT_OCP_PRIVACY: OcpPrivacyConfig = {
@@ -38,7 +40,7 @@ export const DEFAULT_OCP_PRIVACY: OcpPrivacyConfig = {
   collectHealth: true,
 };
 
-export const OCP_HOST_PACKAGE_VERSION = "0.3.0" as const;
+export const OCP_HOST_PACKAGE_VERSION = "0.4.0" as const;
 
 export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
@@ -47,7 +49,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
     version: OCP_CONTRACTS_PACKAGE_VERSION,
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, versioning, intents, app manifests, handshake, publishing, and observability event schemas.",
+      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, versioning, intents, app manifests, Blueprints, business context, handshake, publishing, analytics, and observability event schemas.",
     capabilities: [...SUPPORTED_CAPABILITY_KEYS],
     compatibility: { zod: "^4.1.12", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "docs/ocp/CONTRACTS_AND_VERSIONING.md",
@@ -55,10 +57,10 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-web",
     platform: "ocp",
-    version: "0.3.0",
+    version: "0.4.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Zero-dependency, cookieless, framework-agnostic browser observability SDK, attribution sanitiser, lead sync helper, React hooks, Next.js proxy helper, and Node HMAC handshake client.",
+      "Zero-dependency, cookieless, framework-agnostic browser observability SDK, attribution sanitiser, lead sync helper, React hooks, Next.js proxy helper, Blueprint extractor, and Node HMAC handshake client.",
     capabilities: [
       "observability.traffic",
       "observability.engagement",
@@ -66,6 +68,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
       "observability.health",
       "observability.ai_agents",
       "observability.events",
+      "context.blueprint",
     ],
     compatibility: { react: ">=18 (optional)", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "packages/ocp-web/README.md",
@@ -76,9 +79,9 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
     version: OCP_HOST_PACKAGE_VERSION,
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Storage- and framework-independent OCP host runtime: handshake, replay defense, event authority, ingestion, generic metric rollups, attribution, and publishing dispatch.",
+      "Storage- and framework-independent OCP host runtime: handshake, Blueprint negotiation, replay defense, event authority, ingestion, generic metric rollups, attribution, and publishing dispatch.",
     capabilities: [...SUPPORTED_CAPABILITY_KEYS],
-    compatibility: { "@hyperlynx/ocp-contracts": "0.3.0", protocol: OCP_PROTOCOL_VERSION },
+    compatibility: { "@hyperlynx/ocp-contracts": "0.4.0", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "docs/ocp/HOST_RUNTIME.md",
   },
 ];
@@ -647,11 +650,52 @@ export async function processOcpHandshake(
     });
   }
 
-  // 7. Deployment idempotency (volatile nonce excluded from hash).
-  const { nonce: _volatileNonce, ...stablePayload } = payload;
+  // 7. Hash-first Blueprint negotiation (optional).
+  const gitSha = payload.gitSha?.trim() || null;
+  let blueprintStatus: OcpBlueprintStatus = "not_provided";
+  let blueprintId: string | null = null;
+  let blueprintHash: string | null = null;
+
+  if (payload.blueprint) {
+    const bpRes = await verifyAndStoreBlueprint(
+      deps,
+      {
+        id: envId,
+        orgId: matchedScope.orgId,
+        businessId: matchedScope.businessId,
+      },
+      payload.blueprint,
+      { appVersion: payload.appVersion, gitSha },
+    );
+    if (!bpRes.ok) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_body",
+        error: bpRes.message,
+      };
+    }
+    blueprintStatus = bpRes.status;
+    blueprintId = bpRes.record.id;
+    blueprintHash = bpRes.record.contentHash;
+  } else if (payload.blueprintHash) {
+    const normalizedHash = payload.blueprintHash.toLowerCase();
+    const existingBp = await deps.storage.getBlueprintByHash(envId, normalizedHash);
+    if (existingBp) {
+      blueprintStatus = "unchanged";
+      blueprintId = existingBp.id;
+      blueprintHash = existingBp.contentHash;
+    } else {
+      blueprintStatus = "needed";
+      blueprintId = null;
+      blueprintHash = normalizedHash;
+    }
+  }
+
+  // 8. Deployment idempotency (volatile nonce & full blueprint excluded from manifestHash).
+  const { nonce: _volatileNonce, blueprint: _fullBlueprint, ...stablePayload } = payload;
   const manifestHash = await sha256Hex(JSON.stringify(payload.manifest ?? stablePayload));
   const latestDeploy = await deps.storage.getLatestDeployment(envId);
-  const gitSha = payload.gitSha?.trim() || null;
   const deploymentRecorded =
     !latestDeploy ||
     latestDeploy.appVersion !== payload.appVersion ||
@@ -669,8 +713,21 @@ export async function processOcpHandshake(
       sdkVersion: payload.sdkVersion,
       gitSha,
       manifestHash,
+      blueprintId,
+      blueprintHash,
       source: "handshake",
       deployedAt: now,
+    });
+  } else if (
+    latestDeploy &&
+    blueprintId &&
+    (!latestDeploy.blueprintId || latestDeploy.blueprintHash !== blueprintHash) &&
+    latestDeploy.appVersion === payload.appVersion &&
+    (latestDeploy.gitSha ?? null) === gitSha
+  ) {
+    await deps.storage.updateDeployment?.(latestDeploy.id, {
+      blueprintId,
+      blueprintHash,
     });
   }
 
@@ -691,6 +748,9 @@ export async function processOcpHandshake(
       ingestEnabled,
       deploymentId,
       deploymentRecorded,
+      blueprintStatus,
+      blueprintId,
+      blueprintHash,
       serverTime: now.toISOString(),
     },
   };

@@ -281,6 +281,13 @@
       "when": 1798690000000,
       "tag": "0039_ocp_phase1_security_and_attribution",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1798750000000,
+      "tag": "0040_ocp_phase3_blueprints_and_phase4_analytics",
+      "breakpoints": true
     }
   ]
 }

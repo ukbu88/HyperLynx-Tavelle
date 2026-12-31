@@ -129,6 +129,8 @@ export interface OcpDeploymentRecord {
   sdkVersion: string;
   gitSha: string | null;
   manifestHash: string | null;
+  blueprintId?: string | null;
+  blueprintHash?: string | null;
   source: string;
   deployedAt: Date;
 }
@@ -144,6 +146,7 @@ export interface OcpRawEventRecord {
   eventAuthority: OcpEventAuthority;
   path: string;
   payloadJson: string;
+  isLate?: boolean;
   occurredAt: Date;
   receivedAt: Date;
 }
@@ -171,6 +174,8 @@ export interface OcpSessionRecord {
   intentCount: number;
   activeTimeMs: number;
   appVersion: string | null;
+  deploymentId?: string | null;
+  eventsSummaryJson?: string | null;
   experimentsJson: string | null;
   converted: boolean;
   startedAt: Date;
@@ -347,12 +352,124 @@ export interface OcpLeadAttributionRecord {
   updatedAt: Date;
 }
 
+export interface OcpBlueprintRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  appId: string;
+  appVersion: string;
+  gitSha: string | null;
+  schemaVersion: string;
+  contentHash: string;
+  blueprintJson: string;
+  summaryJson: string;
+  pageCount: number;
+  sectionCount: number;
+  interactionCount: number;
+  funnelCount: number;
+  createdAt: Date;
+}
+
+export interface OcpDailyFormMetricRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  formId: string;
+  path: string;
+  deviceCategory: string;
+  starts: number;
+  submitAttempts: number;
+  validationErrors: number;
+  abandons: number;
+  lastFocusedFieldsJson: string;
+  errorFieldsJson: string;
+  updatedAt: Date;
+}
+
+export interface OcpDailyFormMetricIncrement {
+  starts: number;
+  submitAttempts: number;
+  validationErrors: number;
+  abandons: number;
+  lastFocusedField?: string | null;
+  errorFields?: readonly string[];
+}
+
+export interface OcpDailyCtaMetricRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  targetId: string;
+  sectionId: string;
+  intent: string;
+  path: string;
+  deviceCategory: string;
+  impressions: number;
+  clicks: number;
+  updatedAt: Date;
+}
+
+export interface OcpDailyMediaMetricRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  mediaId: string;
+  sectionId: string;
+  path: string;
+  deviceCategory: string;
+  plays: number;
+  progress25: number;
+  progress50: number;
+  progress75: number;
+  progress100: number;
+  updatedAt: Date;
+}
+
+export interface OcpDailyNavigationMetricRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  fromPath: string;
+  toPath: string;
+  navRegion: string;
+  label: string;
+  deviceCategory: string;
+  clicks: number;
+  updatedAt: Date;
+}
+
+export interface OcpBusinessContextRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  contextJson: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface OcpCommercialOutcome {
   attributionId: string;
   status: "open" | "won" | "lost" | null;
   valueCents: number | null;
   responseMinutes: number | null;
   linkedEntityCount?: number;
+  qualified?: boolean;
+  opportunityId?: string | null;
+  pipelineName?: string | null;
+  stageName?: string | null;
+  confirmedBooking?: boolean;
+  wonCustomer?: boolean;
 }
 
 export interface OcpCommercialOutcomesAdapter {
@@ -391,10 +508,19 @@ export interface OcpStorageAdapter {
   getLatestDeployment(environmentId: string, opts?: { appVersion?: string | null }): Promise<OcpDeploymentRecord | null>;
   listDeployments(scope: OcpTenantScope, limit: number): Promise<OcpDeploymentRecord[]>;
   insertDeployment(record: OcpDeploymentRecord): Promise<void>;
+  updateDeployment?(deploymentId: string, patch: Partial<Pick<OcpDeploymentRecord, "blueprintId" | "blueprintHash">>): Promise<void>;
+
+  // Blueprints
+  getBlueprintByHash(environmentId: string, contentHash: string): Promise<OcpBlueprintRecord | null>;
+  getBlueprintById(scope: OcpTenantScope, blueprintId: string): Promise<OcpBlueprintRecord | null>;
+  getLatestBlueprint(environmentId: string): Promise<OcpBlueprintRecord | null>;
+  listBlueprints(scope: OcpTenantScope, opts?: { environmentId?: string; limit?: number }): Promise<OcpBlueprintRecord[]>;
+  insertBlueprint(record: OcpBlueprintRecord): Promise<void>;
 
   // Raw events
   insertRawEventIfAbsent(record: OcpRawEventRecord): Promise<boolean>;
   listRawErrors(scope: OcpTenantScope, sinceDate: Date): Promise<OcpRawEventRecord[]>;
+  listRawEventsSummary(scope: OcpTenantScope, sinceDate: Date): Promise<{ total: number; lateCount: number }>;
   pruneExpiredRawEvents(environmentId: string, cutoff: Date): Promise<number>;
 
   // Sessions
@@ -445,6 +571,37 @@ export interface OcpStorageAdapter {
     now: Date,
   ): Promise<void>;
   listHeatmapBuckets(scope: OcpTenantScope): Promise<OcpHeatmapBucketRecord[]>;
+
+  incrementDailyFormMetric(
+    key: { id: string; orgId: string; businessId: string; environmentId: string; day: string; formId: string; path: string; deviceCategory: string },
+    inc: OcpDailyFormMetricIncrement,
+    now: Date,
+  ): Promise<void>;
+  listDailyFormMetrics(scope: OcpTenantScope, sinceDay: string): Promise<OcpDailyFormMetricRecord[]>;
+
+  incrementDailyCtaMetric(
+    key: { id: string; orgId: string; businessId: string; environmentId: string; day: string; targetId: string; sectionId: string; intent: string; path: string; deviceCategory: string },
+    inc: { impressions: number; clicks: number },
+    now: Date,
+  ): Promise<void>;
+  listDailyCtaMetrics(scope: OcpTenantScope, sinceDay: string): Promise<OcpDailyCtaMetricRecord[]>;
+
+  incrementDailyMediaMetric(
+    key: { id: string; orgId: string; businessId: string; environmentId: string; day: string; mediaId: string; sectionId: string; path: string; deviceCategory: string },
+    inc: { plays: number; progress25: number; progress50: number; progress75: number; progress100: number },
+    now: Date,
+  ): Promise<void>;
+  listDailyMediaMetrics(scope: OcpTenantScope, sinceDay: string): Promise<OcpDailyMediaMetricRecord[]>;
+
+  incrementDailyNavigationMetric(
+    key: { id: string; orgId: string; businessId: string; environmentId: string; day: string; fromPath: string; toPath: string; navRegion: string; label: string; deviceCategory: string },
+    now: Date,
+  ): Promise<void>;
+  listDailyNavigationMetrics(scope: OcpTenantScope, sinceDay: string): Promise<OcpDailyNavigationMetricRecord[]>;
+
+  // Business context
+  getBusinessContext(scope: OcpTenantScope, environmentId: string): Promise<OcpBusinessContextRecord | null>;
+  upsertBusinessContext(record: OcpBusinessContextRecord): Promise<void>;
 
   // Attributions
   getLeadAttributionByExternalRef(scope: OcpTenantScope, externalReference: string): Promise<OcpLeadAttributionRecord | null>;

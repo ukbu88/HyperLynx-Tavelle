@@ -1,6 +1,10 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
+export type OcpBlueprintStatus = "stored" | "unchanged" | "needed" | "not_provided";
 
 export interface OcpHandshakeOptions {
   /** Full control-plane handshake URL, e.g. https://host.example.com/api/ocp/v1/handshake */
@@ -28,16 +32,14 @@ export interface OcpHandshakeOptions {
     intents?: Array<{ id: string; category: string; label?: string; description?: string }>;
     privacy?: Record<string, unknown>;
     manifest?: Record<string, unknown>;
+    blueprint?: Record<string, unknown>;
+    blueprintHash?: string;
   };
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
 
-/**
- * Server-side OCP control-plane handshake using HMAC-SHA256 signing.
- * Fails gracefully without crashing the host website.
- */
-export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
+export type OcpHandshakeResult =
   | {
       ok: true;
       environmentId: string;
@@ -45,9 +47,17 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
       ingestEnabled: boolean;
       deploymentId?: string | null;
       deploymentRecorded?: boolean;
+      blueprintStatus?: OcpBlueprintStatus;
+      blueprintId?: string | null;
+      blueprintHash?: string | null;
     }
-  | { ok: false; error: string; code?: string; status?: number }
-> {
+  | { ok: false; error: string; code?: string; status?: number };
+
+/**
+ * Server-side OCP control-plane handshake using HMAC-SHA256 signing.
+ * Fails gracefully without crashing the host website.
+ */
+export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<OcpHandshakeResult> {
   if (!opts.handshakeUrl?.trim() || !opts.connectorSecret?.trim()) {
     return { ok: false, error: "Handshake URL or connector secret is not configured." };
   }
@@ -62,7 +72,7 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
   const body = JSON.stringify({
     protocolVersion,
     ...opts.payload,
-    sdkVersion: opts.payload.sdkVersion ?? "0.3.0",
+    sdkVersion: opts.payload.sdkVersion ?? "0.4.0",
     ...(nonce ? { nonce } : {}),
   });
   const signature = `sha256=${createHmac("sha256", opts.connectorSecret)
@@ -91,6 +101,9 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
       ingestEnabled?: boolean;
       deploymentId?: string | null;
       deploymentRecorded?: boolean;
+      blueprintStatus?: OcpBlueprintStatus;
+      blueprintId?: string | null;
+      blueprintHash?: string | null;
       error?: string;
       message?: string;
     } | null;
@@ -109,6 +122,9 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
       ingestEnabled: Boolean(data.ingestEnabled),
       deploymentId: data.deploymentId,
       deploymentRecorded: data.deploymentRecorded,
+      ...(data.blueprintStatus !== undefined ? { blueprintStatus: data.blueprintStatus } : {}),
+      ...(data.blueprintId !== undefined ? { blueprintId: data.blueprintId } : {}),
+      ...(data.blueprintHash !== undefined ? { blueprintHash: data.blueprintHash } : {}),
     };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -118,6 +134,8 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
 export interface SendManifestHandshakeOptions {
   /** Path to hyperlynx.manifest.json (defaults to `./hyperlynx.manifest.json`). */
   manifestPath?: string;
+  /** Optional path to generated `.ocp/blueprint.json` (auto-checked relative to manifest dir if omitted). */
+  blueprintPath?: string;
   handshakeUrl: string;
   connectorSecret: string;
   environment?: "development" | "staging" | "production";
@@ -127,11 +145,45 @@ export interface SendManifestHandshakeOptions {
   timeoutMs?: number;
 }
 
+export type SendManifestHandshakeResult = OcpHandshakeResult & {
+  blueprintUploadAttempted?: boolean;
+};
+
+async function tryReadBlueprint(
+  manifestFullPath: string,
+  explicitBlueprintPath?: string,
+): Promise<{ blueprint: Record<string, unknown>; contentHash: string } | null> {
+  const candidate = explicitBlueprintPath
+    ? resolve(explicitBlueprintPath)
+    : resolve(dirname(manifestFullPath), ".ocp/blueprint.json");
+  try {
+    const raw = await readFile(candidate, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    const contentHash =
+      typeof record.contentHash === "string" ? record.contentHash.trim() : "";
+    if (!SHA256_HEX_RE.test(contentHash)) return null;
+    return { blueprint: record, contentHash: contentHash.toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads `hyperlynx.manifest.json`, validates required fields, and sends an
  * authenticated HMAC-SHA256 handshake to Tavelle.
+ *
+ * If a valid generated Blueprint file is found (at `opts.blueprintPath` or
+ * `<manifestDir>/.ocp/blueprint.json`), performs a hash-first handshake:
+ * 1. Sends `blueprintHash` only (no full Blueprint payload).
+ * 2. If the host responds `ok: true` with `blueprintStatus === "needed"`,
+ *    sends a freshly signed second handshake (new nonce + timestamp) with
+ *    both `blueprintHash` and full `blueprint`.
  */
-export async function sendOcpHandshakeFromManifest(opts: SendManifestHandshakeOptions) {
+export async function sendOcpHandshakeFromManifest(
+  opts: SendManifestHandshakeOptions,
+): Promise<SendManifestHandshakeResult> {
   const fullPath = resolve(opts.manifestPath ?? "hyperlynx.manifest.json");
   let manifest: Record<string, unknown>;
   try {
@@ -153,7 +205,7 @@ export async function sendOcpHandshakeFromManifest(opts: SendManifestHandshakeOp
     manifest.sdk && typeof manifest.sdk === "object"
       ? (manifest.sdk as Record<string, unknown>)
       : null;
-  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.3.0";
+  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.4.0";
   const capabilities = Array.isArray(manifest.capabilities)
     ? manifest.capabilities.filter((c): c is string => typeof c === "string")
     : [];
@@ -169,30 +221,67 @@ export async function sendOcpHandshakeFromManifest(opts: SendManifestHandshakeOp
     };
   }
   const environment = opts.environment ?? "production";
+  const protocolVersion =
+    typeof manifest.protocolVersion === "string" ? manifest.protocolVersion : "2026-03";
+  const basePayload: OcpHandshakeOptions["payload"] = {
+    appId,
+    name,
+    kind: (manifest.kind as "website" | "web_app" | "service" | "edge") ?? "website",
+    platform: (manifest.platform as "ocp" | "tap") ?? "ocp",
+    environment,
+    origin,
+    appVersion,
+    sdkVersion,
+    ...(opts.gitSha ? { gitSha: opts.gitSha } : {}),
+    capabilities,
+    ...(intents ? { intents } : {}),
+    ...(manifest.privacy && typeof manifest.privacy === "object"
+      ? { privacy: manifest.privacy as Record<string, unknown> }
+      : {}),
+    manifest,
+  };
 
-  return sendOcpHandshake({
+  const loadedBlueprint = await tryReadBlueprint(fullPath, opts.blueprintPath);
+  if (!loadedBlueprint) {
+    return sendOcpHandshake({
+      handshakeUrl: opts.handshakeUrl,
+      connectorSecret: opts.connectorSecret,
+      protocolVersion,
+      payload: basePayload,
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: opts.timeoutMs,
+    });
+  }
+
+  // Step 1: hash-only signed handshake
+  const initialResult = await sendOcpHandshake({
     handshakeUrl: opts.handshakeUrl,
     connectorSecret: opts.connectorSecret,
-    protocolVersion:
-      typeof manifest.protocolVersion === "string" ? manifest.protocolVersion : "2026-03",
+    protocolVersion,
     payload: {
-      appId,
-      name,
-      kind: (manifest.kind as "website" | "web_app" | "service" | "edge") ?? "website",
-      platform: (manifest.platform as "ocp" | "tap") ?? "ocp",
-      environment,
-      origin,
-      appVersion,
-      sdkVersion,
-      ...(opts.gitSha ? { gitSha: opts.gitSha } : {}),
-      capabilities,
-      ...(intents ? { intents } : {}),
-      ...(manifest.privacy && typeof manifest.privacy === "object"
-        ? { privacy: manifest.privacy as Record<string, unknown> }
-        : {}),
-      manifest,
+      ...basePayload,
+      blueprintHash: loadedBlueprint.contentHash,
     },
     fetchImpl: opts.fetchImpl,
     timeoutMs: opts.timeoutMs,
   });
+
+  if (initialResult.ok && initialResult.blueprintStatus === "needed") {
+    // Step 2: freshly signed second handshake (new nonce + timestamp) with full blueprint
+    const uploadResult = await sendOcpHandshake({
+      handshakeUrl: opts.handshakeUrl,
+      connectorSecret: opts.connectorSecret,
+      protocolVersion,
+      payload: {
+        ...basePayload,
+        blueprintHash: loadedBlueprint.contentHash,
+        blueprint: loadedBlueprint.blueprint,
+      },
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: opts.timeoutMs,
+    });
+    return { ...uploadResult, blueprintUploadAttempted: true };
+  }
+
+  return { ...initialResult, blueprintUploadAttempted: false };
 }

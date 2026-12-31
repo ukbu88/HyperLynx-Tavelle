@@ -28,6 +28,9 @@ export const CapabilityKeySchema = z.enum([
   "publishing.articles",
   "leads.inbound",
   "attribution.outcomes",
+  "context.blueprint",
+  "analytics.funnels",
+  "analytics.intelligence_read",
 ]);
 export type CapabilityKey = z.infer<typeof CapabilityKeySchema>;
 
@@ -167,6 +170,39 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     status: "active",
     description:
       "Explicit reference correlation between website sessions, experiments, content slugs, host leads, response times, and commercial outcomes.",
+  },
+  {
+    key: "context.blueprint",
+    plane: "control",
+    access: "write",
+    requiredAuth: "HMAC-SHA256 handshake secret",
+    privacyClass: "public_anonymous",
+    schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
+    description:
+      "Versioned site structural, section, interaction, funnel, offer, and permitted change-target Blueprint exchange.",
+  },
+  {
+    key: "analytics.funnels",
+    plane: "internal",
+    access: "read",
+    requiredAuth: "Staff session + RBAC",
+    privacyClass: "pseudonymous",
+    schemaVersion: "2026-04",
+    status: "active",
+    description:
+      "Configurable Blueprint-driven funnel calculation and form/interaction friction analytics.",
+  },
+  {
+    key: "analytics.intelligence_read",
+    plane: "internal",
+    access: "read",
+    requiredAuth: "Staff session + RBAC (finance:manage for revenue fields)",
+    privacyClass: "personal_linked",
+    schemaVersion: "2026-04",
+    status: "active",
+    description:
+      "Compact, deterministic intelligence-ready context bundle retrieval combining telemetry, Blueprint, and business context.",
   },
 ] as const;
 

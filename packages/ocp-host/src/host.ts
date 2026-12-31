@@ -1,9 +1,11 @@
 import type {
+  OcpBusinessContextInput,
   OcpEnvironmentCreateInput,
   OcpEnvironmentUpdateInput,
   OcpEventAuthority,
   OcpEventBatchInput,
   OcpHandshakeInput,
+  OcpSiteBlueprint,
 } from "@hyperlynx/ocp-contracts";
 import type {
   OcpAuthPolicy,
@@ -26,6 +28,15 @@ import {
   recordLeadAttribution,
   type RecordLeadAttributionInput,
 } from "./attribution.js";
+import {
+  diffBlueprints,
+  getBlueprintDetail,
+  getBusinessContext,
+  getLatestEnvironmentBlueprint,
+  listEnvironmentBlueprints,
+  upsertBusinessContext,
+  verifyAndStoreBlueprint,
+} from "./blueprints.js";
 import {
   buildArchitectureGraph,
   buildRegistrySnapshot,
@@ -121,6 +132,28 @@ export function createOcpHost(deps: OcpHostDeps) {
         getAiAgentsReport(deps, scope, filters),
       eventsAndReleases: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
         getStructuredEventsAndReleases(deps, scope, filters),
+    },
+    blueprints: {
+      list: (scope: OcpTenantScope, opts?: { environmentId?: string; limit?: number }) =>
+        listEnvironmentBlueprints(deps, scope, opts),
+      get: (scope: OcpTenantScope, blueprintId: string) =>
+        getBlueprintDetail(deps, scope, blueprintId),
+      latest: (environmentId: string) => getLatestEnvironmentBlueprint(deps, environmentId),
+      diff: (prev: OcpSiteBlueprint | null, next: OcpSiteBlueprint) => diffBlueprints(prev, next),
+      store: (
+        envRow: Pick<OcpEnvironmentRecord, "id" | "orgId" | "businessId">,
+        rawBlueprint: unknown,
+        opts?: { appVersion?: string; gitSha?: string | null },
+      ) => verifyAndStoreBlueprint(deps, envRow, rawBlueprint, opts),
+    },
+    context: {
+      get: (scope: OcpTenantScope, environmentId?: string | null) =>
+        getBusinessContext(deps, scope, environmentId),
+      upsert: (
+        scope: OcpTenantScope,
+        input: OcpBusinessContextInput,
+        opts?: { environmentId?: string | null; updatedBy?: string | null },
+      ) => upsertBusinessContext(deps, scope, input, opts),
     },
     publishing: {
       dispatch: (opts: DispatchOcpPublicationOptions) => dispatchOcpPublication(opts),

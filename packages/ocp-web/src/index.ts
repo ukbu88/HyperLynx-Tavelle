@@ -38,8 +38,10 @@ export {
   type OcpEventBatch,
   type OcpEventItem,
   type OcpEventPropValue,
+  type OcpFormInteractionAction,
   type OcpIntentCategory,
   type OcpIntentKind,
+  type OcpNavRegion,
   type OcpUtm,
   type OcpViewportBucket,
 } from "./types.js";

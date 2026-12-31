@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  OcpSha256HexSchema,
+  OcpSiteBlueprintSchema,
+} from "./blueprint.js";
+import {
   CapabilityDefinitionSchema,
   CapabilityKeySchema,
   DeploymentEnvSchema,
@@ -101,8 +105,18 @@ export const OcpHandshakeInputSchema = z.object({
   intents: z.array(OcpIntentDeclarationSchema).max(40).optional(),
   privacy: OcpPrivacyConfigSchema.optional(),
   manifest: HyperlynxAppManifestSchema.optional(),
+  blueprint: OcpSiteBlueprintSchema.optional(),
+  blueprintHash: OcpSha256HexSchema.optional(),
 });
 export type OcpHandshakeInput = z.infer<typeof OcpHandshakeInputSchema>;
+
+export const OcpBlueprintStatusSchema = z.enum([
+  "stored",
+  "unchanged",
+  "needed",
+  "not_provided",
+]);
+export type OcpBlueprintStatus = z.infer<typeof OcpBlueprintStatusSchema>;
 
 export const OcpHandshakeResponseSchema = z.object({
   ok: z.literal(true),
@@ -115,6 +129,9 @@ export const OcpHandshakeResponseSchema = z.object({
   ingestEnabled: z.boolean(),
   deploymentId: z.string().nullable().optional(),
   deploymentRecorded: z.boolean().optional(),
+  blueprintStatus: OcpBlueprintStatusSchema.optional(),
+  blueprintId: z.string().nullable().optional(),
+  blueprintHash: z.string().nullable().optional(),
   serverTime: z.string(),
 });
 export type OcpHandshakeResponse = z.infer<typeof OcpHandshakeResponseSchema>;

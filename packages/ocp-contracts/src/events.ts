@@ -223,6 +223,8 @@ const OcpCustomEventSchema = z.object({
     .optional(),
 });
 
+const SAFE_FIELD_ID_RE = /^[a-zA-Z0-9_.-]{1,64}$/;
+
 const OcpMediaProgressEventSchema = z.object({
   ...BaseEventFields,
   type: z.literal("media_progress"),
@@ -236,6 +238,68 @@ const OcpMediaProgressEventSchema = z.object({
   ]),
   sectionId: z.string().trim().max(80).nullable().optional(),
 });
+
+/**
+ * Browser-observed CTA impression event (visibility tracking for CTR calculation).
+ */
+export const OcpCtaImpressionEventSchema = z.object({
+  ...BaseEventFields,
+  type: z.literal("cta_impression"),
+  targetId: z.string().trim().min(1).max(120),
+  sectionId: z.string().trim().max(80).nullable().optional(),
+  label: z.string().trim().max(120).nullable().optional(),
+  intent: z.string().trim().max(64).nullable().optional(),
+});
+export type OcpCtaImpressionEvent = z.infer<typeof OcpCtaImpressionEventSchema>;
+
+/**
+ * Browser-observed navigation click event.
+ */
+export const OcpNavigationClickEventSchema = z.object({
+  ...BaseEventFields,
+  type: z.literal("navigation_click"),
+  targetId: z.string().trim().max(120).nullable().optional(),
+  label: z.string().trim().max(120).nullable().optional(),
+  destinationPath: z.string().trim().min(1).max(500),
+  navRegion: z
+    .enum(["header", "footer", "sidebar", "inline", "breadcrumb", "mobile"])
+    .optional(),
+});
+export type OcpNavigationClickEvent = z.infer<typeof OcpNavigationClickEventSchema>;
+
+/**
+ * Browser-observed form interaction event.
+ * Field identifiers strictly reject spaces, `@`, `=`, quotes, and long values to
+ * guarantee zero PII or arbitrary user-entered field values are ever accepted.
+ */
+export const OcpFormInteractionEventSchema = z.object({
+  ...BaseEventFields,
+  type: z.literal("form_interaction"),
+  formId: z
+    .string()
+    .trim()
+    .regex(SAFE_FIELD_ID_RE, "formId must be 1–64 safe identifier chars."),
+  action: z.enum(["start", "submit_attempt", "validation_error", "abandon"]),
+  sectionId: z.string().trim().max(80).nullable().optional(),
+  lastFocusedField: z
+    .string()
+    .trim()
+    .regex(SAFE_FIELD_ID_RE, "lastFocusedField must be 1–64 safe identifier chars.")
+    .nullable()
+    .optional(),
+  errorFields: z
+    .array(
+      z
+        .string()
+        .trim()
+        .regex(SAFE_FIELD_ID_RE, "errorField must be 1–64 safe identifier chars."),
+    )
+    .max(10)
+    .optional(),
+  errorCount: z.number().int().min(0).max(100).optional(),
+  fieldCount: z.number().int().min(0).max(200).optional(),
+});
+export type OcpFormInteractionEvent = z.infer<typeof OcpFormInteractionEventSchema>;
 
 const OcpWebVitalEventSchema = z.object({
   ...BaseEventFields,
@@ -301,6 +365,9 @@ export const OcpPublicEventItemSchema = z.discriminatedUnion("type", [
   OcpConversionIntentEventSchema,
   OcpCustomEventSchema,
   OcpMediaProgressEventSchema,
+  OcpCtaImpressionEventSchema,
+  OcpNavigationClickEventSchema,
+  OcpFormInteractionEventSchema,
   OcpWebVitalEventSchema,
   OcpClientErrorEventSchema,
   OcpAiAgentHitEventSchema,
@@ -319,6 +386,9 @@ export const OcpEventItemSchema = z.discriminatedUnion("type", [
   OcpConversionIntentEventSchema,
   OcpCustomEventSchema,
   OcpMediaProgressEventSchema,
+  OcpCtaImpressionEventSchema,
+  OcpNavigationClickEventSchema,
+  OcpFormInteractionEventSchema,
   OcpConversionConfirmedEventSchema,
   OcpWebVitalEventSchema,
   OcpClientErrorEventSchema,
@@ -338,6 +408,7 @@ const BaseBatchFields = {
     }),
   siteKey: z.string().trim().max(120).optional(),
   siteVersion: z.string().trim().max(40).optional(),
+  deploymentId: z.string().trim().max(120).optional(),
   environment: DeploymentEnvSchema.optional(),
   sessionId: z
     .string()

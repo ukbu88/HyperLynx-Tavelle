@@ -454,4 +454,296 @@ describe("@hyperlynx/ocp-web SDK (framework-agnostic)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("includes deploymentId in batches and supports explicit Phase 04 telemetry methods with safe identifier filtering", () => {
+    const sentBodies: Array<{
+      deploymentId?: string;
+      events: Array<Record<string, unknown>>;
+    }> = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBodies.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 202 });
+    });
+
+    const client = createOcpClient({
+      endpoint: "https://ocp.example.com/api/ocp/v1/events/ocp_pub_demo",
+      siteKey: "ocp_site_demo",
+      siteVersion: "2026.12.31",
+      deploymentId: "dpl_abc123",
+      maxBatchSize: 20,
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    client.trackCtaImpression("hero-cta", {
+      sectionId: "hero",
+      label: "Book now",
+      intent: "booking_click",
+    });
+    client.trackNavigationClick("/pricing?ref=nav", {
+      targetId: "nav-pricing",
+      label: "Pricing",
+      navRegion: "header",
+    });
+    client.trackFormStart("contact-form", {
+      sectionId: "contact",
+      fieldCount: 4,
+      lastFocusedField: "email",
+    });
+    client.trackFormValidationError("contact-form", ["phone", "user@secret.com", "has spaces"], {
+      lastFocusedField: "super secret password!",
+    });
+    client.trackFormAttempt("contact-form", {
+      fieldCount: 4,
+      lastFocusedField: "company_name",
+    });
+    client.trackFormAbandon("contact-form", {
+      lastFocusedField: "company_name",
+    });
+    client.flush();
+
+    expect(sentBodies).toHaveLength(1);
+    expect(sentBodies[0]?.deploymentId).toBe("dpl_abc123");
+    const events = sentBodies[0]?.events ?? [];
+    expect(events.map((e) => e.type)).toEqual([
+      "cta_impression",
+      "navigation_click",
+      "form_interaction",
+      "form_interaction",
+      "form_interaction",
+      "form_interaction",
+    ]);
+    expect(events[0]).toMatchObject({
+      type: "cta_impression",
+      targetId: "hero-cta",
+      sectionId: "hero",
+      intent: "booking_click",
+    });
+    expect(events[1]).toMatchObject({
+      type: "navigation_click",
+      destinationPath: "/pricing",
+      navRegion: "header",
+    });
+    expect(events[3]).toMatchObject({
+      type: "form_interaction",
+      formId: "contact-form",
+      action: "validation_error",
+      lastFocusedField: null,
+      errorFields: ["phone"],
+      errorCount: 1,
+    });
+    const raw = JSON.stringify(events);
+    expect(raw).not.toContain("user@secret.com");
+    expect(raw).not.toContain("super secret password");
+    expect(raw).not.toContain("has spaces");
+  });
+
+  it("auto-instruments CTA impressions, nav clicks, form friction (zero values/passwords), and media milestones", () => {
+    vi.useFakeTimers();
+    const sentBodies: Array<{ events: Array<Record<string, unknown>> }> = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBodies.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 202 });
+    });
+
+    class MockElement {
+      tagName: string;
+      textContent: string;
+      attrs: Record<string, string>;
+      listeners = new Map<string, Array<(ev: unknown) => void>>();
+      value = "SHOULD_NEVER_BE_READ_SECRET_VALUE";
+      currentTime = 0;
+      duration = 100;
+      constructor(tagName: string, attrs: Record<string, string> = {}, textContent = "") {
+        this.tagName = tagName;
+        this.attrs = attrs;
+        this.textContent = textContent;
+      }
+      getAttribute(name: string): string | null {
+        return name in this.attrs ? this.attrs[name]! : null;
+      }
+      hasAttribute(name: string): boolean {
+        return name in this.attrs;
+      }
+      closest(_sel: string): MockElement | null {
+        return null;
+      }
+      querySelectorAll(_sel: string): MockElement[] {
+        return [];
+      }
+      addEventListener(ev: string, fn: (ev: unknown) => void) {
+        this.listeners.set(ev, [...(this.listeners.get(ev) ?? []), fn]);
+      }
+      removeEventListener(ev: string, fn: (ev: unknown) => void) {
+        this.listeners.set(ev, (this.listeners.get(ev) ?? []).filter((f) => f !== fn));
+      }
+      dispatch(ev: string) {
+        for (const fn of this.listeners.get(ev) ?? []) fn({ target: this });
+      }
+    }
+    class MockHTMLElement extends MockElement {}
+    class MockAnchorElement extends MockHTMLElement {}
+
+    const headerEl = new MockHTMLElement("HEADER");
+    const navLink = new MockAnchorElement("A", { href: "/services?utm=x", "data-ocp-nav": "header" }, "Services");
+    navLink.closest = (sel: string) => {
+      if (sel === "a[href]") return navLink;
+      if (sel === "header") return headerEl;
+      if (sel === "[data-ocp-nav]") return navLink;
+      return null;
+    };
+
+    const ctaEl = new MockHTMLElement("BUTTON", { "data-ocp-cta": "hero-book", "data-ocp-intent": "booking_click" }, "Book");
+    const videoEl = new MockHTMLElement("VIDEO", { "data-ocp-media": "demo-vid" });
+
+    const emailInput = new MockHTMLElement("INPUT", { name: "email", type: "email" });
+    const passwordInput = new MockHTMLElement("INPUT", { name: "password", type: "password" });
+    const formEl = new MockHTMLElement("FORM", { "data-ocp-form": "lead-form" });
+    formEl.querySelectorAll = () => [emailInput, passwordInput];
+    formEl.closest = (sel: string) => (sel === "form" ? formEl : null);
+    emailInput.closest = (sel: string) => (sel === "form" ? formEl : null);
+    passwordInput.closest = (sel: string) => (sel === "form" ? formEl : null);
+
+    let ctaIoCallback: ((entries: Array<{ target: MockElement; isIntersecting: boolean; intersectionRatio: number }>) => void) | null = null;
+    class MockIO {
+      constructor(cb: (entries: Array<{ target: MockElement; isIntersecting: boolean; intersectionRatio: number }>) => void) {
+        ctaIoCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+
+    const storage = new Map<string, string>();
+    const docListeners = new Map<string, Array<(ev: unknown) => void>>();
+    const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+    const fakeDoc = {
+      visibilityState: "visible",
+      referrer: "",
+      hasFocus: () => true,
+      documentElement: { scrollWidth: 1200, scrollHeight: 2000 },
+      querySelectorAll: (sel: string) => {
+        if (sel === "[data-ocp-cta], [data-ocp-intent]") return [ctaEl];
+        if (sel === "video[data-ocp-media], audio[data-ocp-media]") return [videoEl];
+        return [];
+      },
+      addEventListener: (ev: string, fn: (ev: unknown) => void) => {
+        docListeners.set(ev, [...(docListeners.get(ev) ?? []), fn]);
+      },
+      removeEventListener: (ev: string, fn: (ev: unknown) => void) => {
+        docListeners.set(ev, (docListeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+    const fakeWin = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      scrollY: 0,
+      location: { pathname: "/", search: "", hostname: "example.com" },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => void storage.set(k, v),
+      },
+      sessionStorage: {
+        getItem: (k: string) => storage.get(`s:${k}`) ?? null,
+        setItem: (k: string, v: string) => void storage.set(`s:${k}`, v),
+      },
+      addEventListener: (ev: string, fn: (ev: unknown) => void) => {
+        winListeners.set(ev, [...(winListeners.get(ev) ?? []), fn]);
+      },
+      removeEventListener: (ev: string, fn: (ev: unknown) => void) => {
+        winListeners.set(ev, (winListeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+
+    const globals = globalThis as Record<string, unknown>;
+    const prev = {
+      window: globals.window,
+      document: globals.document,
+      Element: globals.Element,
+      HTMLElement: globals.HTMLElement,
+      HTMLAnchorElement: globals.HTMLAnchorElement,
+      IntersectionObserver: globals.IntersectionObserver,
+    };
+    globals.window = fakeWin;
+    globals.document = fakeDoc;
+    globals.Element = MockElement;
+    globals.HTMLElement = MockHTMLElement;
+    globals.HTMLAnchorElement = MockAnchorElement;
+    globals.IntersectionObserver = MockIO;
+
+    try {
+      const client = createOcpClient({
+        endpoint: "https://ocp.example.com/api/ocp/v1/events/ocp_pub_demo",
+        maxBatchSize: 50,
+        fetchImpl: fetchMock as typeof fetch,
+      });
+      client.start();
+      vi.advanceTimersByTime(10);
+
+      // CTA impression fires once when >= 50% visible
+      const emitCta = ctaIoCallback as ((entries: Array<{ target: MockElement; isIntersecting: boolean; intersectionRatio: number }>) => void) | null;
+      emitCta?.([{ target: ctaEl, isIntersecting: true, intersectionRatio: 0.6 }]);
+      emitCta?.([{ target: ctaEl, isIntersecting: true, intersectionRatio: 0.8 }]);
+
+      // Navigation click
+      for (const fn of docListeners.get("click") ?? []) {
+        fn({ target: navLink, clientX: 10, clientY: 10, pageX: 10, pageY: 10 });
+      }
+
+      // Form friction: password focus ignored, email focus starts, invalid emits error, pagehide abandons
+      for (const fn of docListeners.get("focusin") ?? []) fn({ target: passwordInput });
+      for (const fn of docListeners.get("focusin") ?? []) fn({ target: emailInput });
+      for (const fn of docListeners.get("invalid") ?? []) fn({ target: emailInput });
+      for (const fn of docListeners.get("invalid") ?? []) fn({ target: passwordInput });
+
+      // Media milestones
+      videoEl.dispatch("play");
+      videoEl.currentTime = 30;
+      videoEl.dispatch("timeupdate");
+      videoEl.currentTime = 60;
+      videoEl.dispatch("timeupdate");
+      videoEl.currentTime = 80;
+      videoEl.dispatch("timeupdate");
+      videoEl.currentTime = 100;
+      videoEl.dispatch("timeupdate");
+      videoEl.dispatch("play"); // duplicate ignored
+
+      // Pagehide triggers abandon (since form not submitted)
+      for (const fn of winListeners.get("pagehide") ?? []) fn({});
+      client.flush();
+
+      const allEvents = sentBodies.flatMap((b) => b.events);
+      const ctas = allEvents.filter((e) => e.type === "cta_impression");
+      expect(ctas).toHaveLength(1);
+      expect(ctas[0]).toMatchObject({ targetId: "hero-book", intent: "booking_click" });
+
+      const navs = allEvents.filter((e) => e.type === "navigation_click");
+      expect(navs).toHaveLength(1);
+      expect(navs[0]).toMatchObject({ destinationPath: "/services", navRegion: "header" });
+
+      const forms = allEvents.filter((e) => e.type === "form_interaction");
+      expect(forms.map((f) => f.action)).toEqual([
+        "start",
+        "validation_error",
+        "validation_error",
+        "abandon",
+      ]);
+      expect(forms[0]).toMatchObject({ formId: "lead-form", lastFocusedField: "email", fieldCount: 2 });
+      expect(forms[1]).toMatchObject({ formId: "lead-form", errorFields: ["email"] });
+      // Password field invalid never leaks "password" into errorFields
+      expect(forms[2]?.errorFields).toBeUndefined();
+      expect(forms[3]).toMatchObject({ formId: "lead-form", action: "abandon", lastFocusedField: "email" });
+
+      const media = allEvents.filter((e) => e.type === "media_progress");
+      expect(media.map((m) => m.milestone)).toEqual(["play", 25, 50, 75, 100]);
+
+      // Zero field values ever emitted
+      expect(JSON.stringify(allEvents)).not.toContain("SHOULD_NEVER_BE_READ_SECRET_VALUE");
+
+      client.stop();
+      expect(videoEl.listeners.get("play")).toHaveLength(0);
+    } finally {
+      setActiveOcpClient(null);
+      Object.assign(globals, prev);
+      vi.useRealTimers();
+    }
+  });
 });

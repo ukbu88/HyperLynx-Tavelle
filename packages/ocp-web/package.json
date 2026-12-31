@@ -1,6 +1,6 @@
 {
   "name": "@hyperlynx/ocp-web",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Lightweight, privacy-by-design, framework-agnostic website observability SDK for HyperLynx OCP.",
@@ -32,6 +32,10 @@
     "./leads": {
       "types": "./dist/leads.d.ts",
       "default": "./dist/leads.js"
+    },
+    "./blueprint": {
+      "types": "./dist/blueprint.d.ts",
+      "default": "./dist/blueprint.js"
     }
   },
   "files": ["dist", "README.md"],

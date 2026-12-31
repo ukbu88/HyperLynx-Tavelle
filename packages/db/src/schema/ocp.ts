@@ -131,6 +131,8 @@ export const ocpSessions = sqliteTable(
     intentCount: integer("intent_count").notNull().default(0),
     activeTimeMs: integer("active_time_ms").notNull().default(0),
     appVersion: text("app_version"),
+    deploymentId: text("deployment_id"),
+    eventsSummaryJson: text("events_summary_json"),
     experimentsJson: text("experiments_json"),
     converted: integer("converted", { mode: "boolean" }).notNull().default(false),
     startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
@@ -170,6 +172,7 @@ export const ocpEventsRaw = sqliteTable(
     eventAuthority: text("event_authority").notNull().default("browser_observed"),
     path: text("path").notNull(),
     payloadJson: text("payload_json").notNull(),
+    isLate: integer("is_late", { mode: "boolean" }).notNull().default(false),
     occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
     receivedAt: integer("received_at", { mode: "timestamp_ms" }).notNull(),
   },
@@ -477,6 +480,8 @@ export const ocpDeployments = sqliteTable(
     sdkVersion: text("sdk_version").notNull(),
     gitSha: text("git_sha"),
     manifestHash: text("manifest_hash"),
+    blueprintId: text("blueprint_id"),
+    blueprintHash: text("blueprint_hash"),
     source: text("source").notNull().default("handshake"),
     deployedAt: integer("deployed_at", { mode: "timestamp_ms" }).notNull(),
   },
@@ -543,6 +548,252 @@ export const ocpDailyIntentMetrics = sqliteTable(
       table.orgId,
       table.businessId,
       table.day,
+    ),
+  ],
+);
+
+/**
+ * Versioned site structural Blueprints exchanged via signed OCP handshakes.
+ * Deduplicated per (environmentId, contentHash).
+ */
+export const ocpBlueprints = sqliteTable(
+  "ocp_blueprints",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    appId: text("app_id").notNull(),
+    appVersion: text("app_version").notNull(),
+    gitSha: text("git_sha"),
+    schemaVersion: text("schema_version").notNull().default("1.0"),
+    contentHash: text("content_hash").notNull(),
+    blueprintJson: text("blueprint_json").notNull(),
+    summaryJson: text("summary_json").notNull(),
+    pageCount: integer("page_count").notNull().default(0),
+    sectionCount: integer("section_count").notNull().default(0),
+    interactionCount: integer("interaction_count").notNull().default(0),
+    funnelCount: integer("funnel_count").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_blueprints_env_hash_uidx").on(table.environmentId, table.contentHash),
+    index("ocp_blueprints_biz_env_created_idx").on(
+      table.orgId,
+      table.businessId,
+      table.environmentId,
+      table.createdAt,
+    ),
+  ],
+);
+
+/**
+ * Daily rollups of browser-observed form interaction & friction metrics.
+ * Contains only safe field identifiers (zero field values or PII).
+ */
+export const ocpDailyFormMetrics = sqliteTable(
+  "ocp_daily_form_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    formId: text("form_id").notNull(),
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    starts: integer("starts").notNull().default(0),
+    submitAttempts: integer("submit_attempts").notNull().default(0),
+    validationErrors: integer("validation_errors").notNull().default(0),
+    abandons: integer("abandons").notNull().default(0),
+    lastFocusedFieldsJson: text("last_focused_fields_json").notNull().default("{}"),
+    errorFieldsJson: text("error_fields_json").notNull().default("{}"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_form_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.formId,
+      table.path,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_form_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily rollups of CTA impressions and clicks for CTR calculation.
+ */
+export const ocpDailyCtaMetrics = sqliteTable(
+  "ocp_daily_cta_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    targetId: text("target_id").notNull(),
+    sectionId: text("section_id").notNull().default(""),
+    intent: text("intent").notNull().default(""),
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    impressions: integer("impressions").notNull().default(0),
+    clicks: integer("clicks").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_cta_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.targetId,
+      table.sectionId,
+      table.path,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_cta_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily rollups of media play and progress milestones (25/50/75/100%).
+ */
+export const ocpDailyMediaMetrics = sqliteTable(
+  "ocp_daily_media_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    mediaId: text("media_id").notNull(),
+    sectionId: text("section_id").notNull().default(""),
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    plays: integer("plays").notNull().default(0),
+    progress25: integer("progress_25").notNull().default(0),
+    progress50: integer("progress_50").notNull().default(0),
+    progress75: integer("progress_75").notNull().default(0),
+    progress100: integer("progress_100").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_media_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.mediaId,
+      table.sectionId,
+      table.path,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_media_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily rollups of navigation click transitions between routes and regions.
+ */
+export const ocpDailyNavigationMetrics = sqliteTable(
+  "ocp_daily_navigation_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    fromPath: text("from_path").notNull(),
+    toPath: text("to_path").notNull(),
+    navRegion: text("nav_region").notNull().default("inline"),
+    label: text("label").notNull().default(""),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    clicks: integer("clicks").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_navigation_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.fromPath,
+      table.toPath,
+      table.navRegion,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_navigation_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Structured business and commercial context used by intelligence-ready exports.
+ * `environmentId` defaults to '' for business-wide default contexts so SQLite's
+ * unique index treats missing environment scope deterministically.
+ */
+export const ocpBusinessContexts = sqliteTable(
+  "ocp_business_contexts",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id").notNull().default(""),
+    contextJson: text("context_json").notNull(),
+    updatedBy: text("updated_by"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_business_contexts_scope_uidx").on(
+      table.orgId,
+      table.businessId,
+      table.environmentId,
     ),
   ],
 );
