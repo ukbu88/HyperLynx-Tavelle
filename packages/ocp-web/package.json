@@ -28,6 +28,10 @@
     "./next": {
       "types": "./dist/next.d.ts",
       "default": "./dist/next.js"
+    },
+    "./leads": {
+      "types": "./dist/leads.d.ts",
+      "default": "./dist/leads.js"
     }
   },
   "files": ["dist", "README.md"],

@@ -11,10 +11,23 @@ const outDir = resolve(repoRoot, "dist/ocp-packages");
 const PACKAGES = [
   { name: "@hyperlynx/ocp-contracts", dir: resolve(repoRoot, "packages/ocp-contracts"), expectedDeps: ["zod"] },
   { name: "@hyperlynx/ocp-web", dir: resolve(repoRoot, "packages/ocp-web"), expectedDeps: [] },
+  {
+    name: "@hyperlynx/ocp-host",
+    dir: resolve(repoRoot, "packages/ocp-host"),
+    expectedDeps: ["@hyperlynx/ocp-contracts"],
+  },
 ];
 
-const FORBIDDEN_PATTERNS = ["@tavelle/", "huskytechrepairs", "husky-tech-repairs"];
+const FORBIDDEN_PATTERNS = [
+  "@tavelle/",
+  "drizzle-orm",
+  '"hono"',
+  "'hono'",
+  "huskytechrepairs",
+  "husky-tech-repairs",
+];
 
+const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 const tarBin = process.platform === "win32" ? "tar.exe" : "tar";
 
@@ -53,8 +66,8 @@ async function main() {
     console.log(`[ocp:pack] Building ${pkg.name}...`);
     run(npmBin, ["run", "build"], pkg.dir);
 
-    const pkgJson = JSON.parse(await readFile(resolve(pkg.dir, "package.json"), "utf8"));
-    const deps = Object.keys(pkgJson.dependencies ?? {}).sort();
+    const srcPkgJson = JSON.parse(await readFile(resolve(pkg.dir, "package.json"), "utf8"));
+    const deps = Object.keys(srcPkgJson.dependencies ?? {}).sort();
     const expected = [...pkg.expectedDeps].sort();
     if (JSON.stringify(deps) !== JSON.stringify(expected)) {
       throw new Error(
@@ -62,25 +75,27 @@ async function main() {
       );
     }
 
-    const rawText = await readFile(resolve(pkg.dir, "package.json"), "utf8");
-    for (const pattern of FORBIDDEN_PATTERNS) {
-      if (rawText.toLowerCase().includes(pattern)) {
-        throw new Error(`${pkg.name} package.json contains forbidden reference "${pattern}".`);
-      }
-    }
+    console.log(`[ocp:pack] Packing ${pkg.name}@${srcPkgJson.version} via pnpm pack...`);
+    const out = run(pnpmBin, ["pack", "--pack-destination", outDir], pkg.dir).trim();
+    const lastLine = out.split(/\r?\n/).filter(Boolean).pop();
+    const tarballPath = lastLine && lastLine.endsWith(".tgz") ? resolve(lastLine) : resolve(outDir, `${srcPkgJson.name.replace(/^@/, "").replace("/", "-")}-${srcPkgJson.version}.tgz`);
+    const filename = tarballPath.split(/[\\/]/).pop();
 
-    console.log(`[ocp:pack] Packing ${pkg.name}@${pkgJson.version}...`);
-    const packOut = run(
-      npmBin,
-      ["pack", "--pack-destination", outDir, "--json"],
-      pkg.dir,
-    );
-    const parsedPack = JSON.parse(packOut);
-    const info = Array.isArray(parsedPack) ? parsedPack[0] : parsedPack;
-    const tarballPath = resolve(outDir, info.filename);
     const tarballBytes = await readFile(tarballPath);
     const sha256Hex = createHash("sha256").update(tarballBytes).digest("hex");
     const integrity = `sha256-${createHash("sha256").update(tarballBytes).digest("base64")}`;
+
+    // Verify packed package.json has resolved workspace:* versions and no forbidden refs.
+    const packedPkgRaw = run(tarBin, ["-xOzf", tarballPath, "package/package.json"], outDir);
+    if (packedPkgRaw.includes("workspace:")) {
+      throw new Error(`${pkg.name} packed package.json still contains unresolved workspace: protocol.`);
+    }
+    const packedPkg = JSON.parse(packedPkgRaw);
+    for (const pattern of FORBIDDEN_PATTERNS) {
+      if (packedPkgRaw.toLowerCase().includes(pattern)) {
+        throw new Error(`${pkg.name} packed package.json contains forbidden reference "${pattern}".`);
+      }
+    }
 
     // Verify every declared export file exists inside the tarball.
     const listed = run(tarBin, ["-tzf", tarballPath], outDir)
@@ -88,14 +103,14 @@ async function main() {
       .map((line) => line.replace(/^package\//, "").trim())
       .filter(Boolean);
     const listedSet = new Set(listed);
-    const exportPaths = collectExportPaths(pkgJson.exports);
+    const exportPaths = collectExportPaths(packedPkg.exports);
     for (const expPath of exportPaths) {
       if (!listedSet.has(expPath)) {
         throw new Error(`${pkg.name} tarball is missing declared export "${expPath}".`);
       }
     }
 
-    // Verify compiled JS inside dist/ contains zero forbidden Tavelle/Husky references.
+    // Verify compiled JS inside dist/ contains zero forbidden Tavelle/Husky/framework references.
     for (const rel of listed) {
       if (rel.startsWith("dist/") && (rel.endsWith(".js") || rel.endsWith(".d.ts"))) {
         const content = run(tarBin, ["-xOzf", tarballPath, `package/${rel}`], outDir);
@@ -112,15 +127,15 @@ async function main() {
 
     artifacts.push({
       name: pkg.name,
-      version: pkgJson.version,
-      filename: info.filename,
+      version: packedPkg.version,
+      filename,
       size: tarballBytes.byteLength,
       sha256: sha256Hex,
       integrity,
-      dependencies: pkgJson.dependencies ?? {},
+      dependencies: packedPkg.dependencies ?? {},
       exports: [...exportPaths].sort(),
     });
-    console.log(`[ocp:pack] Verified ${info.filename} (${tarballBytes.byteLength} bytes, ${integrity})`);
+    console.log(`[ocp:pack] Verified ${filename} (${tarballBytes.byteLength} bytes, ${integrity})`);
   }
 
   const manifest = {

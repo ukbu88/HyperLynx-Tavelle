@@ -67,7 +67,8 @@ export function sanitizeErrorText(raw: string | undefined | null): string {
     .replace(/https?:\/\/[^\s?#]+(\?[^\s#]*)?(#[^\s]*)?/gi, (m) => m.split(/[?#]/)[0] ?? m)
     .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, "[redacted-email]")
     .replace(/\+?\d[\d\s-]{6,}\d/g, "[redacted-number]")
-    .replace(/\b(ocp_pub_|tvl_an_|sk_|re_|AQ\.)[A-Za-z0-9._-]+/g, "[redacted-key]")
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted-key]")
+    .replace(/\b(ocp_pub_|ocp_hs_|tvl_conn_|tvl_an_|sk_|re_|AQ\.)[A-Za-z0-9._-]+/g, "[redacted-key]")
     .trim()
     .slice(0, 240);
 }
@@ -101,22 +102,36 @@ export function isGpcEnabled(): boolean {
   return (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
 }
 
+let inMemoryConsent: boolean | null = null;
+
+/** Test helper to reset the in-memory consent fallback between cases. */
+export function resetInMemoryConsentForTests(): void {
+  inMemoryConsent = null;
+}
+
 export function readStoredConsent(): boolean | null {
   try {
     const val = window.localStorage.getItem(CONSENT_STORAGE_KEY);
-    if (val === "granted") return true;
-    if (val === "denied") return false;
-    return null;
+    if (val === "granted") {
+      inMemoryConsent = true;
+      return true;
+    }
+    if (val === "denied") {
+      inMemoryConsent = false;
+      return false;
+    }
+    return inMemoryConsent;
   } catch {
-    return null;
+    return inMemoryConsent;
   }
 }
 
 export function writeStoredConsent(granted: boolean): void {
+  inMemoryConsent = granted;
   try {
     window.localStorage.setItem(CONSENT_STORAGE_KEY, granted ? "granted" : "denied");
   } catch {
-    // Ignore storage denial in private mode.
+    // Retain in-memory consent preference when storage is blocked (HLX-PRIV-002).
   }
 }
 

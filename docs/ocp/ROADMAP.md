@@ -3,19 +3,16 @@
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 00 | Existing architecture & integration audit | Complete |
-| 01 | Canonical contracts, protocol versioning, `HLX-SEC-010`, `HLX-SEC-011`, unified attribution, generic intents, reproducible packaging | Complete |
-| 02 | Extract `@hyperlynx/ocp-host` runtime & migrate HyperLynx, Dispatch Sites, and Husky Tech to `0.3.0` | Planned |
-| 03 | Extend handshake with versioned, content-hashed Site Blueprints | Planned |
+| 01 | Canonical contracts, protocol versioning, `HLX-SEC-010`, `HLX-SEC-011`, unified attribution, generic intents, reproducible packaging | Complete (local) |
+| 02A | Extract `@hyperlynx/ocp-host`, refactor Tavelle behind adapters, attribution retry recovery, `HLX-SEC-006` registry scoping | Complete (local) |
+| 02B | Standardise `@hyperlynx/ocp-web@0.3.0` (`HLX-PRIV-002`/`006`, `./leads`, `useOcpConsent`), 3-package pack/verify, migrate HyperLynx, Husky Tech (worktree), and Dispatch Sites | Complete (local) |
+| 03 | Extend handshake with versioned, content-hashed Site Blueprints | Next (not started) |
 | 04 | Unified cross-site analytics & commercial attribution funnels | Planned |
 | 05 | System 1 signal detection & deterministic statistical triage | Planned |
 | 06 | External research (e.g. Tavily) with caching & System 2 contextual reasoning | Planned |
 | 07 | Structured decision proposals, human approvals & controlled experiments | Planned |
 | 08 | Outcome measurement & persistent business learning memory | Planned |
 
-## Phase 02 Readiness (Next)
+## Outstanding Tavelle-Specific Expected Failures (10 remaining, out of OCP core scope)
 
-1. Extract storage-agnostic host interfaces (`OcpHostStorage`, `OcpHandshakeHandler`, `OcpIngestHandler`, `OcpAttributionRecorder`) into `@hyperlynx/ocp-host` with Tavelle's D1 implementation as the first adapter.
-2. Migrate Husky Tech Repairs: switch to `@hyperlynx/ocp-web@0.3.0`, raise `createTavelleLeadSync` timeout from `5000ms` to `12000–15000ms`, replace local `sanitizeOcpAttribution` duplicate with `@hyperlynx/ocp-web/attribution`, and retire legacy `/api/collect/:key` browser conversion beacons.
-3. Migrate HyperLynx Website to `@hyperlynx/ocp-web@0.3.0` (nonce handshakes + `appVersion` in attribution).
-4. Onboard Dispatch Sites onto OCP alongside its existing GA4 integration.
-5. Prepare optional generic content-publishing adapter alongside `2026-01` repair-case compatibility.
+See [`PHASE_02_DEVELOPMENT_REPORT.md`](./PHASE_02_DEVELOPMENT_REPORT.md) Section 4 for the complete inventory of all 13 Phase 01 expected failures (3 resolved in Phase 02; 10 tracked non-OCP Tavelle security items).

@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOcpClient, isExcludedPath, sanitizeErrorText, sanitizePath } from "./index.js";
 
+import { resetInMemoryConsentForTests } from "./privacy.js";
+
 describe("@hyperlynx/ocp-web privacy & opt-out security regression", () => {
   afterEach(() => {
+    resetInMemoryConsentForTests();
     vi.unstubAllGlobals();
   });
 
@@ -52,7 +55,7 @@ describe("@hyperlynx/ocp-web privacy & opt-out security regression", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it.fails("FINDING HLX-PRIV-002: optOut must still disable tracking when localStorage throws", () => {
+  it("HLX-PRIV-002: optOut disables tracking even when localStorage throws", () => {
     vi.stubGlobal("window", {
       localStorage: {
         getItem: () => {
@@ -78,7 +81,7 @@ describe("@hyperlynx/ocp-web privacy & opt-out security regression", () => {
     expect(client.isTrackingEnabled()).toBe(false);
   });
 
-  it.fails("FINDING HLX-PRIV-006: sanitizeErrorText must redact tvl_conn_* connector secrets and Bearer tokens", () => {
+  it("HLX-PRIV-006: sanitizeErrorText redacts tvl_conn_* connector secrets and Bearer tokens", () => {
     const out = sanitizeErrorText("Failed auth: Bearer tvl_conn_AbCdEfGhIjKlMnOpQrStUvWxYz");
     expect(out).not.toContain("tvl_conn_AbCdEfGhIjKlMnOpQrStUvWxYz");
   });
