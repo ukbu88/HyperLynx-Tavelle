@@ -1,7 +1,7 @@
 {
   "name": "@hyperlynx/ocp-contracts",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Versioned HyperLynx OCP protocol contracts: capabilities, manifests, handshake, intents, publishing, and observability events.",
   "exports": {
@@ -52,6 +52,18 @@
     "./system1": {
       "types": "./dist/system1.d.ts",
       "default": "./dist/system1.js"
+    },
+    "./research": {
+      "types": "./dist/research.d.ts",
+      "default": "./dist/research.js"
+    },
+    "./decisions": {
+      "types": "./dist/decisions.d.ts",
+      "default": "./dist/decisions.js"
+    },
+    "./experiments": {
+      "types": "./dist/experiments.d.ts",
+      "default": "./dist/experiments.js"
     }
   },
   "files": ["dist", "README.md"],

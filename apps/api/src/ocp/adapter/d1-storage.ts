@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from "drizzle-orm";
 import {
   businesses,
   clientNotes,
@@ -6,6 +6,7 @@ import {
   ocpBlueprints,
   ocpBusinessClusters,
   ocpBusinessContexts,
+  ocpBusinessKnowledge,
   ocpDailyAiAgentMetrics,
   ocpDailyCtaMetrics,
   ocpDailyCustomEvents,
@@ -15,9 +16,13 @@ import {
   ocpDailyNavigationMetrics,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
+  ocpDecisionExecutions,
+  ocpDecisions,
   ocpDeployments,
   ocpEnvironments,
   ocpEventsRaw,
+  ocpExperimentExposures,
+  ocpExperiments,
   ocpHandshakeReplays,
   ocpHeatmapBuckets,
   ocpInferenceUsageDaily,
@@ -25,11 +30,16 @@ import {
   ocpLeadAttributions,
   ocpMonitoringConfigs,
   ocpMonitoringJobs,
+  ocpOutcomeEvaluations,
   ocpPackages,
+  ocpProviderConfigs,
+  ocpResearchCache,
+  ocpResearchRecords,
   ocpSessions,
   ocpSignalGroups,
   ocpSignals,
   ocpSystem1Cache,
+  ocpSystem2Runs,
   opportunities,
   outreachMessages,
   pipelineStages,
@@ -42,16 +52,28 @@ import type {
   CapabilityKey,
   DeploymentEnv,
   EnvironmentKind,
+  OcpCausalStrength,
+  OcpDecisionStatus,
+  OcpEvaluationMethodology,
+  OcpEvaluationVerdict,
   OcpEventAuthority,
+  OcpExecutionMode,
+  OcpExperimentStatus,
+  OcpGovernedActionType,
   OcpInvestigationStatus,
+  OcpKnowledgeEpistemicStatus,
+  OcpKnowledgeScope,
   OcpMonitoringCadence,
   OcpMonitoringJobStatus,
+  OcpProviderMode,
+  OcpResearchTopic,
   OcpSignalCategory,
   OcpSignalDirection,
   OcpSignalLifecycleStatus,
   OcpSignalScopeKind,
   OcpSignalSeverity,
   OcpSystem1Classification,
+  OcpSystem2OutcomeKind,
   PlatformKind,
 } from "@hyperlynx/ocp-contracts";
 import {
@@ -66,15 +88,27 @@ import {
 } from "@hyperlynx/ocp-host";
 import type {
   OcpBusinessClusterRecord,
+  OcpBusinessKnowledgeStorageRecord,
+  OcpDecisionExecutionStorageRecord,
+  OcpDecisionStorageRecord,
+  OcpExperimentExposureStorageRecord,
+  OcpExperimentStorageRecord,
   OcpInferenceUsageDailyRecord,
   OcpInvestigationStorageRecord,
   OcpMonitoringConfigRecord,
   OcpMonitoringJobStorageRecord,
+  OcpOutcomeEvaluationStorageRecord,
+  OcpProviderConfigStorageRecord,
+  OcpResearchCacheRecord,
+  OcpResearchStorageRecord,
   OcpSignalGroupStorageRecord,
   OcpSignalStorageRecord,
   OcpSystem1CacheRecord,
+  OcpSystem2RunStorageRecord,
 } from "@hyperlynx/ocp-host/adapters";
+import { createTavilyResearchProvider, toResearchProviderRef } from "@hyperlynx/ocp-host/research/tavily";
 import { createJevSystem1Provider } from "@hyperlynx/ocp-host/system1";
+import { createGeminiSystem2Provider } from "@hyperlynx/ocp-host/system2";
 import type { Env } from "../../env.js";
 import { newId, newToken } from "../../lib/ids.js";
 import { connectorEncryptionKey } from "../../modules/publishing/service.js";
@@ -330,6 +364,242 @@ function toInferenceUsageRecord(
     budgetBlockedCalls: row.budgetBlockedCalls,
     tokensUsed: row.tokensUsed,
     estimatedCostMicroUsd: row.estimatedCostMicroUsd,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toResearchCacheRecord(
+  row: typeof ocpResearchCache.$inferSelect,
+): OcpResearchCacheRecord {
+  return {
+    queryHash: row.queryHash,
+    sanitizedQuery: row.sanitizedQuery,
+    topic: row.topic as OcpResearchTopic,
+    sourcesJson: row.sourcesJson,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function toResearchStorageRecord(
+  row: typeof ocpResearchRecords.$inferSelect,
+): OcpResearchStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId ?? null,
+    investigationId: row.investigationId ?? null,
+    provider: row.provider,
+    queryHash: row.queryHash,
+    sanitizedQuery: row.sanitizedQuery,
+    topic: row.topic as OcpResearchTopic,
+    searchDepth: row.searchDepth as "basic" | "advanced",
+    sourcesJson: row.sourcesJson,
+    cacheHit: Boolean(row.cacheHit),
+    latencyMs: row.latencyMs,
+    estimatedCostMicroUsd: row.estimatedCostMicroUsd,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function toSystem2RunRecord(
+  row: typeof ocpSystem2Runs.$inferSelect,
+): OcpSystem2RunStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    investigationId: row.investigationId,
+    provider: row.provider,
+    model: row.model,
+    inputHash: row.inputHash,
+    outcomeKind: row.outcomeKind as OcpSystem2OutcomeKind,
+    resultJson: row.resultJson,
+    researchUsed: Boolean(row.researchUsed),
+    researchRecordIdsJson: row.researchRecordIdsJson,
+    tokensIn: row.tokensIn,
+    tokensOut: row.tokensOut,
+    estimatedCostMicroUsd: row.estimatedCostMicroUsd,
+    latencyMs: row.latencyMs,
+    cached: Boolean(row.cached),
+    createdAt: row.createdAt,
+  };
+}
+
+function toDecisionRecord(
+  row: typeof ocpDecisions.$inferSelect,
+): OcpDecisionStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId,
+    environmentId: row.environmentId ?? null,
+    investigationId: row.investigationId ?? null,
+    system2RunId: row.system2RunId ?? null,
+    title: row.title,
+    summary: row.summary,
+    status: row.status as OcpDecisionStatus,
+    actionType: row.actionType as OcpGovernedActionType,
+    targetId: row.targetId ?? null,
+    proposedPayloadJson: row.proposedPayloadJson,
+    executionScope: row.executionScope,
+    actionRevisionHash: row.actionRevisionHash,
+    approvedRevisionHash: row.approvedRevisionHash ?? null,
+    approvedBy: row.approvedBy ?? null,
+    approvedAt: row.approvedAt ?? null,
+    approvalExpiresAt: row.approvalExpiresAt ?? null,
+    requiredPermissionsJson: row.requiredPermissionsJson,
+    evidenceCitationsJson: row.evidenceCitationsJson,
+    hypothesis: row.hypothesis,
+    expectedBenefit: row.expectedBenefit,
+    uncertainty: row.uncertainty,
+    potentialDrawbacksJson: row.potentialDrawbacksJson,
+    baselineMetricsJson: row.baselineMetricsJson,
+    successMetricsJson: row.successMetricsJson,
+    guardrailMetricsJson: row.guardrailMetricsJson,
+    rollbackPolicyJson: row.rollbackPolicyJson,
+    scheduledFor: row.scheduledFor ?? null,
+    supersededByDecisionId: row.supersededByDecisionId ?? null,
+    auditLogJson: row.auditLogJson,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toDecisionExecutionRecord(
+  row: typeof ocpDecisionExecutions.$inferSelect,
+): OcpDecisionExecutionStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    decisionId: row.decisionId,
+    actionRevisionHash: row.actionRevisionHash,
+    idempotencyKey: row.idempotencyKey,
+    actionType: row.actionType as OcpGovernedActionType,
+    adapterName: row.adapterName,
+    executionMode: row.executionMode as OcpExecutionMode,
+    status: row.status as "completed" | "failed" | "rolled_back",
+    preflightChecksJson: row.preflightChecksJson,
+    resultSummary: row.resultSummary,
+    rollbackSnapshotJson: row.rollbackSnapshotJson ?? null,
+    errorMessage: row.errorMessage ?? null,
+    executedBy: row.executedBy,
+    executedAt: row.executedAt,
+    rolledBackAt: row.rolledBackAt ?? null,
+    rollbackReason: row.rollbackReason ?? null,
+  };
+}
+
+function toExperimentRecord(
+  row: typeof ocpExperiments.$inferSelect,
+): OcpExperimentStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId,
+    environmentId: row.environmentId ?? null,
+    decisionId: row.decisionId ?? null,
+    name: row.name,
+    hypothesis: row.hypothesis,
+    status: row.status as OcpExperimentStatus,
+    controlVariant: row.controlVariant,
+    treatmentVariantsJson: row.treatmentVariantsJson,
+    allocationJson: row.allocationJson,
+    primaryMetric: row.primaryMetric,
+    guardrailMetricsJson: row.guardrailMetricsJson,
+    minSamplePerVariant: row.minSamplePerVariant,
+    minDurationDays: row.minDurationDays,
+    evaluationWindowDays: row.evaluationWindowDays,
+    alpha: Number(row.alpha),
+    baselineMetricsJson: row.baselineMetricsJson,
+    latestStatsJson: row.latestStatsJson ?? null,
+    startedAt: row.startedAt ?? null,
+    endedAt: row.endedAt ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toExperimentExposureRecord(
+  row: typeof ocpExperimentExposures.$inferSelect,
+): OcpExperimentExposureStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    experimentId: row.experimentId,
+    sessionKey: row.sessionKey,
+    variant: row.variant,
+    converted: Boolean(row.converted),
+    exposedAt: row.exposedAt,
+    convertedAt: row.convertedAt ?? null,
+  };
+}
+
+function toOutcomeEvaluationRecord(
+  row: typeof ocpOutcomeEvaluations.$inferSelect,
+): OcpOutcomeEvaluationStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId,
+    decisionId: row.decisionId,
+    experimentId: row.experimentId ?? null,
+    windowDays: row.windowDays,
+    methodology: row.methodology as OcpEvaluationMethodology,
+    causalStrength: row.causalStrength as OcpCausalStrength,
+    verdict: row.verdict as OcpEvaluationVerdict,
+    summary: row.summary,
+    beforeMetricsJson: row.beforeMetricsJson,
+    afterMetricsJson: row.afterMetricsJson,
+    deltasJson: row.deltasJson,
+    statsJson: row.statsJson ?? null,
+    confoundNotesJson: row.confoundNotesJson,
+    delayedOutcomesPending: Boolean(row.delayedOutcomesPending),
+    unexpectedNegativeEffectsJson: row.unexpectedNegativeEffectsJson,
+    reproducibleInputsJson: row.reproducibleInputsJson,
+    evaluatedAt: row.evaluatedAt,
+  };
+}
+
+function toBusinessKnowledgeRecord(
+  row: typeof ocpBusinessKnowledge.$inferSelect,
+): OcpBusinessKnowledgeStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId ?? null,
+    scope: row.scope as OcpKnowledgeScope,
+    epistemicStatus: row.epistemicStatus as OcpKnowledgeEpistemicStatus,
+    title: row.title,
+    summary: row.summary,
+    hypothesis: row.hypothesis ?? null,
+    decisionId: row.decisionId ?? null,
+    evaluationId: row.evaluationId ?? null,
+    evidenceQuality: row.evidenceQuality,
+    limitationsJson: row.limitationsJson,
+    applicableIndustry: row.applicableIndustry ?? null,
+    applicableWorkflow: row.applicableWorkflow ?? null,
+    supersededByKnowledgeId: row.supersededByKnowledgeId ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toProviderConfigRecord(
+  row: typeof ocpProviderConfigs.$inferSelect,
+): OcpProviderConfigStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    provider: row.provider as "jev" | "gemini" | "tavily",
+    mode: row.mode as OcpProviderMode,
+    model: row.model ?? null,
+    dailyCallLimit: row.dailyCallLimit,
+    dailyTokenLimit: row.dailyTokenLimit,
+    dailyCostMicroUsdLimit: row.dailyCostMicroUsdLimit,
+    timeoutMs: row.timeoutMs,
+    cacheTtlMinutes: row.cacheTtlMinutes,
+    updatedBy: row.updatedBy ?? null,
     updatedAt: row.updatedAt,
   };
 }
@@ -2010,6 +2280,577 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
         .all();
       return rows.map(toInferenceUsageRecord);
     },
+
+    // Phase 06: Research cache & tenant-scoped research records
+    async getResearchCache(queryHash, now) {
+      const row = await db
+        .select()
+        .from(ocpResearchCache)
+        .where(and(eq(ocpResearchCache.queryHash, queryHash), gt(ocpResearchCache.expiresAt, now)))
+        .get();
+      return row ? toResearchCacheRecord(row) : null;
+    },
+
+    async setResearchCache(record) {
+      await db
+        .insert(ocpResearchCache)
+        .values({
+          queryHash: record.queryHash,
+          sanitizedQuery: record.sanitizedQuery,
+          topic: record.topic,
+          sourcesJson: record.sourcesJson,
+          expiresAt: record.expiresAt,
+          createdAt: record.createdAt,
+        })
+        .onConflictDoUpdate({
+          target: ocpResearchCache.queryHash,
+          set: {
+            sanitizedQuery: record.sanitizedQuery,
+            topic: record.topic,
+            sourcesJson: record.sourcesJson,
+            expiresAt: record.expiresAt,
+          },
+        });
+    },
+
+    async insertResearchRecord(record) {
+      await db.insert(ocpResearchRecords).values({
+        id: record.id,
+        orgId: record.orgId,
+        businessId: record.businessId,
+        investigationId: record.investigationId,
+        provider: record.provider,
+        queryHash: record.queryHash,
+        sanitizedQuery: record.sanitizedQuery,
+        topic: record.topic,
+        searchDepth: record.searchDepth,
+        sourcesJson: record.sourcesJson,
+        cacheHit: record.cacheHit,
+        latencyMs: record.latencyMs,
+        estimatedCostMicroUsd: record.estimatedCostMicroUsd,
+        expiresAt: record.expiresAt,
+        createdAt: record.createdAt,
+      });
+    },
+
+    async listResearchRecords(orgId, opts) {
+      const conds = [eq(ocpResearchRecords.orgId, orgId)];
+      if (opts?.investigationId) {
+        conds.push(eq(ocpResearchRecords.investigationId, opts.investigationId));
+      }
+      const rows = await db
+        .select()
+        .from(ocpResearchRecords)
+        .where(and(...conds))
+        .orderBy(desc(ocpResearchRecords.createdAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toResearchStorageRecord);
+    },
+
+    // Phase 06: System 2 runs
+    async getSystem2RunByInputHash(orgId, inputHash) {
+      const row = await db
+        .select()
+        .from(ocpSystem2Runs)
+        .where(and(eq(ocpSystem2Runs.orgId, orgId), eq(ocpSystem2Runs.inputHash, inputHash)))
+        .orderBy(desc(ocpSystem2Runs.createdAt))
+        .get();
+      return row ? toSystem2RunRecord(row) : null;
+    },
+
+    async insertSystem2Run(record) {
+      await db.insert(ocpSystem2Runs).values({
+        id: record.id,
+        orgId: record.orgId,
+        investigationId: record.investigationId,
+        provider: record.provider,
+        model: record.model,
+        inputHash: record.inputHash,
+        outcomeKind: record.outcomeKind,
+        resultJson: record.resultJson,
+        researchUsed: record.researchUsed,
+        researchRecordIdsJson: record.researchRecordIdsJson,
+        tokensIn: record.tokensIn,
+        tokensOut: record.tokensOut,
+        estimatedCostMicroUsd: record.estimatedCostMicroUsd,
+        latencyMs: record.latencyMs,
+        cached: record.cached,
+        createdAt: record.createdAt,
+      });
+    },
+
+    async listSystem2Runs(orgId, opts) {
+      const conds = [eq(ocpSystem2Runs.orgId, orgId)];
+      if (opts?.investigationId) {
+        conds.push(eq(ocpSystem2Runs.investigationId, opts.investigationId));
+      }
+      const rows = await db
+        .select()
+        .from(ocpSystem2Runs)
+        .where(and(...conds))
+        .orderBy(desc(ocpSystem2Runs.createdAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toSystem2RunRecord);
+    },
+
+    // Phase 07: Decisions & execution receipts
+    async getDecisionById(orgId, id) {
+      const row = await db
+        .select()
+        .from(ocpDecisions)
+        .where(and(eq(ocpDecisions.orgId, orgId), eq(ocpDecisions.id, id)))
+        .get();
+      return row ? toDecisionRecord(row) : null;
+    },
+
+    async listDecisions(orgId, opts) {
+      const conds = [eq(ocpDecisions.orgId, orgId)];
+      if (opts?.businessId) conds.push(eq(ocpDecisions.businessId, opts.businessId));
+      if (opts?.status) conds.push(eq(ocpDecisions.status, opts.status));
+      const rows = await db
+        .select()
+        .from(ocpDecisions)
+        .where(and(...conds))
+        .orderBy(desc(ocpDecisions.updatedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toDecisionRecord);
+    },
+
+    async upsertDecision(record) {
+      await db
+        .insert(ocpDecisions)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          businessId: record.businessId,
+          environmentId: record.environmentId,
+          investigationId: record.investigationId,
+          system2RunId: record.system2RunId,
+          title: record.title,
+          summary: record.summary,
+          status: record.status,
+          actionType: record.actionType,
+          targetId: record.targetId,
+          proposedPayloadJson: record.proposedPayloadJson,
+          executionScope: record.executionScope,
+          actionRevisionHash: record.actionRevisionHash,
+          approvedRevisionHash: record.approvedRevisionHash,
+          approvedBy: record.approvedBy,
+          approvedAt: record.approvedAt,
+          approvalExpiresAt: record.approvalExpiresAt,
+          requiredPermissionsJson: record.requiredPermissionsJson,
+          evidenceCitationsJson: record.evidenceCitationsJson,
+          hypothesis: record.hypothesis,
+          expectedBenefit: record.expectedBenefit,
+          uncertainty: record.uncertainty,
+          potentialDrawbacksJson: record.potentialDrawbacksJson,
+          baselineMetricsJson: record.baselineMetricsJson,
+          successMetricsJson: record.successMetricsJson,
+          guardrailMetricsJson: record.guardrailMetricsJson,
+          rollbackPolicyJson: record.rollbackPolicyJson,
+          scheduledFor: record.scheduledFor,
+          supersededByDecisionId: record.supersededByDecisionId,
+          auditLogJson: record.auditLogJson,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: ocpDecisions.id,
+          set: {
+            title: record.title,
+            summary: record.summary,
+            status: record.status,
+            actionType: record.actionType,
+            targetId: record.targetId,
+            proposedPayloadJson: record.proposedPayloadJson,
+            executionScope: record.executionScope,
+            actionRevisionHash: record.actionRevisionHash,
+            approvedRevisionHash: record.approvedRevisionHash,
+            approvedBy: record.approvedBy,
+            approvedAt: record.approvedAt,
+            approvalExpiresAt: record.approvalExpiresAt,
+            requiredPermissionsJson: record.requiredPermissionsJson,
+            evidenceCitationsJson: record.evidenceCitationsJson,
+            hypothesis: record.hypothesis,
+            expectedBenefit: record.expectedBenefit,
+            uncertainty: record.uncertainty,
+            potentialDrawbacksJson: record.potentialDrawbacksJson,
+            baselineMetricsJson: record.baselineMetricsJson,
+            successMetricsJson: record.successMetricsJson,
+            guardrailMetricsJson: record.guardrailMetricsJson,
+            rollbackPolicyJson: record.rollbackPolicyJson,
+            scheduledFor: record.scheduledFor,
+            supersededByDecisionId: record.supersededByDecisionId,
+            auditLogJson: record.auditLogJson,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    async getDecisionExecutionByIdempotencyKey(idempotencyKey) {
+      const row = await db
+        .select()
+        .from(ocpDecisionExecutions)
+        .where(eq(ocpDecisionExecutions.idempotencyKey, idempotencyKey))
+        .get();
+      return row ? toDecisionExecutionRecord(row) : null;
+    },
+
+    async getDecisionExecutionById(orgId, id) {
+      const row = await db
+        .select()
+        .from(ocpDecisionExecutions)
+        .where(and(eq(ocpDecisionExecutions.orgId, orgId), eq(ocpDecisionExecutions.id, id)))
+        .get();
+      return row ? toDecisionExecutionRecord(row) : null;
+    },
+
+    async listDecisionExecutions(orgId, opts) {
+      const conds = [eq(ocpDecisionExecutions.orgId, orgId)];
+      if (opts?.decisionId) conds.push(eq(ocpDecisionExecutions.decisionId, opts.decisionId));
+      const rows = await db
+        .select()
+        .from(ocpDecisionExecutions)
+        .where(and(...conds))
+        .orderBy(desc(ocpDecisionExecutions.executedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toDecisionExecutionRecord);
+    },
+
+    async insertDecisionExecution(record) {
+      await db.insert(ocpDecisionExecutions).values({
+        id: record.id,
+        orgId: record.orgId,
+        decisionId: record.decisionId,
+        actionRevisionHash: record.actionRevisionHash,
+        idempotencyKey: record.idempotencyKey,
+        actionType: record.actionType,
+        adapterName: record.adapterName,
+        executionMode: record.executionMode,
+        status: record.status,
+        preflightChecksJson: record.preflightChecksJson,
+        resultSummary: record.resultSummary,
+        rollbackSnapshotJson: record.rollbackSnapshotJson,
+        errorMessage: record.errorMessage,
+        executedBy: record.executedBy,
+        executedAt: record.executedAt,
+        rolledBackAt: record.rolledBackAt,
+        rollbackReason: record.rollbackReason,
+      });
+    },
+
+    async updateDecisionExecution(id, patch) {
+      const values: Partial<typeof ocpDecisionExecutions.$inferInsert> = {};
+      if (patch.status !== undefined) values.status = patch.status;
+      if (patch.preflightChecksJson !== undefined) {
+        values.preflightChecksJson = patch.preflightChecksJson;
+      }
+      if (patch.resultSummary !== undefined) values.resultSummary = patch.resultSummary;
+      if (patch.rollbackSnapshotJson !== undefined) {
+        values.rollbackSnapshotJson = patch.rollbackSnapshotJson;
+      }
+      if (patch.errorMessage !== undefined) values.errorMessage = patch.errorMessage;
+      if (patch.rolledBackAt !== undefined) values.rolledBackAt = patch.rolledBackAt;
+      if (patch.rollbackReason !== undefined) values.rollbackReason = patch.rollbackReason;
+      if (Object.keys(values).length === 0) return;
+      await db
+        .update(ocpDecisionExecutions)
+        .set(values)
+        .where(eq(ocpDecisionExecutions.id, id));
+    },
+
+    // Phase 08: Experiments & exposures
+    async getExperimentById(orgId, id) {
+      const row = await db
+        .select()
+        .from(ocpExperiments)
+        .where(and(eq(ocpExperiments.orgId, orgId), eq(ocpExperiments.id, id)))
+        .get();
+      return row ? toExperimentRecord(row) : null;
+    },
+
+    async listExperiments(orgId, opts) {
+      const conds = [eq(ocpExperiments.orgId, orgId)];
+      if (opts?.businessId) conds.push(eq(ocpExperiments.businessId, opts.businessId));
+      if (opts?.status) conds.push(eq(ocpExperiments.status, opts.status));
+      const rows = await db
+        .select()
+        .from(ocpExperiments)
+        .where(and(...conds))
+        .orderBy(desc(ocpExperiments.updatedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toExperimentRecord);
+    },
+
+    async upsertExperiment(record) {
+      await db
+        .insert(ocpExperiments)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          businessId: record.businessId,
+          environmentId: record.environmentId,
+          decisionId: record.decisionId,
+          name: record.name,
+          hypothesis: record.hypothesis,
+          status: record.status,
+          controlVariant: record.controlVariant,
+          treatmentVariantsJson: record.treatmentVariantsJson,
+          allocationJson: record.allocationJson,
+          primaryMetric: record.primaryMetric,
+          guardrailMetricsJson: record.guardrailMetricsJson,
+          minSamplePerVariant: record.minSamplePerVariant,
+          minDurationDays: record.minDurationDays,
+          evaluationWindowDays: record.evaluationWindowDays,
+          alpha: record.alpha,
+          baselineMetricsJson: record.baselineMetricsJson,
+          latestStatsJson: record.latestStatsJson,
+          startedAt: record.startedAt,
+          endedAt: record.endedAt,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: ocpExperiments.id,
+          set: {
+            name: record.name,
+            hypothesis: record.hypothesis,
+            status: record.status,
+            controlVariant: record.controlVariant,
+            treatmentVariantsJson: record.treatmentVariantsJson,
+            allocationJson: record.allocationJson,
+            primaryMetric: record.primaryMetric,
+            guardrailMetricsJson: record.guardrailMetricsJson,
+            minSamplePerVariant: record.minSamplePerVariant,
+            minDurationDays: record.minDurationDays,
+            evaluationWindowDays: record.evaluationWindowDays,
+            alpha: record.alpha,
+            baselineMetricsJson: record.baselineMetricsJson,
+            latestStatsJson: record.latestStatsJson,
+            startedAt: record.startedAt,
+            endedAt: record.endedAt,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    async upsertExperimentExposure(record) {
+      await db
+        .insert(ocpExperimentExposures)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          experimentId: record.experimentId,
+          sessionKey: record.sessionKey,
+          variant: record.variant,
+          converted: record.converted,
+          exposedAt: record.exposedAt,
+          convertedAt: record.convertedAt,
+        })
+        .onConflictDoUpdate({
+          target: [ocpExperimentExposures.experimentId, ocpExperimentExposures.sessionKey],
+          set: {
+            converted: sql`CASE WHEN ${ocpExperimentExposures.converted} = 1 OR ${record.converted ? 1 : 0} = 1 THEN 1 ELSE 0 END`,
+            convertedAt: sql`COALESCE(${ocpExperimentExposures.convertedAt}, ${record.convertedAt ? record.convertedAt.getTime() : null})`,
+          },
+        });
+    },
+
+    async listExperimentExposures(orgId, experimentId) {
+      const rows = await db
+        .select()
+        .from(ocpExperimentExposures)
+        .where(
+          and(
+            eq(ocpExperimentExposures.orgId, orgId),
+            eq(ocpExperimentExposures.experimentId, experimentId),
+          ),
+        )
+        .orderBy(asc(ocpExperimentExposures.exposedAt))
+        .all();
+      return rows.map(toExperimentExposureRecord);
+    },
+
+    // Phase 08: Outcome evaluations
+    async insertOutcomeEvaluation(record) {
+      await db.insert(ocpOutcomeEvaluations).values({
+        id: record.id,
+        orgId: record.orgId,
+        businessId: record.businessId,
+        decisionId: record.decisionId,
+        experimentId: record.experimentId,
+        windowDays: record.windowDays,
+        methodology: record.methodology,
+        causalStrength: record.causalStrength,
+        verdict: record.verdict,
+        summary: record.summary,
+        beforeMetricsJson: record.beforeMetricsJson,
+        afterMetricsJson: record.afterMetricsJson,
+        deltasJson: record.deltasJson,
+        statsJson: record.statsJson,
+        confoundNotesJson: record.confoundNotesJson,
+        delayedOutcomesPending: record.delayedOutcomesPending,
+        unexpectedNegativeEffectsJson: record.unexpectedNegativeEffectsJson,
+        reproducibleInputsJson: record.reproducibleInputsJson,
+        evaluatedAt: record.evaluatedAt,
+      });
+    },
+
+    async listOutcomeEvaluations(orgId, opts) {
+      const conds = [eq(ocpOutcomeEvaluations.orgId, orgId)];
+      if (opts?.decisionId) conds.push(eq(ocpOutcomeEvaluations.decisionId, opts.decisionId));
+      if (opts?.businessId) conds.push(eq(ocpOutcomeEvaluations.businessId, opts.businessId));
+      const rows = await db
+        .select()
+        .from(ocpOutcomeEvaluations)
+        .where(and(...conds))
+        .orderBy(desc(ocpOutcomeEvaluations.evaluatedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toOutcomeEvaluationRecord);
+    },
+
+    // Phase 08: Business knowledge memory
+    async getBusinessKnowledgeById(orgId, id) {
+      const row = await db
+        .select()
+        .from(ocpBusinessKnowledge)
+        .where(and(eq(ocpBusinessKnowledge.orgId, orgId), eq(ocpBusinessKnowledge.id, id)))
+        .get();
+      return row ? toBusinessKnowledgeRecord(row) : null;
+    },
+
+    async listBusinessKnowledge(orgId, opts) {
+      const conds = [eq(ocpBusinessKnowledge.orgId, orgId)];
+      if (opts?.epistemicStatus) {
+        conds.push(eq(ocpBusinessKnowledge.epistemicStatus, opts.epistemicStatus));
+      }
+      if (opts?.scope) {
+        conds.push(eq(ocpBusinessKnowledge.scope, opts.scope));
+      }
+      if (opts?.businessId) {
+        if (opts.includePortfolioAnonymized) {
+          const scopeCond = or(
+            eq(ocpBusinessKnowledge.businessId, opts.businessId),
+            eq(ocpBusinessKnowledge.scope, "portfolio_anonymized"),
+          );
+          if (scopeCond) conds.push(scopeCond);
+        } else {
+          conds.push(eq(ocpBusinessKnowledge.businessId, opts.businessId));
+        }
+      }
+      const rows = await db
+        .select()
+        .from(ocpBusinessKnowledge)
+        .where(and(...conds))
+        .orderBy(desc(ocpBusinessKnowledge.updatedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toBusinessKnowledgeRecord);
+    },
+
+    async upsertBusinessKnowledge(record) {
+      await db
+        .insert(ocpBusinessKnowledge)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          businessId: record.businessId,
+          scope: record.scope,
+          epistemicStatus: record.epistemicStatus,
+          title: record.title,
+          summary: record.summary,
+          hypothesis: record.hypothesis,
+          decisionId: record.decisionId,
+          evaluationId: record.evaluationId,
+          evidenceQuality: record.evidenceQuality,
+          limitationsJson: record.limitationsJson,
+          applicableIndustry: record.applicableIndustry,
+          applicableWorkflow: record.applicableWorkflow,
+          supersededByKnowledgeId: record.supersededByKnowledgeId,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: ocpBusinessKnowledge.id,
+          set: {
+            businessId: record.businessId,
+            scope: record.scope,
+            epistemicStatus: record.epistemicStatus,
+            title: record.title,
+            summary: record.summary,
+            hypothesis: record.hypothesis,
+            decisionId: record.decisionId,
+            evaluationId: record.evaluationId,
+            evidenceQuality: record.evidenceQuality,
+            limitationsJson: record.limitationsJson,
+            applicableIndustry: record.applicableIndustry,
+            applicableWorkflow: record.applicableWorkflow,
+            supersededByKnowledgeId: record.supersededByKnowledgeId,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    // Phase 06: Non-secret provider configs
+    async getProviderConfig(orgId, provider) {
+      const row = await db
+        .select()
+        .from(ocpProviderConfigs)
+        .where(
+          and(eq(ocpProviderConfigs.orgId, orgId), eq(ocpProviderConfigs.provider, provider)),
+        )
+        .get();
+      return row ? toProviderConfigRecord(row) : null;
+    },
+
+    async listProviderConfigs(orgId) {
+      const rows = await db
+        .select()
+        .from(ocpProviderConfigs)
+        .where(eq(ocpProviderConfigs.orgId, orgId))
+        .orderBy(asc(ocpProviderConfigs.provider))
+        .all();
+      return rows.map(toProviderConfigRecord);
+    },
+
+    async upsertProviderConfig(record) {
+      await db
+        .insert(ocpProviderConfigs)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          provider: record.provider,
+          mode: record.mode,
+          model: record.model,
+          dailyCallLimit: record.dailyCallLimit,
+          dailyTokenLimit: record.dailyTokenLimit,
+          dailyCostMicroUsdLimit: record.dailyCostMicroUsdLimit,
+          timeoutMs: record.timeoutMs,
+          cacheTtlMinutes: record.cacheTtlMinutes,
+          updatedBy: record.updatedBy,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [ocpProviderConfigs.orgId, ocpProviderConfigs.provider],
+          set: {
+            mode: record.mode,
+            model: record.model,
+            dailyCallLimit: record.dailyCallLimit,
+            dailyTokenLimit: record.dailyTokenLimit,
+            dailyCostMicroUsdLimit: record.dailyCostMicroUsdLimit,
+            timeoutMs: record.timeoutMs,
+            cacheTtlMinutes: record.cacheTtlMinutes,
+            updatedBy: record.updatedBy,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
   };
 }
 
@@ -2151,13 +2992,45 @@ export function createTavelleOutcomesAdapter(db: TavelleDb): OcpCommercialOutcom
 export function createTavelleOcpHost(db: TavelleDb, env?: Env): OcpHost {
   const keyMaterial = env ? connectorEncryptionKey(env) : "unconfigured-read-only-context";
   const jevUrl = env?.JEV_API_URL?.trim();
-  const parsedTimeout = env?.JEV_TIMEOUT_MS ? Number(env.JEV_TIMEOUT_MS) : NaN;
-  const system1 = jevUrl
-    ? createJevSystem1Provider({
-        apiUrl: jevUrl,
-        apiKey: env?.JEV_API_KEY?.trim() || undefined,
-        model: env?.JEV_MODEL?.trim() || undefined,
-        timeoutMs: Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : undefined,
+  const jevKey = env?.JEV_API_KEY?.trim();
+  const parsedJevTimeout = env?.JEV_TIMEOUT_MS ? Number(env.JEV_TIMEOUT_MS) : NaN;
+  const system1 =
+    jevKey || jevUrl
+      ? createJevSystem1Provider({
+          apiUrl: jevUrl || undefined,
+          apiKey: jevKey || undefined,
+          model: env?.JEV_MODEL?.trim() || undefined,
+          timeoutMs:
+            Number.isFinite(parsedJevTimeout) && parsedJevTimeout > 0
+              ? parsedJevTimeout
+              : undefined,
+        })
+      : undefined;
+
+  const tavilyKey = env?.TAVILY_API_KEY?.trim();
+  const parsedTavilyTimeout = env?.TAVILY_TIMEOUT_MS ? Number(env.TAVILY_TIMEOUT_MS) : NaN;
+  const research = tavilyKey
+    ? toResearchProviderRef(
+        createTavilyResearchProvider({
+          apiKey: tavilyKey,
+          timeoutMs:
+            Number.isFinite(parsedTavilyTimeout) && parsedTavilyTimeout > 0
+              ? parsedTavilyTimeout
+              : undefined,
+        }),
+      )
+    : undefined;
+
+  const geminiKey = env?.GEMINI_API_KEY?.trim();
+  const parsedGeminiTimeout = env?.GEMINI_TIMEOUT_MS ? Number(env.GEMINI_TIMEOUT_MS) : NaN;
+  const system2 = geminiKey
+    ? createGeminiSystem2Provider({
+        apiKey: geminiKey,
+        model: env?.GEMINI_SYSTEM2_MODEL?.trim() || env?.GEMINI_MODEL?.trim() || undefined,
+        timeoutMs:
+          Number.isFinite(parsedGeminiTimeout) && parsedGeminiTimeout > 0
+            ? parsedGeminiTimeout
+            : undefined,
       })
     : undefined;
 
@@ -2166,6 +3039,9 @@ export function createTavelleOcpHost(db: TavelleDb, env?: Env): OcpHost {
     secrets: createAesGcmSecretManager(keyMaterial),
     outcomes: createTavelleOutcomesAdapter(db),
     ...(system1 ? { system1 } : {}),
+    ...(research ? { research } : {}),
+    ...(system2 ? { system2 } : {}),
+    liveExecutionAllowed: env?.OCP_LIVE_EXECUTION_ENABLED === "1",
     ids: { newId, newToken },
     journeyRoutes: {
       contentPrefixes: ["/repair/", "/work/", "/knowledge/", "/blog/", "/products/", "/solutions/"],

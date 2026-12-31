@@ -349,7 +349,7 @@ describe("OCP Phase 01: authority, handshake replay protection, attribution & co
       expect(await badProto.json()).toMatchObject({
         ok: false,
         error: "unsupported_protocol_version",
-        supportedProtocolVersions: ["2026-03", "2026-04", "2026-05"],
+        supportedProtocolVersions: ["2026-03", "2026-04", "2026-05", "2026-06"],
       });
 
       // 2. Expired timestamp (> 5m old) and future timestamp -> 401.

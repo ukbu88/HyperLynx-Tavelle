@@ -243,3 +243,67 @@ export const OcpExternalResearchQuerySchema = z.object({
   maxAgeHours: z.number().int().min(1).max(720).default(168),
 });
 export type OcpExternalResearchQuery = z.infer<typeof OcpExternalResearchQuerySchema>;
+
+// Phase 06 System 2 reasoning outcome & recommendation contracts.
+
+export const OcpSystem2OutcomeKindSchema = z.enum([
+  "recommend_improvement",
+  "recommend_experiment",
+  "request_more_evidence",
+  "continue_monitoring",
+  "escalate_operational",
+  "no_action_required",
+]);
+export type OcpSystem2OutcomeKind = z.infer<typeof OcpSystem2OutcomeKindSchema>;
+
+export const OcpSystem2RecommendationSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  title: z.string().trim().min(1).max(240),
+  description: z.string().trim().min(1).max(4000),
+  hypothesis: z.string().trim().min(1).max(2000),
+  actionType: z.enum([
+    "content_change_proposal",
+    "cta_update",
+    "website_config_change",
+    "feature_flag_adjustment",
+    "experiment_variation",
+    "repo_change_request",
+    "custom_adapter",
+  ]),
+  proposedChangeTargetId: z.string().trim().max(160).nullable(),
+  proposedPayload: z.record(z.string(), z.unknown()),
+  expectedBenefit: z.string().trim().min(1).max(2000),
+  uncertainty: z.string().trim().min(1).max(2000),
+  potentialDrawbacks: z.array(z.string().trim().min(1).max(1000)),
+  successMetrics: z.array(z.string().trim().min(1).max(200)),
+  guardrailMetrics: z.array(z.string().trim().min(1).max(200)),
+  rollbackStrategy: z.string().trim().min(1).max(2000),
+  evidenceCitations: z.array(z.string().trim().min(1).max(500)),
+  requiresHumanApproval: z.literal(true).default(true),
+});
+export type OcpSystem2Recommendation = z.infer<typeof OcpSystem2RecommendationSchema>;
+
+export const OcpSystem2ResultSchema = z.object({
+  id: z.string().trim().min(1).max(160),
+  investigationId: z.string().trim().min(1).max(160),
+  orgId: z.string().trim().min(1).max(120),
+  epistemicKind: z.literal("model_interpretation").default("model_interpretation"),
+  provider: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(120),
+  outcomeKind: OcpSystem2OutcomeKindSchema,
+  summary: z.string().trim().min(1).max(4000),
+  evidenceCitations: z.array(z.string().trim().min(1).max(500)),
+  hypotheses: z.array(z.string().trim().min(1).max(2000)),
+  uncertaintyNotes: z.array(z.string().trim().min(1).max(1000)),
+  dataLimitations: z.array(z.string().trim().min(1).max(1000)),
+  recommendations: z.array(OcpSystem2RecommendationSchema),
+  researchUsed: z.boolean(),
+  researchRecordIds: z.array(z.string().trim().min(1).max(160)),
+  tokensIn: z.number().int().min(0),
+  tokensOut: z.number().int().min(0),
+  estimatedCostMicroUsd: z.number().int().min(0),
+  latencyMs: z.number().int().min(0),
+  cached: z.boolean(),
+  createdAt: z.string().trim().min(1).max(64),
+});
+export type OcpSystem2Result = z.infer<typeof OcpSystem2ResultSchema>;

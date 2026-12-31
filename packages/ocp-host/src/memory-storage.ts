@@ -3,6 +3,7 @@ import type {
   OcpBlueprintRecord,
   OcpBusinessClusterRecord,
   OcpBusinessContextRecord,
+  OcpBusinessKnowledgeStorageRecord,
   OcpCommercialOutcome,
   OcpCommercialOutcomesAdapter,
   OcpConnectorCredentialRecord,
@@ -15,8 +16,12 @@ import type {
   OcpDailyNavigationMetricRecord,
   OcpDailyPageMetricRecord,
   OcpDailySectionMetricRecord,
+  OcpDecisionExecutionStorageRecord,
+  OcpDecisionStorageRecord,
   OcpDeploymentRecord,
   OcpEnvironmentRecord,
+  OcpExperimentExposureStorageRecord,
+  OcpExperimentStorageRecord,
   OcpHandshakeReplayRecord,
   OcpHeatmapBucketRecord,
   OcpHostDeps,
@@ -25,12 +30,17 @@ import type {
   OcpLeadAttributionRecord,
   OcpMonitoringConfigRecord,
   OcpMonitoringJobStorageRecord,
+  OcpOutcomeEvaluationStorageRecord,
+  OcpProviderConfigStorageRecord,
   OcpRawEventRecord,
+  OcpResearchCacheRecord,
+  OcpResearchStorageRecord,
   OcpSessionRecord,
   OcpSignalGroupStorageRecord,
   OcpSignalStorageRecord,
   OcpStorageAdapter,
   OcpSystem1CacheRecord,
+  OcpSystem2RunStorageRecord,
 } from "./adapters.js";
 import { createAesGcmSecretManager } from "./crypto.js";
 import { createOcpHost } from "./host.js";
@@ -92,6 +102,16 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
   const monitoringJobs = new Map<string, OcpMonitoringJobStorageRecord>();
   const system1Cache = new Map<string, OcpSystem1CacheRecord>();
   const inferenceUsage = new Map<string, OcpInferenceUsageDailyRecord>();
+  const researchCache = new Map<string, OcpResearchCacheRecord>();
+  const researchRecords = new Map<string, OcpResearchStorageRecord>();
+  const system2Runs = new Map<string, OcpSystem2RunStorageRecord>();
+  const decisions = new Map<string, OcpDecisionStorageRecord>();
+  const decisionExecutions = new Map<string, OcpDecisionExecutionStorageRecord>();
+  const experiments = new Map<string, OcpExperimentStorageRecord>();
+  const experimentExposures = new Map<string, OcpExperimentExposureStorageRecord>();
+  const outcomeEvaluations = new Map<string, OcpOutcomeEvaluationStorageRecord>();
+  const businessKnowledge = new Map<string, OcpBusinessKnowledgeStorageRecord>();
+  const providerConfigs = new Map<string, OcpProviderConfigStorageRecord>();
 
   const storage: OcpStorageAdapter & {
     addBusinessLabel(id: string, name: string): void;
@@ -812,6 +832,218 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
         })
         .sort((a, b) => b.day.localeCompare(a.day))
         .map((u) => ({ ...u }));
+    },
+
+    // Phase 06: Research cache & tenant-scoped research records
+    async getResearchCache(queryHash, now) {
+      const found = researchCache.get(queryHash);
+      if (!found) return null;
+      if (found.expiresAt.getTime() <= now.getTime()) {
+        researchCache.delete(queryHash);
+        return null;
+      }
+      return { ...found };
+    },
+    async setResearchCache(record) {
+      researchCache.set(record.queryHash, { ...record });
+    },
+    async insertResearchRecord(record) {
+      researchRecords.set(record.id, { ...record });
+    },
+    async listResearchRecords(orgId, opts) {
+      return [...researchRecords.values()]
+        .filter((r) => {
+          if (r.orgId !== orgId) return false;
+          if (opts?.investigationId && r.investigationId !== opts.investigationId) return false;
+          return true;
+        })
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((r) => ({ ...r }));
+    },
+
+    // Phase 06: System 2 runs
+    async getSystem2RunByInputHash(orgId, inputHash) {
+      const found = [...system2Runs.values()]
+        .filter((r) => r.orgId === orgId && r.inputHash === inputHash)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      return found ? { ...found } : null;
+    },
+    async insertSystem2Run(record) {
+      system2Runs.set(record.id, { ...record });
+    },
+    async listSystem2Runs(orgId, opts) {
+      return [...system2Runs.values()]
+        .filter((r) => {
+          if (r.orgId !== orgId) return false;
+          if (opts?.investigationId && r.investigationId !== opts.investigationId) return false;
+          return true;
+        })
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((r) => ({ ...r }));
+    },
+
+    // Phase 07: Decisions & execution receipts
+    async getDecisionById(orgId, id) {
+      const found = decisions.get(id);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async listDecisions(orgId, opts) {
+      return [...decisions.values()]
+        .filter((d) => {
+          if (d.orgId !== orgId) return false;
+          if (opts?.businessId && d.businessId !== opts.businessId) return false;
+          if (opts?.status && d.status !== opts.status) return false;
+          return true;
+        })
+        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((d) => ({ ...d }));
+    },
+    async upsertDecision(record) {
+      decisions.set(record.id, { ...record });
+    },
+    async getDecisionExecutionByIdempotencyKey(idempotencyKey) {
+      const found = [...decisionExecutions.values()].find(
+        (e) => e.idempotencyKey === idempotencyKey,
+      );
+      return found ? { ...found } : null;
+    },
+    async getDecisionExecutionById(orgId, id) {
+      const found = decisionExecutions.get(id);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async listDecisionExecutions(orgId, opts) {
+      return [...decisionExecutions.values()]
+        .filter((e) => {
+          if (e.orgId !== orgId) return false;
+          if (opts?.decisionId && e.decisionId !== opts.decisionId) return false;
+          return true;
+        })
+        .sort((a, b) => b.executedAt.getTime() - a.executedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((e) => ({ ...e }));
+    },
+    async insertDecisionExecution(record) {
+      const dup = [...decisionExecutions.values()].find(
+        (e) => e.idempotencyKey === record.idempotencyKey,
+      );
+      if (dup) {
+        throw new Error(`Duplicate idempotencyKey: ${record.idempotencyKey}`);
+      }
+      decisionExecutions.set(record.id, { ...record });
+    },
+    async updateDecisionExecution(id, patch) {
+      const existing = decisionExecutions.get(id);
+      if (!existing) return;
+      decisionExecutions.set(id, { ...existing, ...patch, id: existing.id });
+    },
+
+    // Phase 08: Experiments & exposures
+    async getExperimentById(orgId, id) {
+      const found = experiments.get(id);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async listExperiments(orgId, opts) {
+      return [...experiments.values()]
+        .filter((e) => {
+          if (e.orgId !== orgId) return false;
+          if (opts?.businessId && e.businessId !== opts.businessId) return false;
+          if (opts?.status && e.status !== opts.status) return false;
+          return true;
+        })
+        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((e) => ({ ...e }));
+    },
+    async upsertExperiment(record) {
+      experiments.set(record.id, { ...record });
+    },
+    async upsertExperimentExposure(record) {
+      const key = `${record.experimentId}|${record.sessionKey}`;
+      const existing = experimentExposures.get(key);
+      if (existing) {
+        experimentExposures.set(key, {
+          ...existing,
+          converted: existing.converted || record.converted,
+          convertedAt: existing.convertedAt ?? record.convertedAt,
+        });
+      } else {
+        experimentExposures.set(key, { ...record });
+      }
+    },
+    async listExperimentExposures(orgId, experimentId) {
+      return [...experimentExposures.values()]
+        .filter((e) => e.orgId === orgId && e.experimentId === experimentId)
+        .sort((a, b) => a.exposedAt.getTime() - b.exposedAt.getTime())
+        .map((e) => ({ ...e }));
+    },
+
+    // Phase 08: Outcome evaluations
+    async insertOutcomeEvaluation(record) {
+      outcomeEvaluations.set(record.id, { ...record });
+    },
+    async listOutcomeEvaluations(orgId, opts) {
+      return [...outcomeEvaluations.values()]
+        .filter((e) => {
+          if (e.orgId !== orgId) return false;
+          if (opts?.decisionId && e.decisionId !== opts.decisionId) return false;
+          if (opts?.businessId && e.businessId !== opts.businessId) return false;
+          return true;
+        })
+        .sort((a, b) => b.evaluatedAt.getTime() - a.evaluatedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((e) => ({ ...e }));
+    },
+
+    // Phase 08: Business knowledge memory
+    async getBusinessKnowledgeById(orgId, id) {
+      const found = businessKnowledge.get(id);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async listBusinessKnowledge(orgId, opts) {
+      return [...businessKnowledge.values()]
+        .filter((k) => {
+          if (k.orgId !== orgId) return false;
+          if (opts?.epistemicStatus && k.epistemicStatus !== opts.epistemicStatus) return false;
+          if (opts?.scope && k.scope !== opts.scope) return false;
+          if (opts?.businessId) {
+            if (opts.includePortfolioAnonymized) {
+              if (k.businessId !== opts.businessId && k.scope !== "portfolio_anonymized") {
+                return false;
+              }
+            } else if (k.businessId !== opts.businessId) {
+              return false;
+            }
+          }
+          return true;
+        })
+        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((k) => ({ ...k }));
+    },
+    async upsertBusinessKnowledge(record) {
+      businessKnowledge.set(record.id, { ...record });
+    },
+
+    // Phase 06: Non-secret provider configs
+    async getProviderConfig(orgId, provider) {
+      const found = providerConfigs.get(`${orgId}|${provider}`);
+      return found ? { ...found } : null;
+    },
+    async listProviderConfigs(orgId) {
+      return [...providerConfigs.values()]
+        .filter((c) => c.orgId === orgId)
+        .sort((a, b) => a.provider.localeCompare(b.provider))
+        .map((c) => ({ ...c }));
+    },
+    async upsertProviderConfig(record) {
+      providerConfigs.set(`${record.orgId}|${record.provider}`, { ...record });
     },
   };
 

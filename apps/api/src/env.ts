@@ -43,6 +43,13 @@ export type Env = {
   JEV_API_KEY?: string;
   JEV_MODEL?: string;
   JEV_TIMEOUT_MS?: string;
+  /** Optional Phase 06 Tavily external research configuration (disabled when unset). */
+  TAVILY_API_KEY?: string;
+  TAVILY_TIMEOUT_MS?: string;
+  /** Optional Phase 06 Gemini System 2 model override (defaults to gemini-2.5-flash). */
+  GEMINI_SYSTEM2_MODEL?: string;
+  /** Optional Phase 07 live execution gate ("1" enables live adapters; default false). */
+  OCP_LIVE_EXECUTION_ENABLED?: string;
 };
 
 export type AppSessionUser = {

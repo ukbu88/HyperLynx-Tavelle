@@ -1077,3 +1077,325 @@ export const ocpInferenceUsageDaily = sqliteTable(
     uniqueIndex("ocp_inference_usage_daily_uidx").on(table.orgId, table.businessId, table.day),
   ],
 );
+
+/**
+ * Public shared external research cache (Phase 06).
+ * Strictly zero PII and zero org_id — stores sanitized queries and untrusted external sources only.
+ */
+export const ocpResearchCache = sqliteTable(
+  "ocp_research_cache",
+  {
+    queryHash: text("query_hash").primaryKey(),
+    sanitizedQuery: text("sanitized_query").notNull(),
+    topic: text("topic").notNull(),
+    sourcesJson: text("sources_json").notNull().default("[]"),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ocp_research_cache_expires_idx").on(table.expiresAt)],
+);
+
+/**
+ * Tenant-scoped audit records of external research lookups (Phase 06).
+ */
+export const ocpResearchRecords = sqliteTable(
+  "ocp_research_records",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id"),
+    investigationId: text("investigation_id"),
+    provider: text("provider").notNull(),
+    queryHash: text("query_hash").notNull(),
+    sanitizedQuery: text("sanitized_query").notNull(),
+    topic: text("topic").notNull(),
+    searchDepth: text("search_depth").notNull(),
+    sourcesJson: text("sources_json").notNull().default("[]"),
+    cacheHit: integer("cache_hit", { mode: "boolean" }).notNull().default(false),
+    latencyMs: integer("latency_ms").notNull().default(0),
+    estimatedCostMicroUsd: integer("estimated_cost_micro_usd").notNull().default(0),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_research_records_org_inv_idx").on(table.orgId, table.investigationId),
+    index("ocp_research_records_org_created_idx").on(table.orgId, table.createdAt),
+  ],
+);
+
+/**
+ * Cached and audited System 2 deep reasoning runs (Phase 06).
+ */
+export const ocpSystem2Runs = sqliteTable(
+  "ocp_system2_runs",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    investigationId: text("investigation_id").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    inputHash: text("input_hash").notNull(),
+    outcomeKind: text("outcome_kind").notNull(),
+    resultJson: text("result_json").notNull(),
+    researchUsed: integer("research_used", { mode: "boolean" }).notNull().default(false),
+    researchRecordIdsJson: text("research_record_ids_json").notNull().default("[]"),
+    tokensIn: integer("tokens_in").notNull().default(0),
+    tokensOut: integer("tokens_out").notNull().default(0),
+    estimatedCostMicroUsd: integer("estimated_cost_micro_usd").notNull().default(0),
+    latencyMs: integer("latency_ms").notNull().default(0),
+    cached: integer("cached", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_system2_runs_org_inv_idx").on(table.orgId, table.investigationId),
+    index("ocp_system2_runs_org_hash_idx").on(table.orgId, table.inputHash),
+  ],
+);
+
+/**
+ * Human-governed decisions with revision-bound approval and audit trail (Phase 07).
+ */
+export const ocpDecisions = sqliteTable(
+  "ocp_decisions",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id").notNull(),
+    environmentId: text("environment_id"),
+    investigationId: text("investigation_id"),
+    system2RunId: text("system2_run_id"),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    status: text("status").notNull(),
+    actionType: text("action_type").notNull(),
+    targetId: text("target_id"),
+    proposedPayloadJson: text("proposed_payload_json").notNull().default("{}"),
+    executionScope: text("execution_scope").notNull(),
+    actionRevisionHash: text("action_revision_hash").notNull(),
+    approvedRevisionHash: text("approved_revision_hash"),
+    approvedBy: text("approved_by"),
+    approvedAt: integer("approved_at", { mode: "timestamp_ms" }),
+    approvalExpiresAt: integer("approval_expires_at", { mode: "timestamp_ms" }),
+    requiredPermissionsJson: text("required_permissions_json").notNull().default("[]"),
+    evidenceCitationsJson: text("evidence_citations_json").notNull().default("[]"),
+    hypothesis: text("hypothesis").notNull(),
+    expectedBenefit: text("expected_benefit").notNull(),
+    uncertainty: text("uncertainty").notNull(),
+    potentialDrawbacksJson: text("potential_drawbacks_json").notNull().default("[]"),
+    baselineMetricsJson: text("baseline_metrics_json").notNull().default("{}"),
+    successMetricsJson: text("success_metrics_json").notNull().default("[]"),
+    guardrailMetricsJson: text("guardrail_metrics_json").notNull().default("[]"),
+    rollbackPolicyJson: text("rollback_policy_json").notNull().default("{}"),
+    scheduledFor: integer("scheduled_for", { mode: "timestamp_ms" }),
+    supersededByDecisionId: text("superseded_by_decision_id"),
+    auditLogJson: text("audit_log_json").notNull().default("[]"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_decisions_org_status_idx").on(table.orgId, table.status),
+    index("ocp_decisions_org_biz_status_idx").on(table.orgId, table.businessId, table.status),
+  ],
+);
+
+/**
+ * Idempotent decision execution receipts and rollback snapshots (Phase 07).
+ */
+export const ocpDecisionExecutions = sqliteTable(
+  "ocp_decision_executions",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    decisionId: text("decision_id").notNull(),
+    actionRevisionHash: text("action_revision_hash").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    actionType: text("action_type").notNull(),
+    adapterName: text("adapter_name").notNull(),
+    executionMode: text("execution_mode").notNull(),
+    status: text("status").notNull(),
+    preflightChecksJson: text("preflight_checks_json").notNull().default("[]"),
+    resultSummary: text("result_summary").notNull().default(""),
+    rollbackSnapshotJson: text("rollback_snapshot_json"),
+    errorMessage: text("error_message"),
+    executedBy: text("executed_by").notNull(),
+    executedAt: integer("executed_at", { mode: "timestamp_ms" }).notNull(),
+    rolledBackAt: integer("rolled_back_at", { mode: "timestamp_ms" }),
+    rollbackReason: text("rollback_reason"),
+  },
+  (table) => [
+    uniqueIndex("ocp_decision_executions_idem_uidx").on(table.idempotencyKey),
+    index("ocp_decision_executions_org_dec_idx").on(table.orgId, table.decisionId),
+  ],
+);
+
+/**
+ * Managed experiments with SRM and sequential monitoring state (Phase 08).
+ */
+export const ocpExperiments = sqliteTable(
+  "ocp_experiments",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id").notNull(),
+    environmentId: text("environment_id"),
+    decisionId: text("decision_id"),
+    name: text("name").notNull(),
+    hypothesis: text("hypothesis").notNull(),
+    status: text("status").notNull(),
+    controlVariant: text("control_variant").notNull().default("control"),
+    treatmentVariantsJson: text("treatment_variants_json").notNull().default("[]"),
+    allocationJson: text("allocation_json").notNull().default("{}"),
+    primaryMetric: text("primary_metric").notNull(),
+    guardrailMetricsJson: text("guardrail_metrics_json").notNull().default("[]"),
+    minSamplePerVariant: integer("min_sample_per_variant").notNull().default(100),
+    minDurationDays: integer("min_duration_days").notNull().default(7),
+    evaluationWindowDays: integer("evaluation_window_days").notNull().default(14),
+    alpha: real("alpha").notNull().default(0.05),
+    baselineMetricsJson: text("baseline_metrics_json").notNull().default("{}"),
+    latestStatsJson: text("latest_stats_json"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }),
+    endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_experiments_org_biz_status_idx").on(table.orgId, table.businessId, table.status),
+  ],
+);
+
+/**
+ * Deduplicated per-session experiment exposures and conversion flags (Phase 08).
+ */
+export const ocpExperimentExposures = sqliteTable(
+  "ocp_experiment_exposures",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    experimentId: text("experiment_id").notNull(),
+    sessionKey: text("session_key").notNull(),
+    variant: text("variant").notNull(),
+    converted: integer("converted", { mode: "boolean" }).notNull().default(false),
+    exposedAt: integer("exposed_at", { mode: "timestamp_ms" }).notNull(),
+    convertedAt: integer("converted_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    uniqueIndex("ocp_experiment_exposures_exp_sess_uidx").on(
+      table.experimentId,
+      table.sessionKey,
+    ),
+  ],
+);
+
+/**
+ * Reproducible post-decision outcome evaluations (Phase 08).
+ */
+export const ocpOutcomeEvaluations = sqliteTable(
+  "ocp_outcome_evaluations",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id").notNull(),
+    decisionId: text("decision_id").notNull(),
+    experimentId: text("experiment_id"),
+    windowDays: integer("window_days").notNull(),
+    methodology: text("methodology").notNull(),
+    causalStrength: text("causal_strength").notNull(),
+    verdict: text("verdict").notNull(),
+    summary: text("summary").notNull(),
+    beforeMetricsJson: text("before_metrics_json").notNull().default("{}"),
+    afterMetricsJson: text("after_metrics_json").notNull().default("{}"),
+    deltasJson: text("deltas_json").notNull().default("{}"),
+    statsJson: text("stats_json"),
+    confoundNotesJson: text("confound_notes_json").notNull().default("[]"),
+    delayedOutcomesPending: integer("delayed_outcomes_pending", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    unexpectedNegativeEffectsJson: text("unexpected_negative_effects_json").notNull().default("[]"),
+    reproducibleInputsJson: text("reproducible_inputs_json").notNull().default("{}"),
+    evaluatedAt: integer("evaluated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_outcome_evaluations_org_dec_idx").on(table.orgId, table.decisionId),
+  ],
+);
+
+/**
+ * Institutional learning memory with epistemic status and scope isolation (Phase 08).
+ */
+export const ocpBusinessKnowledge = sqliteTable(
+  "ocp_business_knowledge",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id"),
+    scope: text("scope").notNull(),
+    epistemicStatus: text("epistemic_status").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    hypothesis: text("hypothesis"),
+    decisionId: text("decision_id"),
+    evaluationId: text("evaluation_id"),
+    evidenceQuality: text("evidence_quality").notNull(),
+    limitationsJson: text("limitations_json").notNull().default("[]"),
+    applicableIndustry: text("applicable_industry"),
+    applicableWorkflow: text("applicable_workflow"),
+    supersededByKnowledgeId: text("superseded_by_knowledge_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_business_knowledge_org_biz_status_idx").on(
+      table.orgId,
+      table.businessId,
+      table.epistemicStatus,
+    ),
+    index("ocp_business_knowledge_org_scope_status_idx").on(
+      table.orgId,
+      table.scope,
+      table.epistemicStatus,
+    ),
+  ],
+);
+
+/**
+ * Strictly non-secret per-org provider runtime policies (Phase 06).
+ * Zero API key or secret columns are permitted in this table.
+ */
+export const ocpProviderConfigs = sqliteTable(
+  "ocp_provider_configs",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    mode: text("mode").notNull(),
+    model: text("model"),
+    dailyCallLimit: integer("daily_call_limit").notNull().default(0),
+    dailyTokenLimit: integer("daily_token_limit").notNull().default(0),
+    dailyCostMicroUsdLimit: integer("daily_cost_micro_usd_limit").notNull().default(0),
+    timeoutMs: integer("timeout_ms").notNull().default(15000),
+    cacheTtlMinutes: integer("cache_ttl_minutes").notNull().default(360),
+    updatedBy: text("updated_by"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_provider_configs_org_provider_uidx").on(table.orgId, table.provider),
+  ],
+);

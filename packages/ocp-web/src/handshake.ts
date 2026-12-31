@@ -72,7 +72,7 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<OcpHa
   const body = JSON.stringify({
     protocolVersion,
     ...opts.payload,
-    sdkVersion: opts.payload.sdkVersion ?? "0.5.0",
+    sdkVersion: opts.payload.sdkVersion ?? "0.6.0",
     ...(nonce ? { nonce } : {}),
   });
   const signature = `sha256=${createHmac("sha256", opts.connectorSecret)
@@ -205,7 +205,7 @@ export async function sendOcpHandshakeFromManifest(
     manifest.sdk && typeof manifest.sdk === "object"
       ? (manifest.sdk as Record<string, unknown>)
       : null;
-  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.5.0";
+  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.6.0";
   const capabilities = Array.isArray(manifest.capabilities)
     ? manifest.capabilities.filter((c): c is string => typeof c === "string")
     : [];

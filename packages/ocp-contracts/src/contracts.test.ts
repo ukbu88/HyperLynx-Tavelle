@@ -18,10 +18,20 @@ import {
   OcpBusinessClusterSchema,
   OcpBusinessContextInputSchema,
   OcpBusinessContextSchema,
+  OcpBlueprintExperimentStatusSchema,
+  OcpBusinessKnowledgeRecordSchema,
   OcpCwvAggregationKindSchema,
   OcpDataQualitySchema,
+  OcpDecisionActionInputSchema,
+  OcpDecisionCreateInputSchema,
+  OcpDecisionRecordSchema,
+  OcpDecisionStatusSchema,
   OcpEventBatchInputSchema,
   OcpEvidenceRecordSchema,
+  OcpExecutionReceiptSchema,
+  OcpExperimentCreateInputSchema,
+  OcpExperimentRecordSchema,
+  OcpExperimentStatusSchema,
   OcpExternalResearchQuerySchema,
   OcpHandshakeInputSchema,
   OcpHandshakeResponseSchema,
@@ -29,13 +39,20 @@ import {
   OcpInvestigationRecordSchema,
   OcpLegacyConnectorPublishPayloadSchema,
   OcpMonitoringConfigSchema,
+  OcpOutcomeEvaluationSchema,
+  OcpProviderPolicySchema,
   OcpPublicEventBatchInputSchema,
   OcpPublishContentPayloadSchema,
+  OcpResearchBudgetConfigSchema,
+  OcpResearchRecordSchema,
+  OcpResearchSourceItemSchema,
   OcpSignalActionInputSchema,
   OcpSignalRecordSchema,
+  OcpSimulationMetricsSchema,
   OcpSiteBlueprintSchema,
   OcpSystem1AssessmentSchema,
   OcpSystem2RequestSchema,
+  OcpSystem2ResultSchema,
   canonicalJsonStringify,
   isReservedConversionCustomEventName,
   isSupportedEventSchemaVersion,
@@ -172,8 +189,8 @@ function makeSampleBlueprint() {
   };
 }
 
-describe("@hyperlynx/ocp-contracts 0.5.0", () => {
-  it("defines unique canonical capabilities including Phase 03/04/05 keys", () => {
+describe("@hyperlynx/ocp-contracts 0.6.0", () => {
+  it("defines unique canonical capabilities including Phase 03/04/05/06/07/08 keys", () => {
     const keys = HYPERLYNX_CAPABILITIES.map((c) => c.key);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toContain("observability.traffic");
@@ -187,7 +204,23 @@ describe("@hyperlynx/ocp-contracts 0.5.0", () => {
     expect(keys).toContain("intelligence.system1");
     expect(keys).toContain("intelligence.portfolio");
     expect(keys).toContain("intelligence.attention");
-    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.5.0");
+    expect(keys).toContain("research.external");
+    expect(keys).toContain("intelligence.system2");
+    expect(keys).toContain("decisions.governance");
+    expect(keys).toContain("experiments.managed");
+    expect(keys).toContain("learning.memory");
+    for (const key of [
+      "research.external",
+      "intelligence.system2",
+      "decisions.governance",
+      "experiments.managed",
+      "learning.memory",
+    ] as const) {
+      const def = HYPERLYNX_CAPABILITIES.find((c) => c.key === key);
+      expect(def?.schemaVersion).toBe("2026-06");
+      expect(def?.status).toBe("active");
+    }
+    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.6.0");
     expect(OCP_BLUEPRINT_SCHEMA_VERSION).toBe("1.0");
   });
 
@@ -196,11 +229,13 @@ describe("@hyperlynx/ocp-contracts 0.5.0", () => {
     expect(isSupportedProtocolVersion(OCP_PROTOCOL_VERSION)).toBe(true);
     expect(isSupportedProtocolVersion("2026-04")).toBe(true);
     expect(isSupportedProtocolVersion("2026-05")).toBe(true);
+    expect(isSupportedProtocolVersion("2026-06")).toBe(true);
     expect(isSupportedProtocolVersion("2024-01")).toBe(false);
     expect(isSupportedEventSchemaVersion("2026-03")).toBe(true);
     expect(isSupportedEventSchemaVersion("2026-03.1")).toBe(true);
     expect(isSupportedEventSchemaVersion("2026-04")).toBe(true);
     expect(isSupportedEventSchemaVersion("2026-05")).toBe(true);
+    expect(isSupportedEventSchemaVersion("2026-06")).toBe(true);
     expect(isSupportedEventSchemaVersion("2025-12")).toBe(false);
 
     const neg = negotiateCapabilities(
@@ -1033,5 +1068,397 @@ describe("@hyperlynx/ocp-contracts 0.5.0", () => {
     });
     expect(digest.kind).toBe("daily");
     expect(digest.topFindings).toHaveLength(1);
+  });
+
+  it("validates Phase 06 research taint enforcement and strictly non-secret provider policy", () => {
+    const source = OcpResearchSourceItemSchema.parse({
+      id: "src_1",
+      url: "https://example.org/benchmark",
+      domain: "example.org",
+      title: "Demo Funnel Benchmark",
+      snippet: "Median B2B SaaS demo form completion sits around 4%.",
+      score: 0.87,
+      sourceQualityScore: 0.82,
+      retrievedAt: "2026-12-31T10:00:00.000Z",
+      injectionFlags: [],
+    });
+    expect(source.taint).toBe("untrusted_external");
+    expect(source.riskPenalty).toBe(0);
+
+    // External research taint can never be upgraded to a trusted source.
+    expect(
+      OcpResearchSourceItemSchema.safeParse({
+        ...source,
+        taint: "trusted_internal",
+      }).success,
+    ).toBe(false);
+
+    const record = OcpResearchRecordSchema.parse({
+      id: "res_1",
+      orgId: "org_1",
+      businessId: "biz_1",
+      investigationId: "inv_1",
+      provider: "tavily",
+      queryHash: SAMPLE_HASH,
+      sanitizedQuery: "b2b saas demo conversion benchmark",
+      topic: "general",
+      searchDepth: "basic",
+      sources: [source],
+      cacheHit: false,
+      latencyMs: 420,
+      estimatedCostMicroUsd: 5000,
+      expiresAt: "2027-01-03T10:00:00.000Z",
+      createdAt: "2026-12-31T10:00:00.000Z",
+    });
+    expect(record.sources[0]?.taint).toBe("untrusted_external");
+
+    const budget = OcpResearchBudgetConfigSchema.parse({});
+    expect(budget.dailyRequestLimit).toBe(20);
+    expect(budget.dailyCostMicroUsdLimit).toBe(200000);
+    expect(budget.cacheTtlHours).toBe(72);
+    expect(budget.maxResultsPerQuery).toBe(5);
+
+    // Provider policy contains no secret fields and rejects extra apiKey.
+    expect("apiKey" in OcpProviderPolicySchema.shape).toBe(false);
+    const policy = OcpProviderPolicySchema.parse({
+      provider: "gemini",
+      mode: "mock",
+      model: "gemini-2.5-pro",
+      dailyCallLimit: 50,
+      dailyTokenLimit: 500000,
+      dailyCostMicroUsdLimit: 1000000,
+      timeoutMs: 30000,
+      cacheTtlMinutes: 360,
+    });
+    expect(policy.provider).toBe("gemini");
+    expect(policy.mode).toBe("mock");
+    expect(
+      OcpProviderPolicySchema.safeParse({
+        ...policy,
+        apiKey: "sk-must-be-rejected",
+      }).success,
+    ).toBe(false);
+    expect(
+      OcpProviderPolicySchema.safeParse({
+        ...policy,
+        timeoutMs: 500,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates System 2 result epistemicKind and requiresHumanApproval enforcement", () => {
+    const validResult = OcpSystem2ResultSchema.parse({
+      id: "s2_1",
+      investigationId: "inv_1",
+      orgId: "org_1",
+      provider: "gemini",
+      model: "gemini-2.5-pro",
+      outcomeKind: "recommend_experiment",
+      summary: "Form friction on mobile correlates with drop-off; test simplified form.",
+      evidenceCitations: ["ev_1", "src_1"],
+      hypotheses: ["Multi-step phone field triggers abandonment on mobile."],
+      uncertaintyNotes: ["Cannot rule out seasonal paid traffic mix shift."],
+      dataLimitations: ["CWV uses weighted daily means."],
+      recommendations: [
+        {
+          id: "rec_1",
+          title: "Test optional phone field on demo form",
+          description: "Run an A/B test making the phone number optional.",
+          hypothesis: "Reducing required fields increases confirmed demo leads.",
+          actionType: "experiment_variation",
+          proposedChangeTargetId: "demo-form",
+          proposedPayload: { phoneRequired: false },
+          expectedBenefit: "Higher form completion rate on mobile devices.",
+          uncertainty: "Moderate risk of lower phone reachability for sales.",
+          potentialDrawbacks: ["Fewer direct phone numbers collected."],
+          successMetrics: ["funnel.demo.overall_cvr"],
+          guardrailMetrics: ["sales.qualified_rate"],
+          rollbackStrategy: "Revert phoneRequired flag to true.",
+          evidenceCitations: ["ev_1"],
+        },
+      ],
+      researchUsed: true,
+      researchRecordIds: ["res_1"],
+      tokensIn: 1800,
+      tokensOut: 620,
+      estimatedCostMicroUsd: 12500,
+      latencyMs: 2450,
+      cached: false,
+      createdAt: "2026-12-31T10:05:00.000Z",
+    });
+    expect(validResult.epistemicKind).toBe("model_interpretation");
+    expect(validResult.recommendations[0]?.requiresHumanApproval).toBe(true);
+
+    // Reject spoofed epistemicKind.
+    expect(
+      OcpSystem2ResultSchema.safeParse({
+        ...validResult,
+        epistemicKind: "verified_observation",
+      }).success,
+    ).toBe(false);
+
+    // Reject bypassing human approval.
+    expect(
+      OcpSystem2ResultSchema.safeParse({
+        ...validResult,
+        recommendations: [
+          {
+            ...validResult.recommendations[0]!,
+            requiresHumanApproval: false,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates Phase 07 decision record 12 states, dismiss refinement, and execution receipts", () => {
+    const expectedStatuses = [
+      "draft",
+      "awaiting_review",
+      "approved",
+      "dismissed",
+      "deferred",
+      "superseded",
+      "scheduled",
+      "executing",
+      "completed",
+      "failed",
+      "rolled_back",
+      "under_evaluation",
+    ];
+    expect(OcpDecisionStatusSchema.options).toEqual(expectedStatuses);
+
+    const createInput = OcpDecisionCreateInputSchema.parse({
+      businessId: "biz_1",
+      environmentId: "env_1",
+      investigationId: "inv_1",
+      system2RunId: "s2_1",
+      title: "Make phone optional on demo form",
+      summary: "Controlled experiment removing mandatory phone validation.",
+      actionType: "experiment_variation",
+      targetId: "demo-form",
+      proposedPayload: { phoneRequired: false },
+      executionScope: "env_1:demo-form",
+      requiredPermissions: ["decisions:approve"],
+      evidenceCitations: ["ev_1"],
+      hypothesis: "Removing mandatory phone field improves mobile completion.",
+      expectedBenefit: "+10% to +20% relative lift in demo requests.",
+      uncertainty: "Possible drop in outbound call connect rate.",
+      potentialDrawbacks: ["Lower phone coverage."],
+      baselineMetrics: { demo_cvr: 2.1, qualified_rate: null },
+      successMetrics: ["demo_cvr"],
+      guardrailMetrics: ["qualified_rate"],
+      rollbackPolicy: {
+        strategy: "Revert experiment flag to control.",
+      },
+      scheduledFor: null,
+    });
+    expect(createInput.rollbackPolicy.autoRollbackEnabled).toBe(false);
+    expect(createInput.rollbackPolicy.maxErrorRateIncreasePct).toBeNull();
+
+    for (const status of expectedStatuses) {
+      const parsed = OcpDecisionRecordSchema.parse({
+        ...createInput,
+        id: "dec_1",
+        orgId: "org_1",
+        status,
+        actionRevisionHash: SAMPLE_HASH,
+        approvedRevisionHash: status === "approved" ? SAMPLE_HASH : null,
+        approvedBy: status === "approved" ? "staff_1" : null,
+        approvedAt: status === "approved" ? "2026-12-31T10:15:00.000Z" : null,
+        approvalExpiresAt: null,
+        supersededByDecisionId: null,
+        auditLog: [
+          {
+            at: "2026-12-31T10:10:00.000Z",
+            actorId: "staff_1",
+            actorKind: "human",
+            action: "create",
+            fromStatus: null,
+            toStatus: "draft",
+          },
+        ],
+        createdAt: "2026-12-31T10:10:00.000Z",
+        updatedAt: "2026-12-31T10:15:00.000Z",
+      });
+      expect(parsed.status).toBe(status);
+    }
+
+    // dismiss requires non-empty reason with trimmed length >= 3.
+    expect(OcpDecisionActionInputSchema.safeParse({ action: "dismiss" }).success).toBe(false);
+    expect(OcpDecisionActionInputSchema.safeParse({ action: "dismiss", reason: "" }).success).toBe(false);
+    expect(OcpDecisionActionInputSchema.safeParse({ action: "dismiss", reason: "  no  " }).success).toBe(false);
+    expect(
+      OcpDecisionActionInputSchema.safeParse({ action: "dismiss", reason: "Conflicts with Q1 plan" })
+        .success,
+    ).toBe(true);
+    expect(
+      OcpDecisionActionInputSchema.safeParse({ action: "approve", approvalTtlHours: 72 }).success,
+    ).toBe(true);
+
+    const receipt = OcpExecutionReceiptSchema.parse({
+      id: "rcpt_1",
+      orgId: "org_1",
+      decisionId: "dec_1",
+      actionRevisionHash: SAMPLE_HASH,
+      idempotencyKey: "dec_1:rev_1:simulated",
+      actionType: "experiment_variation",
+      adapterName: "simulated_experiment_adapter",
+      executionMode: "simulated",
+      status: "completed",
+      preflightChecks: [
+        { name: "revision_hash_match", passed: true, detail: "Matches approved hash." },
+      ],
+      resultSummary: "Simulated experiment variation applied.",
+      rollbackSnapshot: { phoneRequired: true },
+      errorMessage: null,
+      executedBy: "staff_1",
+      executedAt: "2026-12-31T10:20:00.000Z",
+      rolledBackAt: null,
+      rollbackReason: null,
+    });
+    expect(receipt.executionMode).toBe("simulated");
+  });
+
+  it("validates Phase 08 experiments, evaluations, learning memory, and simulation metrics", () => {
+    // Barrel exports Phase 08 status enum while preserving blueprint status enum under alias.
+    expect(OcpExperimentStatusSchema.options).toEqual([
+      "draft",
+      "running",
+      "paused",
+      "completed",
+      "invalid_srm",
+      "cancelled",
+    ]);
+    expect(OcpBlueprintExperimentStatusSchema.options).toEqual([
+      "draft",
+      "active",
+      "paused",
+      "completed",
+    ]);
+
+    const expInput = OcpExperimentCreateInputSchema.parse({
+      businessId: "biz_1",
+      environmentId: "env_1",
+      decisionId: "dec_1",
+      name: "Optional Phone Field Test",
+      hypothesis: "Optional phone field lifts demo conversions.",
+      treatmentVariants: ["optional_phone"],
+      allocation: { control: 50, optional_phone: 50 },
+      primaryMetric: "demo_cvr",
+      guardrailMetrics: ["qualified_rate"],
+      baselineMetrics: { demo_cvr: 2.1 },
+    });
+    expect(expInput.controlVariant).toBe("control");
+    expect(expInput.minSamplePerVariant).toBe(100);
+    expect(expInput.minDurationDays).toBe(7);
+    expect(expInput.evaluationWindowDays).toBe(14);
+    expect(expInput.alpha).toBe(0.05);
+
+    const exp = OcpExperimentRecordSchema.parse({
+      ...expInput,
+      id: "exp_1",
+      orgId: "org_1",
+      status: "running",
+      latestStats: {
+        srmChiSquared: 0.42,
+        srmPValue: 0.51,
+        srmPassed: true,
+        msprtLambda: 8.4,
+        alwaysValidPValue: 0.03,
+        controlRatePct: 2.1,
+        treatmentRatePct: 3.4,
+        relativeLiftPct: 61.9,
+        ciLowPct: 5.2,
+        ciHighPct: 118.6,
+        controlExposures: 520,
+        controlConversions: 11,
+        treatmentExposures: 505,
+        treatmentConversions: 17,
+        sampleSufficient: true,
+        durationSufficient: true,
+        guardrailsBreached: [],
+        verdict: "successful",
+      },
+      startedAt: "2026-12-17T00:00:00.000Z",
+      endedAt: null,
+      createdAt: "2026-12-16T00:00:00.000Z",
+      updatedAt: "2026-12-31T00:00:00.000Z",
+    });
+    expect(exp.latestStats?.srmPassed).toBe(true);
+
+    const evaluation = OcpOutcomeEvaluationSchema.parse({
+      id: "eval_1",
+      orgId: "org_1",
+      businessId: "biz_1",
+      decisionId: "dec_1",
+      experimentId: "exp_1",
+      windowDays: 14,
+      methodology: "controlled_experiment",
+      causalStrength: "causal_randomized",
+      verdict: "successful",
+      summary: "Randomized test showed statistically valid lift with no guardrail breach.",
+      beforeMetrics: { demo_cvr: 2.1 },
+      afterMetrics: { demo_cvr: 3.4 },
+      deltas: { demo_cvr: 1.3 },
+      stats: exp.latestStats,
+      confoundNotes: [],
+      delayedOutcomesPending: false,
+      unexpectedNegativeEffects: [],
+      reproducibleInputs: { alpha: 0.05, tau: 0.1 },
+      evaluatedAt: "2026-12-31T10:30:00.000Z",
+    });
+    expect(evaluation.windowDays).toBe(14);
+    expect(
+      OcpOutcomeEvaluationSchema.safeParse({
+        ...evaluation,
+        windowDays: 21,
+      }).success,
+    ).toBe(false);
+
+    const knowledge = OcpBusinessKnowledgeRecordSchema.parse({
+      id: "know_1",
+      orgId: "org_1",
+      businessId: "biz_1",
+      scope: "business",
+      epistemicStatus: "verified_learning",
+      title: "Optional phone field improves mobile demo conversions",
+      summary: "Validated via 14-day controlled experiment with passing SRM.",
+      hypothesis: exp.hypothesis,
+      decisionId: "dec_1",
+      evaluationId: "eval_1",
+      evidenceQuality: "randomized_controlled_high",
+      limitations: ["Tested on UK traffic only."],
+      applicableIndustry: "B2B SaaS",
+      applicableWorkflow: "demo_request_form",
+      supersededByKnowledgeId: null,
+      createdAt: "2026-12-31T10:35:00.000Z",
+      updatedAt: "2026-12-31T10:35:00.000Z",
+    });
+    expect(knowledge.epistemicStatus).toBe("verified_learning");
+
+    const sim = OcpSimulationMetricsSchema.parse({
+      mode: "mock",
+      businessesEvaluated: 12,
+      heldOutCount: 3,
+      checksRun: 48,
+      truePositives: 10,
+      falsePositives: 1,
+      trueNegatives: 35,
+      falseNegatives: 2,
+      precision: 0.909,
+      recall: 0.833,
+      escalationsTriggered: 6,
+      unnecessaryInvestigations: 1,
+      humanReviewItems: 4,
+      adversarialCasesRun: 10,
+      adversarialPassed: 10,
+      securityViolations: 0,
+      totalLatencyMs: 3200,
+      totalModelCalls: 14,
+      totalTokens: 18400,
+      estimatedCostMicroUsd: 42000,
+    });
+    expect(sim.securityViolations).toBe(0);
   });
 });

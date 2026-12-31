@@ -1,7 +1,7 @@
 {
   "name": "@hyperlynx/ocp-host",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Storage- and framework-independent host runtime for HyperLynx OCP: handshake, replay defense, event authority, ingestion, generic metrics, attribution, and publishing dispatch.",
   "exports": {
@@ -44,6 +44,18 @@
     "./investigation": {
       "types": "./dist/signals/investigation.d.ts",
       "default": "./dist/signals/investigation.js"
+    },
+    "./research": {
+      "types": "./dist/research/service.d.ts",
+      "default": "./dist/research/service.js"
+    },
+    "./research/tavily": {
+      "types": "./dist/research/tavily.d.ts",
+      "default": "./dist/research/tavily.js"
+    },
+    "./system2": {
+      "types": "./dist/system2/service.d.ts",
+      "default": "./dist/system2/service.js"
     }
   },
   "files": ["dist", "README.md"],

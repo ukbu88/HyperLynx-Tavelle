@@ -391,7 +391,7 @@ export default function BlogPost() {
     // Request 1: hash-only (NO full blueprint)
     expect(captured[0]?.body.blueprintHash).toBe(blueprint.contentHash);
     expect(captured[0]?.body.blueprint).toBeUndefined();
-    expect(captured[0]?.body.sdkVersion).toBe("0.5.0");
+    expect(captured[0]?.body.sdkVersion).toBe("0.6.0");
     // Request 2: hash + full blueprint with a FRESH nonce
     expect(captured[1]?.body.blueprintHash).toBe(blueprint.contentHash);
     expect(captured[1]?.body.blueprint).toBeDefined();

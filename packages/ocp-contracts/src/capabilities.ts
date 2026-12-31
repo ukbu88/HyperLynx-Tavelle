@@ -34,6 +34,11 @@ export const CapabilityKeySchema = z.enum([
   "intelligence.system1",
   "intelligence.portfolio",
   "intelligence.attention",
+  "research.external",
+  "intelligence.system2",
+  "decisions.governance",
+  "experiments.managed",
+  "learning.memory",
 ]);
 export type CapabilityKey = z.infer<typeof CapabilityKeySchema>;
 
@@ -239,6 +244,61 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     status: "active",
     description:
       "Signal deduplication, grouping, suppression, snoozing, dismissal, digests, and Phase 06 investigation queueing.",
+  },
+  {
+    key: "research.external",
+    plane: "internal",
+    access: "execute",
+    requiredAuth: "Host background worker / org:manage",
+    privacyClass: "public_anonymous",
+    schemaVersion: "2026-06",
+    status: "active",
+    description:
+      "Sanitised, taint-marked external research retrieval (e.g. Tavily) with caching, budget enforcement, and source quality scoring.",
+  },
+  {
+    key: "intelligence.system2",
+    plane: "internal",
+    access: "execute",
+    requiredAuth: "Host background worker / org:manage",
+    privacyClass: "pseudonymous",
+    schemaVersion: "2026-06",
+    status: "active",
+    description:
+      "Deeper provider-independent System 2 investigation reasoning and evidence-grounded recommendation drafting requiring human approval.",
+  },
+  {
+    key: "decisions.governance",
+    plane: "control",
+    access: "execute",
+    requiredAuth: "Staff session + RBAC + revision-bound human approval",
+    privacyClass: "internal_ops",
+    schemaVersion: "2026-06",
+    status: "active",
+    description:
+      "Revision-bound human approval governance, audit trail, rollback policies, preflight checks, and idempotent execution receipts.",
+  },
+  {
+    key: "experiments.managed",
+    plane: "internal",
+    access: "execute",
+    requiredAuth: "Staff session + RBAC",
+    privacyClass: "pseudonymous",
+    schemaVersion: "2026-06",
+    status: "active",
+    description:
+      "Controlled experiment lifecycle, SRM validation, sequential always-valid statistics, guardrails, and outcome evaluation.",
+  },
+  {
+    key: "learning.memory",
+    plane: "internal",
+    access: "read",
+    requiredAuth: "Staff session + tenant allowlist",
+    privacyClass: "internal_ops",
+    schemaVersion: "2026-06",
+    status: "active",
+    description:
+      "Tenant-isolated institutional learning memory separating verified learnings, tentative learnings, failed assumptions, and anonymised portfolio patterns.",
   },
 ] as const;
 

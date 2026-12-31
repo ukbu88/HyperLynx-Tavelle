@@ -2,10 +2,22 @@ import type {
   DeploymentEnv,
   EnvironmentKind,
   HyperlynxPackageManifest,
+  OcpCausalStrength,
+  OcpDecisionStatus,
+  OcpEvaluationMethodology,
+  OcpEvaluationVerdict,
   OcpEventAuthority,
+  OcpExecutionMode,
+  OcpExperimentStatus,
+  OcpGovernedActionType,
   OcpInvestigationStatus,
+  OcpKnowledgeEpistemicStatus,
+  OcpKnowledgeScope,
   OcpMonitoringCadence,
   OcpMonitoringJobStatus,
+  OcpProviderMode,
+  OcpResearchSourceItem,
+  OcpResearchTopic,
   OcpSignalCategory,
   OcpSignalDirection,
   OcpSignalLifecycleStatus,
@@ -14,6 +26,8 @@ import type {
   OcpSystem1Assessment,
   OcpSystem1Classification,
   OcpSystem1Input,
+  OcpSystem2OutcomeKind,
+  OcpSystem2Result,
   PlatformKind,
 } from "@hyperlynx/ocp-contracts";
 
@@ -703,6 +717,95 @@ export interface OcpStorageAdapter {
     orgId: string,
     opts?: { sinceDay?: string; businessId?: string },
   ): Promise<OcpInferenceUsageDailyRecord[]>;
+
+  // Phase 06: Research cache & tenant-scoped research records
+  getResearchCache(queryHash: string, now: Date): Promise<OcpResearchCacheRecord | null>;
+  setResearchCache(record: OcpResearchCacheRecord): Promise<void>;
+  insertResearchRecord(record: OcpResearchStorageRecord): Promise<void>;
+  listResearchRecords(
+    orgId: string,
+    opts?: { investigationId?: string; limit?: number },
+  ): Promise<OcpResearchStorageRecord[]>;
+
+  // Phase 06: System 2 runs
+  getSystem2RunByInputHash(
+    orgId: string,
+    inputHash: string,
+  ): Promise<OcpSystem2RunStorageRecord | null>;
+  insertSystem2Run(record: OcpSystem2RunStorageRecord): Promise<void>;
+  listSystem2Runs(
+    orgId: string,
+    opts?: { investigationId?: string; limit?: number },
+  ): Promise<OcpSystem2RunStorageRecord[]>;
+
+  // Phase 07: Decisions & execution receipts
+  getDecisionById(orgId: string, id: string): Promise<OcpDecisionStorageRecord | null>;
+  listDecisions(
+    orgId: string,
+    opts?: { businessId?: string; status?: OcpDecisionStatus; limit?: number },
+  ): Promise<OcpDecisionStorageRecord[]>;
+  upsertDecision(record: OcpDecisionStorageRecord): Promise<void>;
+  getDecisionExecutionByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<OcpDecisionExecutionStorageRecord | null>;
+  getDecisionExecutionById(
+    orgId: string,
+    id: string,
+  ): Promise<OcpDecisionExecutionStorageRecord | null>;
+  listDecisionExecutions(
+    orgId: string,
+    opts?: { decisionId?: string; limit?: number },
+  ): Promise<OcpDecisionExecutionStorageRecord[]>;
+  insertDecisionExecution(record: OcpDecisionExecutionStorageRecord): Promise<void>;
+  updateDecisionExecution(
+    id: string,
+    patch: Partial<OcpDecisionExecutionStorageRecord>,
+  ): Promise<void>;
+
+  // Phase 08: Experiments & exposures
+  getExperimentById(orgId: string, id: string): Promise<OcpExperimentStorageRecord | null>;
+  listExperiments(
+    orgId: string,
+    opts?: { businessId?: string; status?: OcpExperimentStatus; limit?: number },
+  ): Promise<OcpExperimentStorageRecord[]>;
+  upsertExperiment(record: OcpExperimentStorageRecord): Promise<void>;
+  upsertExperimentExposure(record: OcpExperimentExposureStorageRecord): Promise<void>;
+  listExperimentExposures(
+    orgId: string,
+    experimentId: string,
+  ): Promise<OcpExperimentExposureStorageRecord[]>;
+
+  // Phase 08: Outcome evaluations
+  insertOutcomeEvaluation(record: OcpOutcomeEvaluationStorageRecord): Promise<void>;
+  listOutcomeEvaluations(
+    orgId: string,
+    opts?: { decisionId?: string; businessId?: string; limit?: number },
+  ): Promise<OcpOutcomeEvaluationStorageRecord[]>;
+
+  // Phase 08: Business knowledge memory
+  getBusinessKnowledgeById(
+    orgId: string,
+    id: string,
+  ): Promise<OcpBusinessKnowledgeStorageRecord | null>;
+  listBusinessKnowledge(
+    orgId: string,
+    opts?: {
+      businessId?: string;
+      scope?: OcpKnowledgeScope;
+      includePortfolioAnonymized?: boolean;
+      epistemicStatus?: OcpKnowledgeEpistemicStatus;
+      limit?: number;
+    },
+  ): Promise<OcpBusinessKnowledgeStorageRecord[]>;
+  upsertBusinessKnowledge(record: OcpBusinessKnowledgeStorageRecord): Promise<void>;
+
+  // Phase 06: Non-secret provider configs
+  getProviderConfig(
+    orgId: string,
+    provider: string,
+  ): Promise<OcpProviderConfigStorageRecord | null>;
+  listProviderConfigs(orgId: string): Promise<OcpProviderConfigStorageRecord[]>;
+  upsertProviderConfig(record: OcpProviderConfigStorageRecord): Promise<void>;
 }
 
 /* ——— Phase 05 Storage Records & System 1 Provider ——— */
@@ -902,11 +1005,258 @@ export interface OcpSystem1Provider {
   assess(input: OcpSystem1Input): Promise<OcpSystem1ProviderResult>;
 }
 
+/* ——— Phase 06/07/08 Storage Records & Provider References ——— */
+
+export interface OcpResearchCacheRecord {
+  queryHash: string;
+  sanitizedQuery: string;
+  topic: OcpResearchTopic;
+  sourcesJson: string;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface OcpResearchStorageRecord {
+  id: string;
+  orgId: string;
+  businessId: string | null;
+  investigationId: string | null;
+  provider: string;
+  queryHash: string;
+  sanitizedQuery: string;
+  topic: OcpResearchTopic;
+  searchDepth: "basic" | "advanced";
+  sourcesJson: string;
+  cacheHit: boolean;
+  latencyMs: number;
+  estimatedCostMicroUsd: number;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface OcpSystem2RunStorageRecord {
+  id: string;
+  orgId: string;
+  investigationId: string;
+  provider: string;
+  model: string;
+  inputHash: string;
+  outcomeKind: OcpSystem2OutcomeKind;
+  resultJson: string;
+  researchUsed: boolean;
+  researchRecordIdsJson: string;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCostMicroUsd: number;
+  latencyMs: number;
+  cached: boolean;
+  createdAt: Date;
+}
+
+export interface OcpDecisionStorageRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string | null;
+  investigationId: string | null;
+  system2RunId: string | null;
+  title: string;
+  summary: string;
+  status: OcpDecisionStatus;
+  actionType: OcpGovernedActionType;
+  targetId: string | null;
+  proposedPayloadJson: string;
+  executionScope: string;
+  actionRevisionHash: string;
+  approvedRevisionHash: string | null;
+  approvedBy: string | null;
+  approvedAt: Date | null;
+  approvalExpiresAt: Date | null;
+  requiredPermissionsJson: string;
+  evidenceCitationsJson: string;
+  hypothesis: string;
+  expectedBenefit: string;
+  uncertainty: string;
+  potentialDrawbacksJson: string;
+  baselineMetricsJson: string;
+  successMetricsJson: string;
+  guardrailMetricsJson: string;
+  rollbackPolicyJson: string;
+  scheduledFor: Date | null;
+  supersededByDecisionId: string | null;
+  auditLogJson: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpDecisionExecutionStorageRecord {
+  id: string;
+  orgId: string;
+  decisionId: string;
+  actionRevisionHash: string;
+  idempotencyKey: string;
+  actionType: OcpGovernedActionType;
+  adapterName: string;
+  executionMode: OcpExecutionMode;
+  status: "completed" | "failed" | "rolled_back";
+  preflightChecksJson: string;
+  resultSummary: string;
+  rollbackSnapshotJson: string | null;
+  errorMessage: string | null;
+  executedBy: string;
+  executedAt: Date;
+  rolledBackAt: Date | null;
+  rollbackReason: string | null;
+}
+
+export interface OcpExperimentStorageRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string | null;
+  decisionId: string | null;
+  name: string;
+  hypothesis: string;
+  status: OcpExperimentStatus;
+  controlVariant: string;
+  treatmentVariantsJson: string;
+  allocationJson: string;
+  primaryMetric: string;
+  guardrailMetricsJson: string;
+  minSamplePerVariant: number;
+  minDurationDays: number;
+  evaluationWindowDays: number;
+  alpha: number;
+  baselineMetricsJson: string;
+  latestStatsJson: string | null;
+  startedAt: Date | null;
+  endedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpExperimentExposureStorageRecord {
+  id: string;
+  orgId: string;
+  experimentId: string;
+  sessionKey: string;
+  variant: string;
+  converted: boolean;
+  exposedAt: Date;
+  convertedAt: Date | null;
+}
+
+export interface OcpOutcomeEvaluationStorageRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  decisionId: string;
+  experimentId: string | null;
+  windowDays: number;
+  methodology: OcpEvaluationMethodology;
+  causalStrength: OcpCausalStrength;
+  verdict: OcpEvaluationVerdict;
+  summary: string;
+  beforeMetricsJson: string;
+  afterMetricsJson: string;
+  deltasJson: string;
+  statsJson: string | null;
+  confoundNotesJson: string;
+  delayedOutcomesPending: boolean;
+  unexpectedNegativeEffectsJson: string;
+  reproducibleInputsJson: string;
+  evaluatedAt: Date;
+}
+
+export interface OcpBusinessKnowledgeStorageRecord {
+  id: string;
+  orgId: string;
+  businessId: string | null;
+  scope: OcpKnowledgeScope;
+  epistemicStatus: OcpKnowledgeEpistemicStatus;
+  title: string;
+  summary: string;
+  hypothesis: string | null;
+  decisionId: string | null;
+  evaluationId: string | null;
+  evidenceQuality: string;
+  limitationsJson: string;
+  applicableIndustry: string | null;
+  applicableWorkflow: string | null;
+  supersededByKnowledgeId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpProviderConfigStorageRecord {
+  id: string;
+  orgId: string;
+  provider: "jev" | "gemini" | "tavily";
+  mode: OcpProviderMode;
+  model: string | null;
+  dailyCallLimit: number;
+  dailyTokenLimit: number;
+  dailyCostMicroUsdLimit: number;
+  timeoutMs: number;
+  cacheTtlMinutes: number;
+  updatedBy: string | null;
+  updatedAt: Date;
+}
+
+export interface OcpResearchSearchRequest {
+  query: string;
+  topic?: OcpResearchTopic;
+  searchDepth?: "basic" | "advanced";
+  maxResults?: number;
+}
+
+export interface OcpResearchProviderResult {
+  sources: OcpResearchSourceItem[];
+  latencyMs: number;
+  estimatedCostMicroUsd: number;
+}
+
+export interface OcpResearchProviderRef {
+  readonly name: string;
+  search(req: OcpResearchSearchRequest): Promise<OcpResearchProviderResult>;
+}
+
+export interface OcpSystem2PromptInput {
+  orgId: string;
+  investigationId: string;
+  investigation: Record<string, unknown>;
+  businessContext: Record<string, unknown> | null;
+  blueprintSummary: Record<string, unknown> | null;
+  portfolioContext?: Record<string, unknown> | null;
+  knowledgeEntries?: readonly Record<string, unknown>[];
+  researchSources?: readonly OcpResearchSourceItem[];
+  researchRecordIds?: readonly string[];
+  dataLimitations: readonly string[];
+}
+
+export interface OcpSystem2ProviderResult {
+  result: OcpSystem2Result;
+  tokensIn: number;
+  tokensOut: number;
+  estimatedCostMicroUsd: number;
+  latencyMs: number;
+}
+
+export interface OcpSystem2ProviderRef {
+  readonly name: string;
+  readonly model: string;
+  analyze(input: OcpSystem2PromptInput): Promise<OcpSystem2ProviderResult>;
+}
+
 export interface OcpHostDeps {
   storage: OcpStorageAdapter;
   secrets: OcpSecretManager;
   outcomes?: OcpCommercialOutcomesAdapter;
   system1?: OcpSystem1Provider;
+  research?: OcpResearchProviderRef;
+  system2?: OcpSystem2ProviderRef;
+  /** Defaults to false: live external mutation execution is disabled unless explicitly enabled. */
+  liveExecutionAllowed?: boolean;
   clock?: OcpClock;
   ids?: OcpIdGenerator;
   background?: OcpBackgroundScheduler;
