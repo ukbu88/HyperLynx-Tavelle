@@ -78,4 +78,6 @@ export {
   ocpDailyAiAgentMetrics,
   ocpDailyCustomEvents,
   ocpDeployments,
+  ocpHandshakeReplays,
+  ocpDailyIntentMetrics,
 } from "./ocp.js";

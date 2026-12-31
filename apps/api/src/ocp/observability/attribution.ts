@@ -1,5 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
+  ocpDeployments,
   ocpEnvironments,
   ocpLeadAttributions,
   ocpSessions,
@@ -30,11 +31,35 @@ function sanitizeEventId(raw: string): string {
   return `lead_${cleaned || newId().slice(0, 20)}`.slice(0, 64);
 }
 
+function parseExperiments(raw: string | null | undefined): Record<string, string> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, string> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (count >= 8) break;
+      if (typeof k === "string" && typeof v === "string" && k.trim() && v.trim()) {
+        out[k.trim().slice(0, 40)] = v.trim().slice(0, 40);
+        count += 1;
+      }
+    }
+    return count > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Records an explicit, non-fingerprinted attribution link between an inbound
- * website lead/booking and the pseudonymous OCP session + touched content slugs.
- * Also emits a server-confirmed `conversion_confirmed` event so confirmed leads
- * are never conflated with client-side button clicks.
+ * website lead/booking and the pseudonymous OCP session, experiments, release
+ * version, and touched content slugs.
+ * Also emits an authoritative `host_confirmed` `conversion_confirmed` event so
+ * confirmed leads are strictly separated from untrusted browser clicks.
+ *
+ * Honest-null policy: missing entryPath / conversionPath remain `null` and are
+ * never defaulted to vertical-specific paths such as `/book`.
  */
 export async function recordLeadAttribution(
   db: TavelleDb,
@@ -94,7 +119,7 @@ export async function recordLeadAttribution(
       .get();
   }
 
-  // If the session exists in OCP, fill in any missing entry/referrer/UTM fields from it.
+  // If the session exists in OCP, fill in any missing entry/referrer/UTM/experiment fields from it.
   let sessionRow: typeof ocpSessions.$inferSelect | undefined;
   if (envRow && attr?.sessionId) {
     sessionRow = await db
@@ -128,7 +153,10 @@ export async function recordLeadAttribution(
 
   const acq = classifyAcquisition({
     referrer: rawRefForClassify,
-    utm: utmSource || utmMedium || utmCampaign ? { source: utmSource, medium: utmMedium, campaign: utmCampaign } : null,
+    utm:
+      utmSource || utmMedium || utmCampaign
+        ? { source: utmSource, medium: utmMedium, campaign: utmCampaign }
+        : null,
   });
 
   const entryPath = attr?.entryPath
@@ -138,7 +166,46 @@ export async function recordLeadAttribution(
     ? sanitizeEventPath(attr.conversionPath)
     : input.landingPage
       ? sanitizeEventPath(input.landingPage)
-      : "/book";
+      : null;
+
+  const experiments =
+    attr?.experiments && Object.keys(attr.experiments).length > 0
+      ? attr.experiments
+      : parseExperiments(sessionRow?.experimentsJson);
+  const experimentsJson = experiments ? JSON.stringify(experiments) : null;
+
+  const appVersion =
+    attr?.appVersion ?? sessionRow?.appVersion ?? envRow?.appVersion ?? null;
+
+  let deploymentId: string | null = attr?.deploymentId ?? null;
+  if (!deploymentId && envRow) {
+    if (appVersion) {
+      const matchedDeploy = await db
+        .select({ id: ocpDeployments.id })
+        .from(ocpDeployments)
+        .where(
+          and(
+            eq(ocpDeployments.environmentId, envRow.id),
+            eq(ocpDeployments.appVersion, appVersion),
+          ),
+        )
+        .orderBy(desc(ocpDeployments.deployedAt))
+        .limit(1)
+        .get();
+      deploymentId = matchedDeploy?.id ?? null;
+    }
+    if (!deploymentId) {
+      const latestDeploy = await db
+        .select({ id: ocpDeployments.id })
+        .from(ocpDeployments)
+        .where(eq(ocpDeployments.environmentId, envRow.id))
+        .orderBy(desc(ocpDeployments.deployedAt))
+        .limit(1)
+        .get();
+      deploymentId = latestDeploy?.id ?? null;
+    }
+  }
+
   const touchedSlugs = (attr?.touchedContentSlugs ?? [])
     .map((s) => s.trim())
     .filter(Boolean)
@@ -162,18 +229,26 @@ export async function recordLeadAttribution(
     utmSource: utmSource ?? null,
     utmMedium: utmMedium ?? null,
     utmCampaign: utmCampaign ?? null,
+    experimentsJson,
+    appVersion,
+    deploymentId,
     touchedContentSlugsJson: JSON.stringify(touchedSlugs),
     submittedAt,
     createdAt: now,
     updatedAt: now,
   });
 
-  // Mark matching session converted and record server-confirmed conversion metric.
+  // Mark matching session converted and record authoritative host-confirmed conversion event.
   if (envRow) {
-    if (sessionRow && !sessionRow.converted) {
+    if (sessionRow) {
       await db
         .update(ocpSessions)
-        .set({ converted: true, lastSeenAt: now })
+        .set({
+          converted: true,
+          experimentsJson: sessionRow.experimentsJson ?? experimentsJson,
+          appVersion: sessionRow.appVersion ?? appVersion,
+          lastSeenAt: now,
+        })
         .where(eq(ocpSessions.id, sessionRow.id));
     }
 
@@ -189,24 +264,35 @@ export async function recordLeadAttribution(
         ? attr.sessionId
         : `srv_${input.clientId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
 
-    await ingestOcpEventBatch(db, envRow, {
-      schemaVersion: OCP_EVENT_SCHEMA_VERSION,
-      sessionId: safeSessionId,
-      deviceCategory: (sessionRow?.deviceCategory as "mobile" | "tablet" | "desktop" | "unknown") ?? "unknown",
-      browserFamily: sessionRow?.browserFamily ?? undefined,
-      viewportBucket: (sessionRow?.viewportBucket as "xs" | "sm" | "md" | "lg" | "xl") ?? "md",
-      sentAt: now.toISOString(),
-      events: [
-        {
-          eventId: sanitizeEventId(input.externalReference ?? input.clientId),
-          occurredAt: submittedAt.toISOString(),
-          type: "conversion_confirmed",
-          path: conversionPath,
-          kind: conversionKind,
-          reference: input.externalReference ?? null,
-        },
-      ],
-    });
+    await ingestOcpEventBatch(
+      db,
+      envRow,
+      {
+        schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+        sessionId: safeSessionId,
+        siteVersion: appVersion ?? undefined,
+        deviceCategory:
+          (sessionRow?.deviceCategory as "mobile" | "tablet" | "desktop" | "unknown") ?? "unknown",
+        browserFamily: sessionRow?.browserFamily ?? undefined,
+        viewportBucket: (sessionRow?.viewportBucket as "xs" | "sm" | "md" | "lg" | "xl") ?? "md",
+        experiments: experiments ?? undefined,
+        authority: "host_confirmed",
+        sentAt: now.toISOString(),
+        events: [
+          {
+            eventId: sanitizeEventId(input.externalReference ?? input.clientId),
+            occurredAt: submittedAt.toISOString(),
+            type: "conversion_confirmed",
+            path: conversionPath ?? entryPath ?? "/_unattributed",
+            kind: conversionKind,
+            reference: input.externalReference ?? null,
+            authority: "host_confirmed",
+          },
+        ],
+      },
+      null,
+      { authority: "host_confirmed" },
+    );
   }
 
   return { recorded: true, id };

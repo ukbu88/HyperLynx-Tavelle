@@ -4,6 +4,7 @@ import {
   contentItems,
   ocpDailyAiAgentMetrics,
   ocpDailyCustomEvents,
+  ocpDailyIntentMetrics,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
   ocpDeployments,
@@ -69,6 +70,21 @@ function parseJsonArray(raw: string | null | undefined): string[] {
   }
 }
 
+function parseJsonRecord(raw: string | null | undefined): Record<string, string> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 function extractSlugFromPath(path: string): string | null {
   for (const prefix of ["/work/", "/knowledge/", "/blog/"]) {
     if (path.startsWith(prefix)) {
@@ -131,7 +147,7 @@ export async function getObservabilityOverview(
   const sinceDay = startDayIso(filters.days, now);
   const sinceDate = startDateMs(filters.days, now);
 
-  const [envRows, metricRows, sessionRows, attrRows] = await Promise.all([
+  const [envRows, metricRows, sessionRows, attrRows, intentRows] = await Promise.all([
     db
       .select()
       .from(ocpEnvironments)
@@ -169,6 +185,17 @@ export async function getObservabilityOverview(
           eq(ocpLeadAttributions.orgId, scope.orgId),
           eq(ocpLeadAttributions.businessId, scope.businessId),
           gte(ocpLeadAttributions.submittedAt, sinceDate),
+        ),
+      )
+      .all(),
+    db
+      .select()
+      .from(ocpDailyIntentMetrics)
+      .where(
+        and(
+          eq(ocpDailyIntentMetrics.orgId, scope.orgId),
+          eq(ocpDailyIntentMetrics.businessId, scope.businessId),
+          gte(ocpDailyIntentMetrics.day, sinceDay),
         ),
       )
       .all(),
@@ -317,6 +344,23 @@ export async function getObservabilityOverview(
   const conversionRatePct =
     totalSessions > 0 ? Math.round((totalConfirmed / totalSessions) * 1000) / 10 : null;
 
+  const intentCategoryMap = new Map<string, number>();
+  const intentDetailMap = new Map<string, { category: string; intent: string; count: number }>();
+  for (const row of intentRows) {
+    if (filters.environmentId && row.environmentId !== filters.environmentId) continue;
+    if (filters.device && filters.device !== "all" && row.deviceCategory !== filters.device) continue;
+    if (filters.path && row.path !== sanitizeEventPath(filters.path)) continue;
+    intentCategoryMap.set(row.intentCategory, (intentCategoryMap.get(row.intentCategory) ?? 0) + row.count);
+    const key = `${row.intentCategory}:${row.intentName}`;
+    const entry = intentDetailMap.get(key) ?? {
+      category: row.intentCategory,
+      intent: row.intentName,
+      count: 0,
+    };
+    entry.count += row.count;
+    intentDetailMap.set(key, entry);
+  }
+
   return {
     rangeDays: filters.days,
     environments: envRows.map((e) => ({
@@ -350,6 +394,10 @@ export async function getObservabilityOverview(
       estimatedVisits: totalSessions > 0 ? totalSessions : pageviews,
       conversionRatePct,
     },
+    intentsByCategory: [...intentCategoryMap.entries()]
+      .map(([category, count]) => ({ category, count }))
+      .sort((a, b) => b.count - a.count),
+    topIntents: [...intentDetailMap.values()].sort((a, b) => b.count - a.count).slice(0, 20),
     channels: [...channelMap.values()].filter((c) => c.sessions > 0 || c.pageviews > 0 || c.conversions > 0),
     campaigns: [...campaignMap.values()].sort((a, b) => b.sessions - a.sessions).slice(0, 15),
     devices: [...deviceMap.values()]
@@ -925,6 +973,10 @@ export async function getAttributionSummary(
   const byChannelMap = new Map<string, { channel: string; leads: number; wonDeals: number; revenueCents: number }>();
   const byEntryPathMap = new Map<string, { path: string; leads: number; wonDeals: number }>();
   const bySlugMap = new Map<string, { slug: string; leads: number; wonDeals: number }>();
+  const byExperimentMap = new Map<
+    string,
+    { experiment: string; variant: string; leads: number; wonDeals: number; revenueCents: number }
+  >();
 
   const recentAttributions = attrs.slice(0, 25).map((a) => {
     const opp = a.opportunityId ? oppById.get(a.opportunityId) : undefined;
@@ -944,6 +996,9 @@ export async function getAttributionSummary(
       entryPath: a.entryPath,
       conversionPath: a.conversionPath,
       utmCampaign: a.utmCampaign,
+      experiments: parseJsonRecord(a.experimentsJson),
+      appVersion: a.appVersion ?? null,
+      deploymentId: a.deploymentId ?? null,
       touchedContentSlugs: parseJsonArray(a.touchedContentSlugsJson),
       opportunityStatus: opp?.status ?? null,
       submittedAt: a.submittedAt.toISOString(),
@@ -1002,6 +1057,26 @@ export async function getAttributionSummary(
       if (isWon) sl.wonDeals += 1;
       bySlugMap.set(slug, sl);
     }
+
+    const expRecord = parseJsonRecord(a.experimentsJson);
+    if (expRecord) {
+      for (const [experiment, variant] of Object.entries(expRecord)) {
+        const key = `${experiment}=${variant}`;
+        const ex = byExperimentMap.get(key) ?? {
+          experiment,
+          variant,
+          leads: 0,
+          wonDeals: 0,
+          revenueCents: 0,
+        };
+        ex.leads += 1;
+        if (isWon) {
+          ex.wonDeals += 1;
+          ex.revenueCents += rev;
+        }
+        byExperimentMap.set(key, ex);
+      }
+    }
   }
 
   responseMinutesList.sort((a, b) => a - b);
@@ -1032,6 +1107,16 @@ export async function getAttributionSummary(
       .sort((a, b) => b.leads - a.leads),
     byEntryPath: [...byEntryPathMap.values()].sort((a, b) => b.leads - a.leads).slice(0, 12),
     byContentSlug: [...bySlugMap.values()].sort((a, b) => b.leads - a.leads).slice(0, 12),
+    byExperiment: [...byExperimentMap.values()]
+      .map((ex) => ({
+        experiment: ex.experiment,
+        variant: ex.variant,
+        leads: ex.leads,
+        wonDeals: ex.wonDeals,
+        attributedRevenueCents: opts.canSeeFinance ? ex.revenueCents : null,
+      }))
+      .sort((a, b) => b.leads - a.leads)
+      .slice(0, 20),
     recentAttributions,
   };
 }

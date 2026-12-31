@@ -71,6 +71,8 @@ export function sanitizeOcpAttribution(raw: unknown): OcpAttributionSnapshot | u
   const entryPath = asOptionalString(obj.entryPath, 200);
   const conversionPath = asOptionalString(obj.conversionPath, 200);
   const referrerHost = asOptionalString(obj.referrerHost, 120);
+  const appVersion = asOptionalString(obj.appVersion, 40);
+  const deploymentId = asOptionalString(obj.deploymentId, 120);
 
   return {
     ...(websiteKey ? { websiteKey } : {}),
@@ -80,6 +82,8 @@ export function sanitizeOcpAttribution(raw: unknown): OcpAttributionSnapshot | u
     ...(referrerHost ? { referrerHost } : {}),
     ...(utm ? { utm } : {}),
     ...(experiments ? { experiments } : {}),
+    ...(appVersion ? { appVersion } : {}),
+    ...(deploymentId ? { deploymentId } : {}),
     touchedContentSlugs,
   };
 }

@@ -1,0 +1,24 @@
+{
+  "manifestVersion": "1",
+  "appId": "synthetic-saas",
+  "name": "Synthetic SaaS",
+  "platform": "ocp",
+  "kind": "web_app",
+  "appVersion": "3.1.0",
+  "protocolVersion": "2026-03",
+  "sdk": {
+    "name": "@hyperlynx/ocp-web",
+    "version": "0.3.0"
+  },
+  "capabilities": [
+    "observability.traffic",
+    "observability.events",
+    "publishing.content"
+  ],
+  "intents": [
+    { "id": "schedule_tour", "category": "booking_intent", "label": "Schedule a tour" }
+  ],
+  "extensions": {
+    "blueprintReady": true
+  }
+}

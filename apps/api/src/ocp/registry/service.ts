@@ -1,13 +1,15 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, lt } from "drizzle-orm";
 import {
   businesses,
   ocpDailyAiAgentMetrics,
   ocpDailyCustomEvents,
+  ocpDailyIntentMetrics,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
   ocpDeployments,
   ocpEnvironments,
   ocpEventsRaw,
+  ocpHandshakeReplays,
   ocpHeatmapBuckets,
   ocpPackages,
   ocpSessions,
@@ -16,8 +18,13 @@ import {
 } from "@tavelle/db";
 import {
   HYPERLYNX_CAPABILITIES,
+  OCP_CONTRACTS_PACKAGE_VERSION,
   OCP_PROTOCOL_VERSION,
+  OCP_SUPPORTED_PROTOCOL_VERSIONS,
   OcpEnvironmentSchema,
+  SUPPORTED_CAPABILITY_KEYS,
+  isSupportedProtocolVersion,
+  negotiateCapabilities,
   type CapabilityKey,
   type HyperlynxPackageManifest,
   type OcpArchitectureGraph,
@@ -27,6 +34,7 @@ import {
   type OcpHandshakeInput,
   type OcpHandshakeResponse,
   type OcpPrivacyConfig,
+  type OcpProtocolErrorCode,
   type OcpRegistrySnapshot,
 } from "@hyperlynx/ocp-contracts";
 import type { Env } from "../../env.js";
@@ -55,10 +63,10 @@ const BUILTIN_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-contracts",
     platform: "ocp",
-    version: "0.2.0",
+    version: OCP_CONTRACTS_PACKAGE_VERSION,
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, app manifests, handshake, and observability event schemas.",
+      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, versioning, intents, app manifests, handshake, publishing, and observability event schemas.",
     capabilities: [
       "observability.traffic",
       "observability.engagement",
@@ -66,21 +74,22 @@ const BUILTIN_PACKAGES: readonly HyperlynxPackageManifest[] = [
       "observability.health",
       "observability.ai_agents",
       "observability.events",
+      "publishing.content",
       "publishing.repair_cases",
       "publishing.articles",
       "leads.inbound",
       "attribution.outcomes",
     ],
     compatibility: { zod: "^4.1.12", protocol: OCP_PROTOCOL_VERSION },
-    docsPath: "docs/OCP_HANDSHAKE_AND_INTEGRATION.md",
+    docsPath: "docs/ocp/CONTRACTS_AND_VERSIONING.md",
   },
   {
     name: "@hyperlynx/ocp-web",
     platform: "ocp",
-    version: "0.2.0",
+    version: "0.3.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Lightweight, cookieless, framework-agnostic browser observability SDK, attribution sanitizer, Next.js proxy helper, and Node HMAC handshake client.",
+      "Zero-dependency, cookieless, framework-agnostic browser observability SDK, attribution sanitizer, Next.js proxy helper, and Node HMAC handshake client.",
     capabilities: [
       "observability.traffic",
       "observability.engagement",
@@ -500,6 +509,7 @@ export async function purgeEnvironmentData(
       db.delete(ocpHeatmapBuckets).where(eq(ocpHeatmapBuckets.environmentId, existing.id)),
       db.delete(ocpDailyAiAgentMetrics).where(eq(ocpDailyAiAgentMetrics.environmentId, existing.id)),
       db.delete(ocpDailyCustomEvents).where(eq(ocpDailyCustomEvents.environmentId, existing.id)),
+      db.delete(ocpDailyIntentMetrics).where(eq(ocpDailyIntentMetrics.environmentId, existing.id)),
     ]);
     await db
       .update(ocpEnvironments)
@@ -520,10 +530,36 @@ export async function purgeEnvironmentData(
   return { ok: true, environment: serializeEnvironment(updated!), deletedScope: opts.scope };
 }
 
+const HANDSHAKE_MAX_SKEW_MS = 5 * 60 * 1000;
+const HANDSHAKE_REPLAY_TTL_MS = 10 * 60 * 1000;
+const NONCE_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+
+/**
+ * Deletes expired handshake replay records after the signature skew window passes.
+ */
+export async function pruneExpiredHandshakeReplays(
+  db: TavelleDb,
+  now: Date = new Date(),
+): Promise<number> {
+  const removed = await db
+    .delete(ocpHandshakeReplays)
+    .where(lt(ocpHandshakeReplays.expiresAt, now))
+    .returning({ replayKey: ocpHandshakeReplays.replayKey })
+    .all();
+  return removed.length;
+}
+
 /**
  * Authenticates an inbound control-plane handshake using Bearer token + HMAC-SHA256
  * against either a per-environment `ocp_hs_*` secret OR an active `website_connections`
- * secret (never using a public ingest key). Also records release markers in `ocp_deployments`.
+ * secret (never using a public ingest key).
+ *
+ * Security invariants (HLX-SEC-011):
+ * - Enforces supported protocol version negotiation.
+ * - Rejects stale/future-dated timestamps (> 5m skew).
+ * - Atomically blocks replayed signatures (and optional nonces) before mutating state.
+ * - Enforces environment-scoped `ocp_hs_*` credentials against `appId` + `environment`.
+ * - Keeps freshly signed retries idempotent for deployment timeline records.
  */
 export async function processOcpHandshake(
   env: Env,
@@ -533,8 +569,36 @@ export async function processOcpHandshake(
   payload: OcpHandshakeInput,
 ): Promise<
   | { ok: true; response: OcpHandshakeResponse }
-  | { ok: false; status: 400 | 401; error: string }
+  | {
+      ok: false;
+      status: 400 | 401 | 403 | 409;
+      code: OcpProtocolErrorCode;
+      error: string;
+      supportedProtocolVersions?: string[];
+    }
 > {
+  // 1. Protocol version negotiation.
+  const headerProtocol = headers.get("x-tavelle-protocol-version")?.trim();
+  if (headerProtocol && headerProtocol !== payload.protocolVersion) {
+    return {
+      ok: false,
+      status: 400,
+      code: "unsupported_protocol_version",
+      error: `Protocol version header "${headerProtocol}" does not match payload "${payload.protocolVersion}".`,
+      supportedProtocolVersions: [...OCP_SUPPORTED_PROTOCOL_VERSIONS],
+    };
+  }
+  if (!isSupportedProtocolVersion(payload.protocolVersion)) {
+    return {
+      ok: false,
+      status: 400,
+      code: "unsupported_protocol_version",
+      error: `Unsupported OCP protocol version "${payload.protocolVersion}".`,
+      supportedProtocolVersions: [...OCP_SUPPORTED_PROTOCOL_VERSIONS],
+    };
+  }
+
+  // 2. Auth headers and timestamp skew validation.
   const authHeader = headers.get("authorization") ?? "";
   const match = /^Bearer\s+(.+)$/i.exec(authHeader);
   const bearerToken = match?.[1]?.trim() ?? "";
@@ -542,7 +606,36 @@ export async function processOcpHandshake(
   const signature = headers.get("x-tavelle-signature")?.trim() ?? "";
 
   if (!bearerToken || !timestamp || !signature) {
-    return { ok: false, status: 401, error: "Missing handshake authentication headers." };
+    return {
+      ok: false,
+      status: 401,
+      code: "handshake_auth_missing",
+      error: "Missing handshake authentication headers.",
+    };
+  }
+
+  const parsedTsMs = Date.parse(timestamp);
+  const now = new Date();
+  if (Number.isNaN(parsedTsMs) || Math.abs(now.getTime() - parsedTsMs) > HANDSHAKE_MAX_SKEW_MS) {
+    return {
+      ok: false,
+      status: 401,
+      code: "handshake_timestamp_expired",
+      error: "Handshake timestamp is invalid or outside the 5-minute replay window.",
+    };
+  }
+
+  // 3. Optional nonce header must match signed body nonce.
+  const headerNonce = headers.get("x-tavelle-nonce")?.trim();
+  if (headerNonce) {
+    if (!NONCE_PATTERN.test(headerNonce) || payload.nonce !== headerNonce) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_body",
+        error: "x-tavelle-nonce header must match a valid signed body nonce.",
+      };
+    }
   }
 
   const keyMaterial = connectorEncryptionKey(env);
@@ -553,7 +646,7 @@ export async function processOcpHandshake(
     envRow?: typeof ocpEnvironments.$inferSelect;
   } | null = null;
 
-  // 1. Try per-environment OCP handshake secret (`ocp_hs_*`).
+  // 4a. Try per-environment OCP handshake secret (`ocp_hs_*`).
   if (bearerToken.startsWith("ocp_hs_")) {
     const candidateEnvs = await db
       .select()
@@ -569,9 +662,25 @@ export async function processOcpHandshake(
         continue;
       }
       if (!constantTimeEqual(bearerToken, secret)) continue;
-      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret);
+      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret, {
+        maxAgeMs: HANDSHAKE_MAX_SKEW_MS,
+        nowMs: now.getTime(),
+      });
       if (!sigOk) {
-        return { ok: false, status: 401, error: "Invalid handshake signature or stale timestamp." };
+        return {
+          ok: false,
+          status: 401,
+          code: "handshake_signature_invalid",
+          error: "Invalid handshake signature.",
+        };
+      }
+      if (payload.appId !== candidate.appId || payload.environment !== candidate.environment) {
+        return {
+          ok: false,
+          status: 403,
+          code: "environment_scope_mismatch",
+          error: "Handshake credential is scoped to a different app or environment.",
+        };
       }
       matchedScope = {
         orgId: candidate.orgId,
@@ -583,7 +692,7 @@ export async function processOcpHandshake(
     }
   }
 
-  // 2. Fallback to existing website_connections HMAC secret (backwards compatible with Husky Tech).
+  // 4b. Fallback to existing website_connections HMAC secret (backwards compatible).
   if (!matchedScope) {
     const activeConns = await db
       .select()
@@ -598,9 +707,17 @@ export async function processOcpHandshake(
         continue;
       }
       if (!constantTimeEqual(bearerToken, secret)) continue;
-      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret);
+      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret, {
+        maxAgeMs: HANDSHAKE_MAX_SKEW_MS,
+        nowMs: now.getTime(),
+      });
       if (!sigOk) {
-        return { ok: false, status: 401, error: "Invalid handshake signature or stale timestamp." };
+        return {
+          ok: false,
+          status: 401,
+          code: "handshake_signature_invalid",
+          error: "Invalid handshake signature.",
+        };
       }
       matchedScope = {
         orgId: conn.orgId,
@@ -612,11 +729,77 @@ export async function processOcpHandshake(
   }
 
   if (!matchedScope) {
-    return { ok: false, status: 401, error: "Unrecognised or revoked connector credential." };
+    return {
+      ok: false,
+      status: 401,
+      code: "handshake_auth_invalid",
+      error: "Unrecognised or revoked connector credential.",
+    };
   }
 
-  const now = new Date();
+  // 5. Atomic replay detection BEFORE mutating environments or deployments.
+  const credentialScope = matchedScope.envRow
+    ? `env:${matchedScope.envRow.id}`
+    : `conn:${matchedScope.connectionId ?? matchedScope.businessId}`;
+  const expiresAt = new Date(now.getTime() + HANDSHAKE_REPLAY_TTL_MS);
+
+  const sigReplayKey = `sig:${await sha256Hex(`${credentialScope}:${timestamp}:${signature}`)}`;
+  const sigReserved = await db
+    .insert(ocpHandshakeReplays)
+    .values({
+      replayKey: sigReplayKey,
+      environmentId: matchedScope.envRow?.id ?? null,
+      credentialScope,
+      expiresAt,
+      createdAt: now,
+    })
+    .onConflictDoNothing()
+    .returning({ replayKey: ocpHandshakeReplays.replayKey })
+    .get();
+  if (!sigReserved) {
+    return {
+      ok: false,
+      status: 409,
+      code: "handshake_replay_detected",
+      error: "Signed handshake replay rejected.",
+    };
+  }
+
+  if (payload.nonce) {
+    const nonceReplayKey = `nonce:${await sha256Hex(`${credentialScope}:${payload.nonce}`)}`;
+    const nonceReserved = await db
+      .insert(ocpHandshakeReplays)
+      .values({
+        replayKey: nonceReplayKey,
+        environmentId: matchedScope.envRow?.id ?? null,
+        credentialScope,
+        expiresAt,
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .returning({ replayKey: ocpHandshakeReplays.replayKey })
+      .get();
+    if (!nonceReserved) {
+      return {
+        ok: false,
+        status: 409,
+        code: "handshake_replay_detected",
+        error: "Handshake nonce replay rejected.",
+      };
+    }
+  }
+
+  // 6. Persist environment registration & manifest (including optional site-declared intents).
   const privacy = { ...DEFAULT_PRIVACY, ...(payload.privacy ?? payload.manifest?.privacy ?? {}) };
+  const mergedManifest = payload.manifest
+    ? {
+        ...payload.manifest,
+        ...(payload.intents && !payload.manifest.intents ? { intents: payload.intents } : {}),
+      }
+    : payload.intents
+      ? { intents: payload.intents }
+      : null;
+
   const existing =
     matchedScope.envRow ??
     (await db
@@ -653,7 +836,7 @@ export async function processOcpHandshake(
         protocolVersion: payload.protocolVersion,
         capabilitiesJson: JSON.stringify(payload.capabilities),
         privacyConfigJson: JSON.stringify(privacy),
-        manifestJson: payload.manifest ? JSON.stringify(payload.manifest) : existing.manifestJson,
+        manifestJson: mergedManifest ? JSON.stringify(mergedManifest) : existing.manifestJson,
         retentionDays: privacy.retentionDays,
         healthStatus: "healthy",
         lastHandshakeAt: now,
@@ -685,7 +868,7 @@ export async function processOcpHandshake(
       protocolVersion: payload.protocolVersion,
       capabilitiesJson: JSON.stringify(payload.capabilities),
       privacyConfigJson: JSON.stringify(privacy),
-      manifestJson: payload.manifest ? JSON.stringify(payload.manifest) : null,
+      manifestJson: mergedManifest ? JSON.stringify(mergedManifest) : null,
       retentionDays: privacy.retentionDays,
       status: "active",
       healthStatus: "healthy",
@@ -696,8 +879,9 @@ export async function processOcpHandshake(
     });
   }
 
-  // Record a release/deploy timeline marker when version, gitSha, or manifest changes.
-  const manifestHash = await sha256Hex(JSON.stringify(payload.manifest ?? payload));
+  // 7. Deployment idempotency (distinct from replay protection): exclude volatile nonce from hash.
+  const { nonce: _volatileNonce, ...stablePayload } = payload;
+  const manifestHash = await sha256Hex(JSON.stringify(payload.manifest ?? stablePayload));
   const latestDeploy = await db
     .select()
     .from(ocpDeployments)
@@ -711,9 +895,11 @@ export async function processOcpHandshake(
     latestDeploy.appVersion !== payload.appVersion ||
     (latestDeploy.gitSha ?? null) !== gitSha ||
     (latestDeploy.manifestHash ?? null) !== manifestHash;
+  let deploymentId: string | null = latestDeploy?.id ?? null;
   if (deploymentRecorded) {
+    deploymentId = payload.deploymentId?.trim() || newId();
     await db.insert(ocpDeployments).values({
-      id: newId(),
+      id: deploymentId,
       orgId: matchedScope.orgId,
       businessId: matchedScope.businessId,
       environmentId: envId,
@@ -726,6 +912,8 @@ export async function processOcpHandshake(
     });
   }
 
+  const negotiated = negotiateCapabilities(payload.capabilities, SUPPORTED_CAPABILITY_KEYS);
+
   return {
     ok: true,
     response: {
@@ -733,8 +921,13 @@ export async function processOcpHandshake(
       environmentId: envId,
       siteKey,
       protocolVersion: OCP_PROTOCOL_VERSION,
-      acknowledgedCapabilities: payload.capabilities,
+      supportedProtocolVersions: [...OCP_SUPPORTED_PROTOCOL_VERSIONS],
+      acknowledgedCapabilities: negotiated.acknowledged,
+      ...(negotiated.unsupported.length > 0
+        ? { unsupportedCapabilities: negotiated.unsupported }
+        : {}),
       ingestEnabled,
+      deploymentId,
       deploymentRecorded,
       serverTime: now.toISOString(),
     },

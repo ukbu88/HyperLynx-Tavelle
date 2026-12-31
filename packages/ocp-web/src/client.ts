@@ -22,20 +22,48 @@ import {
   type OcpClientConfig,
   type OcpEventItem,
   type OcpEventPropValue,
+  type OcpIntentCategory,
   type OcpIntentKind,
 } from "./types.js";
 
-const VALID_INTENTS = new Set<string>([
-  "call_click",
-  "whatsapp_click",
-  "booking_click",
-  "contact_visit",
-  "form_start",
-  "email_click",
-  "cta_click",
-  "demo_view",
-  "outbound_click",
-  "form_error",
+const RESERVED_CONVERSION_NAMES = new Set([
+  "conversion_confirmed",
+  "confirmed_conversion",
+  "confirmed_booking",
+  "booking_confirmed",
+  "booking_submitted",
+  "enquiry_confirmed",
+  "enquiry_submitted",
+  "lead_confirmed",
+  "lead_created",
+  "deal_won",
+  "revenue_recorded",
+  "payment_confirmed",
+]);
+
+function isReservedConversionName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  if (!n) return false;
+  return (
+    RESERVED_CONVERSION_NAMES.has(n) ||
+    n.startsWith("ocp.conversion.") ||
+    n.startsWith("ocp_conversion_") ||
+    n.startsWith("conversion.") ||
+    n.startsWith("conversion_confirmed")
+  );
+}
+
+const VALID_INTENT_CATEGORIES = new Set<string>([
+  "cta_interaction",
+  "form_interaction",
+  "contact_intent",
+  "media_engagement",
+  "product_interest",
+  "booking_intent",
+  "demo_interest",
+  "conversion_event",
+  "navigation_intent",
+  "custom",
 ]);
 
 function normalizeHost(host: string): string {
@@ -601,16 +629,28 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
 
   function trackIntent(
     intent: OcpIntentKind,
-    opts?: { path?: string; label?: string | null; sectionId?: string | null },
+    opts?: {
+      path?: string;
+      intentCategory?: OcpIntentCategory;
+      label?: string | null;
+      sectionId?: string | null;
+    },
   ) {
+    const cleanIntent = sanitizeEventName(String(intent));
+    if (!cleanIntent || isReservedConversionName(cleanIntent)) return;
     const cleanPath = sanitizePath(opts?.path ?? currentPath);
+    const intentCategory =
+      opts?.intentCategory && VALID_INTENT_CATEGORIES.has(opts.intentCategory)
+        ? opts.intentCategory
+        : undefined;
     emit({
       eventId: makeId("evt"),
       occurredAt: new Date().toISOString(),
       type: "conversion_intent",
       path: cleanPath,
       pageVersion: config.siteVersion,
-      intent,
+      intent: cleanIntent,
+      ...(intentCategory ? { intentCategory } : {}),
       label: opts?.label ? sanitizeErrorText(opts.label).slice(0, 120) : null,
       sectionId: opts?.sectionId?.slice(0, 80) ?? null,
     });
@@ -622,7 +662,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     opts?: { path?: string; category?: string; sectionId?: string | null; value?: number },
   ) {
     const cleanName = sanitizeEventName(name);
-    if (!cleanName) return;
+    if (!cleanName || isReservedConversionName(cleanName)) return;
     emit({
       eventId: makeId("evt"),
       occurredAt: new Date().toISOString(),
@@ -827,11 +867,16 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
 
       let emittedIntent = false;
       if (intentTarget) {
-        const rawIntent = intentTarget.getAttribute("data-ocp-intent")?.trim() ?? "";
-        if (VALID_INTENTS.has(rawIntent)) {
+        const rawIntent = sanitizeEventName(intentTarget.getAttribute("data-ocp-intent") ?? "");
+        const rawCat = intentTarget.getAttribute("data-ocp-intent-category")?.trim() ?? "";
+        const intentCategory = VALID_INTENT_CATEGORIES.has(rawCat)
+          ? (rawCat as OcpIntentCategory)
+          : undefined;
+        if (rawIntent && !isReservedConversionName(rawIntent)) {
           emittedIntent = true;
-          trackIntent(rawIntent as OcpIntentKind, {
+          trackIntent(rawIntent, {
             path: window.location.pathname,
+            intentCategory,
             label:
               intentTarget.getAttribute("data-ocp-track") ??
               ((intentTarget.textContent || "").trim().slice(0, 80) || null),
@@ -985,6 +1030,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   function getAttributionSnapshot(conversionPath?: string): OcpAttributionSnapshot | null {
     if (!enabled()) return null;
     const s = ensureSession(currentPath);
+    const appVersion =
+      config.siteVersion && config.siteVersion !== "local" ? config.siteVersion : undefined;
     return {
       ...(config.siteKey ? { websiteKey: config.siteKey } : {}),
       sessionId: s.sessionId,
@@ -995,6 +1042,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       ...(config.experiments && Object.keys(config.experiments).length > 0
         ? { experiments: config.experiments }
         : {}),
+      ...(appVersion ? { appVersion } : {}),
       touchedContentSlugs: s.touchedContentSlugs,
     };
   }

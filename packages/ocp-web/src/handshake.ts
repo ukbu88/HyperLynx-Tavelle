@@ -1,13 +1,18 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 export interface OcpHandshakeOptions {
-  /** Full control-plane handshake URL, e.g. https://tavelle.example.com/api/ocp/v1/handshake */
+  /** Full control-plane handshake URL, e.g. https://host.example.com/api/ocp/v1/handshake */
   handshakeUrl: string;
   /** Private server-to-server handshake or connector secret (never expose to browsers). */
   connectorSecret: string;
   protocolVersion?: string;
+  /**
+   * Optional nonce control. Defaults to generating a fresh cryptographic nonce per request
+   * for replay protection; pass `false` only when testing legacy nonce-less handshakes.
+   */
+  nonce?: string | false;
   payload: {
     appId: string;
     name: string;
@@ -18,7 +23,9 @@ export interface OcpHandshakeOptions {
     appVersion: string;
     sdkVersion?: string;
     gitSha?: string;
+    deploymentId?: string;
     capabilities: string[];
+    intents?: Array<{ id: string; category: string; label?: string; description?: string }>;
     privacy?: Record<string, unknown>;
     manifest?: Record<string, unknown>;
   };
@@ -36,19 +43,27 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
       environmentId: string;
       siteKey: string;
       ingestEnabled: boolean;
+      deploymentId?: string | null;
       deploymentRecorded?: boolean;
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; code?: string; status?: number }
 > {
   if (!opts.handshakeUrl?.trim() || !opts.connectorSecret?.trim()) {
     return { ok: false, error: "Handshake URL or connector secret is not configured." };
   }
   const protocolVersion = opts.protocolVersion ?? "2026-03";
   const timestamp = new Date().toISOString();
+  const nonce =
+    opts.nonce === false
+      ? undefined
+      : typeof opts.nonce === "string" && opts.nonce.trim()
+        ? opts.nonce.trim()
+        : randomBytes(16).toString("hex");
   const body = JSON.stringify({
     protocolVersion,
     ...opts.payload,
-    sdkVersion: opts.payload.sdkVersion ?? "0.2.0",
+    sdkVersion: opts.payload.sdkVersion ?? "0.3.0",
+    ...(nonce ? { nonce } : {}),
   });
   const signature = `sha256=${createHmac("sha256", opts.connectorSecret)
     .update(`${timestamp}.${body}`)
@@ -64,6 +79,7 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
         "x-tavelle-protocol-version": protocolVersion,
         "x-tavelle-timestamp": timestamp,
         "x-tavelle-signature": signature,
+        ...(nonce ? { "x-tavelle-nonce": nonce } : {}),
       },
       body,
       signal: AbortSignal.timeout(opts.timeoutMs ?? 5000),
@@ -73,18 +89,25 @@ export async function sendOcpHandshake(opts: OcpHandshakeOptions): Promise<
       environmentId?: string;
       siteKey?: string;
       ingestEnabled?: boolean;
+      deploymentId?: string | null;
       deploymentRecorded?: boolean;
       error?: string;
       message?: string;
     } | null;
     if (!res.ok || !data?.ok || !data.environmentId || !data.siteKey) {
-      return { ok: false, error: data?.message || data?.error || `HTTP ${res.status}` };
+      return {
+        ok: false,
+        error: data?.message || data?.error || `HTTP ${res.status}`,
+        code: data?.error,
+        status: res.status,
+      };
     }
     return {
       ok: true,
       environmentId: data.environmentId,
       siteKey: data.siteKey,
       ingestEnabled: Boolean(data.ingestEnabled),
+      deploymentId: data.deploymentId,
       deploymentRecorded: data.deploymentRecorded,
     };
   } catch (err) {
@@ -130,11 +153,21 @@ export async function sendOcpHandshakeFromManifest(opts: SendManifestHandshakeOp
     manifest.sdk && typeof manifest.sdk === "object"
       ? (manifest.sdk as Record<string, unknown>)
       : null;
-  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.2.0";
+  const sdkVersion = typeof sdk?.version === "string" ? sdk.version : "0.3.0";
   const capabilities = Array.isArray(manifest.capabilities)
     ? manifest.capabilities.filter((c): c is string => typeof c === "string")
     : [];
-  const origin = opts.origin?.trim() || "https://www.hyperlynx.au";
+  const intents = Array.isArray(manifest.intents)
+    ? (manifest.intents as Array<{ id: string; category: string; label?: string; description?: string }>)
+    : undefined;
+  const manifestOrigin = typeof manifest.origin === "string" ? manifest.origin.trim() : "";
+  const origin = opts.origin?.trim() || manifestOrigin;
+  if (!origin) {
+    return {
+      ok: false as const,
+      error: "Manifest handshake requires an explicit origin option or manifest.origin field.",
+    };
+  }
   const environment = opts.environment ?? "production";
 
   return sendOcpHandshake({
@@ -153,6 +186,7 @@ export async function sendOcpHandshakeFromManifest(opts: SendManifestHandshakeOp
       sdkVersion,
       ...(opts.gitSha ? { gitSha: opts.gitSha } : {}),
       capabilities,
+      ...(intents ? { intents } : {}),
       ...(manifest.privacy && typeof manifest.privacy === "object"
         ? { privacy: manifest.privacy as Record<string, unknown> }
         : {}),

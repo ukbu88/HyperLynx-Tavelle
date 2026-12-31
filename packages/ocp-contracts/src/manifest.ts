@@ -4,9 +4,10 @@ import {
   CapabilityKeySchema,
   DeploymentEnvSchema,
   EnvironmentKindSchema,
-  OCP_PROTOCOL_VERSION,
   PlatformKindSchema,
 } from "./capabilities.js";
+import { OcpIntentDeclarationSchema } from "./intents.js";
+import { OCP_PROTOCOL_VERSION } from "./versioning.js";
 
 export const OcpPrivacyConfigSchema = z.object({
   consentMode: z.enum(["notice_opt_out", "explicit_opt_in"]).default("notice_opt_out"),
@@ -52,6 +53,7 @@ export const HyperlynxAppManifestSchema = z.object({
     })
     .optional(),
   capabilities: z.array(CapabilityKeySchema).default([]),
+  intents: z.array(OcpIntentDeclarationSchema).max(40).optional(),
   endpoints: z
     .object({
       publish: z.string().max(200).optional(),
@@ -68,6 +70,8 @@ export const HyperlynxAppManifestSchema = z.object({
   }),
   rules: z.array(z.string().max(240)).max(20).default([]),
   verifyCommands: z.array(z.string().max(200)).max(10).default([]),
+  /** Forward-compatible extension point (e.g. Phase 03 Site Blueprints). */
+  extensions: z.record(z.string(), z.unknown()).optional(),
 });
 export type HyperlynxAppManifest = z.infer<typeof HyperlynxAppManifestSchema>;
 
@@ -86,7 +90,15 @@ export const OcpHandshakeInputSchema = z.object({
   appVersion: z.string().min(1).max(40).default("0.1.0"),
   sdkVersion: z.string().min(1).max(40).default("0.1.0"),
   gitSha: z.string().trim().max(64).optional(),
+  deploymentId: z.string().trim().max(120).optional(),
+  /** Optional per-request cryptographic nonce for replay protection (signed inside HMAC body). */
+  nonce: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{8,128}$/, "nonce must be 8–128 URL-safe characters.")
+    .optional(),
   capabilities: z.array(CapabilityKeySchema).default([]),
+  intents: z.array(OcpIntentDeclarationSchema).max(40).optional(),
   privacy: OcpPrivacyConfigSchema.optional(),
   manifest: HyperlynxAppManifestSchema.optional(),
 });
@@ -97,8 +109,11 @@ export const OcpHandshakeResponseSchema = z.object({
   environmentId: z.string(),
   siteKey: z.string(),
   protocolVersion: z.string(),
+  supportedProtocolVersions: z.array(z.string()).optional(),
   acknowledgedCapabilities: z.array(CapabilityKeySchema),
+  unsupportedCapabilities: z.array(z.string()).optional(),
   ingestEnabled: z.boolean(),
+  deploymentId: z.string().nullable().optional(),
   deploymentRecorded: z.boolean().optional(),
   serverTime: z.string(),
 });

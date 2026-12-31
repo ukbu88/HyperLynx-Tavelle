@@ -35,6 +35,7 @@ import { ocpRegistryRoutes } from "./ocp/registry/routes.js";
 import { ocpIngestRoutes } from "./ocp/ingest/routes.js";
 import { ocpObservabilityRoutes } from "./ocp/observability/routes.js";
 import { pruneExpiredOcpRawEvents } from "./ocp/ingest/service.js";
+import { pruneExpiredHandshakeReplays } from "./ocp/registry/service.js";
 
 const app = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -140,6 +141,7 @@ export default {
         processScheduledPublications(env, db),
         processAgentWatcher(env, db),
         pruneExpiredOcpRawEvents(db),
+        pruneExpiredHandshakeReplays(db),
         pruneExpiredRateLimits(db),
       ]),
     );

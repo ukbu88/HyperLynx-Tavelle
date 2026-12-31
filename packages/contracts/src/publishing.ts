@@ -1,4 +1,16 @@
 import { z } from "zod";
+import {
+  OCP_PUBLISHING_IMAGE_MIME_TYPES,
+  OCP_PUBLISHING_PROTOCOL_VERSION,
+  OcpLegacyConnectorMediaPayloadSchema,
+  OcpLegacyConnectorPublishPayloadSchema,
+  OcpLegacyConnectorResponseSchema,
+  OcpLegacyConnectorUnpublishPayloadSchema,
+  type OcpLegacyConnectorMediaPayload,
+  type OcpLegacyConnectorPublishPayload,
+  type OcpLegacyConnectorResponse,
+  type OcpLegacyConnectorUnpublishPayload,
+} from "@hyperlynx/ocp-contracts";
 
 /**
  * Repairs & Publishing contracts.
@@ -36,13 +48,9 @@ export const PublishingOps = {
   publicationsRunScheduled: "publications.runScheduled",
 } as const;
 
-export const CONNECTOR_PROTOCOL_VERSION = "2026-01" as const;
+export const CONNECTOR_PROTOCOL_VERSION = OCP_PUBLISHING_PROTOCOL_VERSION;
 
-export const REPAIR_IMAGE_MIME_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-] as const;
+export const REPAIR_IMAGE_MIME_TYPES = OCP_PUBLISHING_IMAGE_MIME_TYPES;
 
 export type RepairImageMimeType = (typeof REPAIR_IMAGE_MIME_TYPES)[number];
 
@@ -429,68 +437,16 @@ export const PublishRequestInputSchema = z.object({
 });
 export type PublishRequestInput = z.infer<typeof PublishRequestInputSchema>;
 
-/* ——— Universal Website Connector protocol (v2026-01) ——— */
+/* ——— Universal Website Connector protocol (v2026-01, canonical source in @hyperlynx/ocp-contracts) ——— */
 
-export const ConnectorMediaPayloadSchema = z.object({
-  id: z.string(),
-  role: RepairMediaRoleSchema,
-  fileName: z.string(),
-  contentType: z.enum(REPAIR_IMAGE_MIME_TYPES),
-  caption: z.string(),
-  altText: z.string(),
-  sortOrder: z.number().int().nonnegative(),
-  base64Data: z.string(),
-});
-export type ConnectorMediaPayload = z.infer<typeof ConnectorMediaPayloadSchema>;
+export const ConnectorMediaPayloadSchema = OcpLegacyConnectorMediaPayloadSchema;
+export type ConnectorMediaPayload = OcpLegacyConnectorMediaPayload;
 
-export const ConnectorPublishPayloadSchema = z.object({
-  protocolVersion: z.literal(CONNECTOR_PROTOCOL_VERSION),
-  action: z.enum(["publish", "update"]),
-  idempotencyKey: z.string().min(1),
-  contentId: z.string().min(1),
-  contentType: ContentTypeSchema.optional().default("repair_case"),
-  slug: z.string().min(1),
-  version: z.number().int().positive(),
-  title: z.string().min(1),
-  summary: z.string().optional(),
-  faultDescription: z.string().min(1),
-  diagnosisSummary: z.string().optional(),
-  workSummary: z.string().min(1),
-  outcomeSummary: z.string().min(1),
-  deviceCategory: DeviceCategorySchema,
-  serviceCategories: z.array(z.string()),
-  seo: z.object({
-    title: z.string(),
-    description: z.string(),
-    keywords: z.array(z.string()),
-  }),
-  media: z.array(ConnectorMediaPayloadSchema),
-  approvedAt: z.string(),
-  publishedAt: z.string(),
-});
-export type ConnectorPublishPayload = z.infer<
-  typeof ConnectorPublishPayloadSchema
->;
+export const ConnectorPublishPayloadSchema = OcpLegacyConnectorPublishPayloadSchema;
+export type ConnectorPublishPayload = OcpLegacyConnectorPublishPayload;
 
-export const ConnectorUnpublishPayloadSchema = z.object({
-  protocolVersion: z.literal(CONNECTOR_PROTOCOL_VERSION),
-  action: z.literal("unpublish"),
-  idempotencyKey: z.string().min(1),
-  contentId: z.string().min(1),
-  externalId: z.string().nullable().optional(),
-  slug: z.string().min(1),
-  unpublishedAt: z.string(),
-});
-export type ConnectorUnpublishPayload = z.infer<
-  typeof ConnectorUnpublishPayloadSchema
->;
+export const ConnectorUnpublishPayloadSchema = OcpLegacyConnectorUnpublishPayloadSchema;
+export type ConnectorUnpublishPayload = OcpLegacyConnectorUnpublishPayload;
 
-export const ConnectorResponseSchema = z.object({
-  ok: z.boolean(),
-  externalId: z.string().nullable().optional(),
-  liveUrl: z.string().nullable().optional(),
-  status: z.enum(["published", "unpublished"]),
-  receivedAt: z.string().optional(),
-  message: z.string().optional(),
-});
-export type ConnectorResponse = z.infer<typeof ConnectorResponseSchema>;
+export const ConnectorResponseSchema = OcpLegacyConnectorResponseSchema;
+export type ConnectorResponse = OcpLegacyConnectorResponse;

@@ -1,0 +1,26 @@
+{
+  "manifestVersion": "1",
+  "appId": "husky-tech-repairs",
+  "name": "Husky Tech Repairs",
+  "platform": "ocp",
+  "kind": "website",
+  "appVersion": "1.2.0",
+  "protocolVersion": "2026-03",
+  "sdk": {
+    "name": "@hyperlynx/ocp-web",
+    "version": "0.1.0"
+  },
+  "capabilities": [
+    "observability.traffic",
+    "observability.engagement",
+    "observability.heatmaps",
+    "observability.health",
+    "observability.ai_agents",
+    "publishing.repair_cases",
+    "leads.inbound"
+  ],
+  "rules": [
+    "No IP storage or device fingerprinting",
+    "Website remains operational if OCP is unavailable"
+  ]
+}

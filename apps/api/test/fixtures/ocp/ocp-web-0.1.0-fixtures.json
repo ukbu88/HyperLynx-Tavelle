@@ -1,0 +1,39 @@
+{
+  "description": "Representative wire payloads produced by @hyperlynx/ocp-web@0.1.0 (no nonce, no experiments, schemaVersion 2026-03).",
+  "handshake": {
+    "protocolVersion": "2026-03",
+    "appId": "legacy-site-010",
+    "name": "Legacy Site 0.1.0",
+    "kind": "website",
+    "platform": "ocp",
+    "environment": "production",
+    "origin": "https://legacy010.example.test",
+    "appVersion": "1.0.0",
+    "sdkVersion": "0.1.0",
+    "capabilities": ["observability.traffic", "observability.engagement"]
+  },
+  "batch": {
+    "schemaVersion": "2026-03",
+    "siteKey": "ocp_site_legacy_010",
+    "siteVersion": "1.0.0",
+    "environment": "production",
+    "sessionId": "sess_legacy_010_abc",
+    "deviceCategory": "desktop",
+    "viewportBucket": "lg",
+    "events": [
+      {
+        "eventId": "evt_l010_pv_1",
+        "type": "pageview",
+        "path": "/",
+        "referrer": "https://www.google.com/search?q=test"
+      },
+      {
+        "eventId": "evt_l010_ci_1",
+        "type": "conversion_intent",
+        "path": "/",
+        "intent": "booking_click",
+        "label": "Book now"
+      }
+    ]
+  }
+}

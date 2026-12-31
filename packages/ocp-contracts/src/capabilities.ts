@@ -1,7 +1,11 @@
 import { z } from "zod";
+import {
+  LEGACY_CONNECTOR_PROTOCOL_VERSION,
+  OCP_PROTOCOL_VERSION,
+  OCP_PUBLISHING_PROTOCOL_VERSION,
+} from "./versioning.js";
 
-export const OCP_PROTOCOL_VERSION = "2026-03" as const;
-export const LEGACY_CONNECTOR_PROTOCOL_VERSION = "2026-01" as const;
+export { OCP_PROTOCOL_VERSION, LEGACY_CONNECTOR_PROTOCOL_VERSION, OCP_PUBLISHING_PROTOCOL_VERSION };
 
 export const PlatformKindSchema = z.enum(["ocp", "tap"]);
 export type PlatformKind = z.infer<typeof PlatformKindSchema>;
@@ -19,6 +23,7 @@ export const CapabilityKeySchema = z.enum([
   "observability.health",
   "observability.ai_agents",
   "observability.events",
+  "publishing.content",
   "publishing.repair_cases",
   "publishing.articles",
   "leads.inbound",
@@ -34,12 +39,13 @@ export const CapabilityDefinitionSchema = z.object({
   privacyClass: z.enum(["public_anonymous", "pseudonymous", "personal_linked", "internal_ops"]),
   schemaVersion: z.string(),
   description: z.string(),
+  status: z.enum(["active", "legacy_alias"]).optional(),
 });
 export type CapabilityDefinition = z.infer<typeof CapabilityDefinitionSchema>;
 
 /**
  * Canonical HyperLynx capability registry. Single source of truth consumed by
- * OCP control-plane APIs, Platform Admin, and AI coding agents.
+ * OCP control-plane APIs, Platform Admin, hosts, and AI coding agents.
  */
 export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
   {
@@ -49,6 +55,7 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "pseudonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Cookieless pageviews, estimated sessions, entry/exit paths, UTMs, device/viewport buckets, and channel classification.",
   },
@@ -59,6 +66,7 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "pseudonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Scroll milestones (25/50/75/100), max scroll depth, and tab-visibility-aware active viewing time per semantic section.",
   },
@@ -69,6 +77,7 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "public_anonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Aggregated normalised click hotspots, semantic element clicks, non-interactive clicks, and frustration clicks per layout version.",
   },
@@ -79,6 +88,7 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "public_anonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Core Web Vitals (LCP, INP, CLS, TTFB) and sanitised JS runtime / navigation error metrics.",
   },
@@ -89,6 +99,7 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "public_anonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Server-side and browser AI agent & crawler activity (live user fetchers, search crawlers, training crawlers, and browser agents) kept strictly separate from human traffic.",
   },
@@ -99,8 +110,20 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "ingest_key (ocp_pub_*, write-only)",
     privacyClass: "pseudonymous",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
       "Structured custom events, media engagement milestones, declarative CTA intents, experiment variant tags, and deployment version markers.",
+  },
+  {
+    key: "publishing.content",
+    plane: "control",
+    access: "execute",
+    requiredAuth: "HMAC-SHA256 + Bearer connector secret",
+    privacyClass: "public_anonymous",
+    schemaVersion: OCP_PUBLISHING_PROTOCOL_VERSION,
+    status: "active",
+    description:
+      "Generic, industry-independent publish, update, and unpublish protocol for structured website content items.",
   },
   {
     key: "publishing.repair_cases",
@@ -109,7 +132,9 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "HMAC-SHA256 + Bearer connector secret",
     privacyClass: "public_anonymous",
     schemaVersion: LEGACY_CONNECTOR_PROTOCOL_VERSION,
-    description: "Publish, update, and unpublish privacy-reviewed repair gallery cases.",
+    status: "legacy_alias",
+    description:
+      "Legacy alias for publishing privacy-reviewed repair gallery cases (prefer publishing.content for new integrations).",
   },
   {
     key: "publishing.articles",
@@ -118,7 +143,8 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "HMAC-SHA256 + Bearer connector secret",
     privacyClass: "public_anonymous",
     schemaVersion: LEGACY_CONNECTOR_PROTOCOL_VERSION,
-    description: "Publish, update, and unpublish educational articles grounded in repair knowledge.",
+    status: "active",
+    description: "Publish, update, and unpublish educational articles and knowledge content.",
   },
   {
     key: "leads.inbound",
@@ -127,8 +153,9 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "Per-business inbound lead webhook token (server-side only)",
     privacyClass: "personal_linked",
     schemaVersion: LEGACY_CONNECTOR_PROTOCOL_VERSION,
+    status: "active",
     description:
-      "Server-confirmed enquiry and booking ingestion into CRM with idempotent externalId deduplication.",
+      "Server-confirmed enquiry and booking ingestion into a host CRM with idempotent externalId deduplication.",
   },
   {
     key: "attribution.outcomes",
@@ -137,7 +164,12 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     requiredAuth: "Staff session + RBAC (finance:manage for revenue fields)",
     privacyClass: "personal_linked",
     schemaVersion: OCP_PROTOCOL_VERSION,
+    status: "active",
     description:
-      "Explicit reference correlation between website sessions, content slugs, CRM leads, repairs, response times, and revenue.",
+      "Explicit reference correlation between website sessions, experiments, content slugs, host leads, response times, and commercial outcomes.",
   },
 ] as const;
+
+export const SUPPORTED_CAPABILITY_KEYS: readonly CapabilityKey[] = HYPERLYNX_CAPABILITIES.map(
+  (c) => c.key,
+);

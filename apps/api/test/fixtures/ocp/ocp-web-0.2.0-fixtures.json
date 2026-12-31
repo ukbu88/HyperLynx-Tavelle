@@ -1,0 +1,50 @@
+{
+  "description": "Representative wire payloads produced by @hyperlynx/ocp-web@0.2.0 (experiments, custom_event, media_progress, schemaVersion 2026-03).",
+  "handshake": {
+    "protocolVersion": "2026-03",
+    "appId": "site-020",
+    "name": "Site 0.2.0",
+    "kind": "website",
+    "platform": "ocp",
+    "environment": "production",
+    "origin": "https://site020.example.test",
+    "appVersion": "2.0.0",
+    "sdkVersion": "0.2.0",
+    "gitSha": "f49f32f",
+    "capabilities": ["observability.traffic", "observability.events"]
+  },
+  "batch": {
+    "schemaVersion": "2026-03.1",
+    "siteKey": "ocp_site_020",
+    "siteVersion": "2.0.0",
+    "environment": "production",
+    "sessionId": "sess_020_abc123",
+    "deviceCategory": "mobile",
+    "viewportBucket": "xs",
+    "experiments": { "hero_cta": "variant_b" },
+    "events": [
+      {
+        "eventId": "evt_020_pv_1",
+        "type": "pageview",
+        "path": "/services",
+        "utm": { "source": "linkedin", "medium": "social", "campaign": "q4" }
+      },
+      {
+        "eventId": "evt_020_ce_1",
+        "type": "custom_event",
+        "path": "/services",
+        "name": "case_study_expanded",
+        "category": "engagement",
+        "value": 1,
+        "props": { "industry": "logistics" }
+      },
+      {
+        "eventId": "evt_020_mp_1",
+        "type": "media_progress",
+        "path": "/services",
+        "mediaId": "overview-video",
+        "milestone": 50
+      }
+    ]
+  }
+}

@@ -46,7 +46,17 @@ ocpRegistryRoutes.post("/ocp/v1/handshake", async (c) => {
   }
   const res = await processOcpHandshake(c.env, getDb(c.env), c.req.raw.headers, rawBody, parsed.data);
   if (!res.ok) {
-    return c.json({ error: "handshake_rejected", message: res.error }, res.status);
+    return c.json(
+      {
+        ok: false,
+        error: res.code,
+        message: res.error,
+        ...(res.supportedProtocolVersions
+          ? { supportedProtocolVersions: res.supportedProtocolVersions }
+          : {}),
+      },
+      res.status,
+    );
   }
   return c.json(res.response);
 });

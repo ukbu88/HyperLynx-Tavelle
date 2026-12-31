@@ -1,4 +1,4 @@
-export const OCP_SDK_VERSION = "0.2.0";
+export const OCP_SDK_VERSION = "0.3.0";
 export const OCP_EVENT_SCHEMA_VERSION = "2026-03";
 
 export type OcpDeploymentEnv = "development" | "staging" | "production";
@@ -40,7 +40,19 @@ export interface OcpUtm {
   term?: string;
 }
 
-export type OcpIntentKind =
+export type OcpIntentCategory =
+  | "cta_interaction"
+  | "form_interaction"
+  | "contact_intent"
+  | "media_engagement"
+  | "product_interest"
+  | "booking_intent"
+  | "demo_interest"
+  | "conversion_event"
+  | "navigation_intent"
+  | "custom";
+
+export type OcpBuiltinIntentKind =
   | "call_click"
   | "whatsapp_click"
   | "booking_click"
@@ -50,7 +62,15 @@ export type OcpIntentKind =
   | "cta_click"
   | "demo_view"
   | "outbound_click"
-  | "form_error";
+  | "form_error"
+  | "form_submit_attempt"
+  | "product_view"
+  | "pricing_view"
+  | "demo_request"
+  | "download_click"
+  | "quote_request";
+
+export type OcpIntentKind = OcpBuiltinIntentKind | (string & {});
 
 export type OcpEventPropValue = string | number | boolean;
 
@@ -62,6 +82,8 @@ export interface OcpAttributionSnapshot {
   referrerHost?: string;
   utm?: OcpUtm;
   experiments?: Record<string, string>;
+  appVersion?: string;
+  deploymentId?: string;
   touchedContentSlugs: string[];
 }
 
@@ -108,6 +130,7 @@ export type OcpEventItem =
   | (OcpBaseEvent & {
       type: "conversion_intent";
       intent: OcpIntentKind;
+      intentCategory?: OcpIntentCategory;
       label?: string | null;
       sectionId?: string | null;
     })
@@ -124,11 +147,6 @@ export type OcpEventItem =
       mediaId: string;
       milestone: "play" | 25 | 50 | 75 | 100;
       sectionId?: string | null;
-    })
-  | (OcpBaseEvent & {
-      type: "conversion_confirmed";
-      kind: "enquiry_submitted" | "booking_submitted" | "confirmed_booking";
-      reference?: string | null;
     })
   | (OcpBaseEvent & {
       type: "web_vital";
@@ -200,7 +218,12 @@ export interface OcpClient {
   trackPageview(path?: string, opts?: { referrer?: string | null; title?: string; search?: string }): void;
   trackIntent(
     intent: OcpIntentKind,
-    opts?: { path?: string; label?: string | null; sectionId?: string | null },
+    opts?: {
+      path?: string;
+      intentCategory?: OcpIntentCategory;
+      label?: string | null;
+      sectionId?: string | null;
+    },
   ): void;
   trackEvent(
     name: string,

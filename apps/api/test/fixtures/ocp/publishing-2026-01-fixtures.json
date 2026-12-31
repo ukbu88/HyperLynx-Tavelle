@@ -1,0 +1,48 @@
+{
+  "description": "Wire-compatible 2026-01 legacy connector payload alongside canonical industry-independent OCP publish payload.",
+  "legacyPublish": {
+    "protocolVersion": "2026-01",
+    "action": "publish",
+    "idempotencyKey": "idem_pub_001",
+    "contentId": "cnt_001",
+    "contentType": "repair_case",
+    "slug": "sample-device-repair",
+    "version": 1,
+    "title": "Sample Device Repair",
+    "faultDescription": "Intermittent power loss under load.",
+    "workSummary": "Replaced worn power rail regulator.",
+    "outcomeSummary": "Tested stable for 24 hours.",
+    "deviceCategory": "laptop",
+    "serviceCategories": ["power-repair"],
+    "seo": {
+      "title": "Sample Device Repair",
+      "description": "Diagnostic and repair overview.",
+      "keywords": ["repair", "diagnostics"]
+    },
+    "media": [],
+    "approvedAt": "2026-12-30T00:00:00.000Z",
+    "publishedAt": "2026-12-30T00:05:00.000Z"
+  },
+  "canonicalPublish": {
+    "protocolVersion": "2026-01",
+    "action": "publish",
+    "idempotencyKey": "idem_pub_generic_001",
+    "contentId": "cnt_gen_001",
+    "contentType": "case_study",
+    "slug": "b2b-workflow-modernisation",
+    "version": 1,
+    "title": "B2B Workflow Modernisation",
+    "summary": "Reduced manual handoffs across operations.",
+    "body": "Full case study body.",
+    "structuredFields": { "industry": "logistics" },
+    "categories": ["operations", "automation"],
+    "seo": {
+      "title": "B2B Workflow Modernisation",
+      "description": "Operations case study.",
+      "keywords": ["workflow", "operations"]
+    },
+    "media": [],
+    "approvedAt": "2026-12-30T00:00:00.000Z",
+    "publishedAt": "2026-12-30T00:05:00.000Z"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "manifestVersion": "1",
+  "appId": "dispatch-sites",
+  "name": "Dispatch Sites",
+  "platform": "ocp",
+  "kind": "website",
+  "appVersion": "1.0.0",
+  "protocolVersion": "2026-03",
+  "sdk": {
+    "name": "@hyperlynx/ocp-web",
+    "version": "0.3.0"
+  },
+  "capabilities": [
+    "observability.traffic",
+    "observability.engagement",
+    "observability.events",
+    "leads.inbound"
+  ],
+  "intents": [
+    { "id": "proposal_requested", "category": "product_interest", "label": "Request commercial proposal" }
+  ]
+}

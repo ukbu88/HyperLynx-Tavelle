@@ -105,16 +105,23 @@ async function seedBusinessWithConnection(d1: D1Database, env: Env, label: strin
 }
 
 describe("OCP foundation: schema, handshake, registry, ingest, and TTL pruning", () => {
-  it("validates hyperlynx.manifest.json in Tavelle and Husky", () => {
+  it("validates hyperlynx.manifest.json in Tavelle and portable reference fixtures", () => {
     const tavelleManifest = JSON.parse(
       readFileSync(resolve(process.cwd(), "../../hyperlynx.manifest.json"), "utf8"),
     );
     expect(HyperlynxAppManifestSchema.parse(tavelleManifest).appId).toBe("hyperlynx-tavelle");
 
-    const huskyManifest = JSON.parse(
-      readFileSync("D:/Desktop-archive/husky-tech-repairs-v2/hyperlynx.manifest.json", "utf8"),
-    );
-    expect(HyperlynxAppManifestSchema.parse(huskyManifest).appId).toBe("husky-tech-repairs");
+    for (const [fixture, expectedAppId] of [
+      ["husky-manifest.json", "husky-tech-repairs"],
+      ["hyperlynx-manifest.json", "hyperlynx-web"],
+      ["dispatch-manifest.json", "dispatch-sites"],
+      ["synthetic-saas-manifest.json", "synthetic-saas"],
+    ] as const) {
+      const manifest = JSON.parse(
+        readFileSync(resolve(process.cwd(), "test/fixtures/ocp", fixture), "utf8"),
+      );
+      expect(HyperlynxAppManifestSchema.parse(manifest).appId).toBe(expectedAppId);
+    }
   });
 
   it("classifies paid, ai_assistant, organic, social, direct, and unknown sources honestly", () => {

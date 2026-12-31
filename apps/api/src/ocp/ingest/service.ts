@@ -2,6 +2,7 @@ import { and, eq, lt, sql } from "drizzle-orm";
 import {
   ocpDailyAiAgentMetrics,
   ocpDailyCustomEvents,
+  ocpDailyIntentMetrics,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
   ocpEnvironments,
@@ -10,7 +11,14 @@ import {
   ocpSessions,
   type TavelleDb,
 } from "@tavelle/db";
-import type { OcpEventBatchInput, OcpEventItem } from "@hyperlynx/ocp-contracts";
+import {
+  isReservedConversionCustomEventName,
+  resolveIntentCategory,
+  type OcpEventAuthority,
+  type OcpEventBatchInput,
+  type OcpEventItem,
+  type OcpIntentDeclaration,
+} from "@hyperlynx/ocp-contracts";
 import { newId } from "../../lib/ids.js";
 import {
   classifyAcquisition,
@@ -53,15 +61,32 @@ export type IngestBatchResult = {
  * 3. Scrubs PII and incrementally updates pseudonymous `ocp_sessions`, daily page/section/
  *    custom-event rollups, and monthly aggregated heatmap grid buckets.
  */
+function parseManifestIntents(manifestJson: string | null | undefined): OcpIntentDeclaration[] {
+  if (!manifestJson) return [];
+  try {
+    const parsed = JSON.parse(manifestJson) as { intents?: unknown };
+    if (!Array.isArray(parsed?.intents)) return [];
+    return parsed.intents.filter(
+      (i): i is OcpIntentDeclaration =>
+        Boolean(i && typeof i === "object" && typeof (i as OcpIntentDeclaration).id === "string" && typeof (i as OcpIntentDeclaration).category === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
 export async function ingestOcpEventBatch(
   db: TavelleDb,
   envRow: typeof ocpEnvironments.$inferSelect,
   batch: OcpEventBatchInput,
   originHost?: string | null,
+  opts?: { authority?: OcpEventAuthority },
 ): Promise<IngestBatchResult> {
+  const authority: OcpEventAuthority = opts?.authority ?? "browser_observed";
   const allEventsAreAiAgents =
     batch.events.length > 0 && batch.events.every((e) => e.type === "ai_agent_hit");
   if (
+    authority !== "host_confirmed" &&
     !isOriginAllowedForEnvironment(envRow, originHost, {
       allEventsAreAiAgents,
       batchEnvironment: batch.environment,
@@ -77,6 +102,7 @@ export async function ingestOcpEventBatch(
   }
 
   const now = new Date();
+  const manifestIntents = parseManifestIntents(envRow.manifestJson);
   let accepted = 0;
   let deduplicated = 0;
   let dropped = 0;
@@ -86,6 +112,28 @@ export async function ingestOcpEventBatch(
   let sessionLoaded = false;
 
   for (const ev of batch.events) {
+    // Defense in depth (HLX-SEC-010): never accept authoritative outcomes without host_confirmed authority.
+    if (ev.type === "conversion_confirmed" && authority !== "host_confirmed") {
+      dropped += 1;
+      continue;
+    }
+    if (
+      ev.type === "custom_event" &&
+      authority !== "host_confirmed" &&
+      isReservedConversionCustomEventName(ev.name)
+    ) {
+      dropped += 1;
+      continue;
+    }
+    if (
+      ev.type === "conversion_intent" &&
+      authority !== "host_confirmed" &&
+      isReservedConversionCustomEventName(ev.intent)
+    ) {
+      dropped += 1;
+      continue;
+    }
+
     const path = sanitizeEventPath(ev.path);
     const occurredMs = ev.occurredAt ? Date.parse(ev.occurredAt) : NaN;
     const occurredAt = Number.isNaN(occurredMs) ? now : new Date(occurredMs);
@@ -101,6 +149,7 @@ export async function ingestOcpEventBatch(
         eventId: ev.eventId,
         sessionKey: batch.sessionId,
         eventType: ev.type,
+        eventAuthority: authority,
         path,
         payloadJson: JSON.stringify(sanitizedEvent),
         occurredAt,
@@ -226,7 +275,9 @@ export async function ingestOcpEventBatch(
         (batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : null);
       const nextExperimentsJson =
         sessionRow.experimentsJson ?? (batch.experiments ? JSON.stringify(batch.experiments) : null);
-      const nextConverted = sessionRow.converted || ev.type === "conversion_confirmed";
+      const nextConverted =
+        sessionRow.converted ||
+        (authority === "host_confirmed" && ev.type === "conversion_confirmed");
 
       await db
         .update(ocpSessions)
@@ -265,7 +316,49 @@ export async function ingestOcpEventBatch(
     const channel = sessionRow?.sourceChannel ?? acq.sourceChannel;
     const device = batch.deviceCategory;
 
-    await upsertDailyPageMetric(db, envRow, day, path, device, channel, sanitizedEvent, isNewSession, now);
+    await upsertDailyPageMetric(
+      db,
+      envRow,
+      day,
+      path,
+      device,
+      channel,
+      sanitizedEvent,
+      isNewSession,
+      authority,
+      now,
+    );
+
+    if (sanitizedEvent.type === "conversion_intent") {
+      const category = resolveIntentCategory(
+        sanitizedEvent.intent,
+        manifestIntents,
+        sanitizedEvent.intentCategory,
+      );
+      await upsertDailyIntentMetric(
+        db,
+        envRow,
+        day,
+        category,
+        sanitizedEvent.intent,
+        path,
+        device,
+        now,
+      );
+    }
+
+    if (sanitizedEvent.type === "conversion_confirmed" && authority === "host_confirmed") {
+      await upsertDailyIntentMetric(
+        db,
+        envRow,
+        day,
+        "conversion_event",
+        sanitizedEvent.conversionName ?? sanitizedEvent.kind,
+        path,
+        device,
+        now,
+      );
+    }
 
     if (sanitizedEvent.type === "section_engagement") {
       await upsertDailySectionMetric(db, envRow, day, path, sanitizedEvent.sectionId, device, {
@@ -307,6 +400,16 @@ export async function ingestOcpEventBatch(
     }
 
     if (sanitizedEvent.type === "media_progress") {
+      await upsertDailyIntentMetric(
+        db,
+        envRow,
+        day,
+        "media_engagement",
+        `media_${sanitizedEvent.milestone}`,
+        path,
+        device,
+        now,
+      );
       const ok = await upsertDailyCustomEvent(
         db,
         envRow,
@@ -542,6 +645,47 @@ async function upsertDailyAiAgentMetric(
     });
 }
 
+async function upsertDailyIntentMetric(
+  db: TavelleDb,
+  envRow: typeof ocpEnvironments.$inferSelect,
+  day: string,
+  intentCategory: string,
+  intentName: string,
+  path: string,
+  deviceCategory: string,
+  now: Date,
+) {
+  await db
+    .insert(ocpDailyIntentMetrics)
+    .values({
+      id: newId(),
+      orgId: envRow.orgId,
+      businessId: envRow.businessId,
+      environmentId: envRow.id,
+      day,
+      intentCategory: intentCategory.slice(0, 40),
+      intentName: intentName.slice(0, 64),
+      path,
+      deviceCategory,
+      count: 1,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [
+        ocpDailyIntentMetrics.environmentId,
+        ocpDailyIntentMetrics.day,
+        ocpDailyIntentMetrics.intentCategory,
+        ocpDailyIntentMetrics.intentName,
+        ocpDailyIntentMetrics.path,
+        ocpDailyIntentMetrics.deviceCategory,
+      ],
+      set: {
+        count: sql`${ocpDailyIntentMetrics.count} + 1`,
+        updatedAt: now,
+      },
+    });
+}
+
 async function upsertDailyPageMetric(
   db: TavelleDb,
   envRow: typeof ocpEnvironments.$inferSelect,
@@ -551,8 +695,11 @@ async function upsertDailyPageMetric(
   sourceChannel: string,
   ev: OcpEventItem,
   isNewSession: boolean,
+  authority: OcpEventAuthority,
   now: Date,
 ) {
+  const isConfirmedConversion =
+    authority === "host_confirmed" && ev.type === "conversion_confirmed";
   const inc = {
     pageviews: ev.type === "pageview" ? 1 : 0,
     sessions: isNewSession ? 1 : 0,
@@ -567,10 +714,17 @@ async function upsertDailyPageMetric(
     whatsappClicks: ev.type === "conversion_intent" && ev.intent === "whatsapp_click" ? 1 : 0,
     bookingClicks: ev.type === "conversion_intent" && ev.intent === "booking_click" ? 1 : 0,
     formStarts: ev.type === "conversion_intent" && ev.intent === "form_start" ? 1 : 0,
-    enquiries: ev.type === "conversion_confirmed" && ev.kind === "enquiry_submitted" ? 1 : 0,
+    enquiries:
+      isConfirmedConversion &&
+      (ev.kind === "enquiry_submitted" || ev.kind === "lead_created")
+        ? 1
+        : 0,
     bookings:
-      ev.type === "conversion_confirmed" &&
-      (ev.kind === "booking_submitted" || ev.kind === "confirmed_booking")
+      isConfirmedConversion &&
+      (ev.kind === "booking_submitted" ||
+        ev.kind === "confirmed_booking" ||
+        ev.kind === "conversion_completed" ||
+        ev.kind === "deal_won")
         ? 1
         : 0,
     lcpSumMs: ev.type === "web_vital" && ev.metric === "LCP" ? Math.round(ev.value) : 0,

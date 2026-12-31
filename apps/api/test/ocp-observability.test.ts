@@ -690,7 +690,20 @@ describe("OCP observability, attribution, revenue gating & PII-free Intelligence
       expect(hsRes1.ok).toBe(true);
       if (hsRes1.ok) expect(hsRes1.response.deploymentRecorded).toBe(true);
 
-      const hsRes2 = await processOcpHandshake(env, tenant.db, headers, rawBody, hsPayload);
+      // Exact replay of the same signed handshake is rejected (HLX-SEC-011).
+      const hsReplay = await processOcpHandshake(env, tenant.db, headers, rawBody, hsPayload);
+      expect(hsReplay.ok).toBe(false);
+      if (!hsReplay.ok) expect(hsReplay.status).toBe(409);
+
+      // A freshly signed retry for the unchanged release is accepted idempotently.
+      const ts2 = new Date(Date.now() + 1000).toISOString();
+      const sig2 = await signConnectorPayload(ts2, rawBody, rotated!.handshakeSecret);
+      const headers2 = new Headers({
+        Authorization: `Bearer ${rotated!.handshakeSecret}`,
+        "x-tavelle-timestamp": ts2,
+        "x-tavelle-signature": sig2,
+      });
+      const hsRes2 = await processOcpHandshake(env, tenant.db, headers2, rawBody, hsPayload);
       expect(hsRes2.ok).toBe(true);
       if (hsRes2.ok) expect(hsRes2.response.deploymentRecorded).toBe(false);
 

@@ -1,0 +1,24 @@
+{
+  "manifestVersion": "1",
+  "appId": "hyperlynx-web",
+  "name": "HyperLynx Website",
+  "platform": "ocp",
+  "kind": "website",
+  "appVersion": "0.2.0",
+  "protocolVersion": "2026-03",
+  "sdk": {
+    "name": "@hyperlynx/ocp-web",
+    "version": "0.2.0"
+  },
+  "capabilities": [
+    "observability.traffic",
+    "observability.engagement",
+    "observability.events",
+    "observability.health",
+    "observability.ai_agents",
+    "leads.inbound"
+  ],
+  "intents": [
+    { "id": "tap_pilot_request", "category": "demo_interest", "label": "Request TAP pilot" }
+  ]
+}

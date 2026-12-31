@@ -656,7 +656,7 @@ describe("05 & 06. Connector authentication, revocation & replay protection", ()
     }
   });
 
-  it.fails("FINDING HLX-SEC-011: replaying an identical signed handshake within 5m must be rejected", async () => {
+  it("HLX-SEC-011: replaying an identical signed handshake within 5m is rejected", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -695,7 +695,7 @@ describe("05 & 06. Connector authentication, revocation & replay protection", ()
         env,
         dummyCtx,
       );
-      expect([401, 409]).toContain(replay.status);
+      expect(replay.status).toBe(409);
     } finally {
       sqlite.close();
     }
@@ -771,7 +771,7 @@ describe("07 & 08. Public analytics key restrictions & malformed event rejection
     }
   });
 
-  it.fails("FINDING HLX-SEC-010: public ocp_pub_* key must not accept forged conversion_confirmed", async () => {
+  it("HLX-SEC-010: public ocp_pub_* key rejects forged conversion_confirmed", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);

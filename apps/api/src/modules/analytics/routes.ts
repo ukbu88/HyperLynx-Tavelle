@@ -97,7 +97,15 @@ analyticsRoutes.post("/collect/:key", async (c) => {
         ? { eventId: evtId, type: "pageview" as const, path: parsed.data.path, referrer: parsed.data.referrer ?? null }
         : t === "call_click" || t === "whatsapp_click" || t === "booking_click"
           ? { eventId: evtId, type: "conversion_intent" as const, path: parsed.data.path, intent: t, label: parsed.data.label ?? null }
-          : { eventId: evtId, type: "conversion_confirmed" as const, path: parsed.data.path, kind: t };
+          : {
+              // HLX-SEC-010: Browser beacons on legacy /api/collect cannot assert host-confirmed conversions.
+              eventId: evtId,
+              type: "conversion_intent" as const,
+              path: parsed.data.path,
+              intent: "form_submit_attempt" as const,
+              intentCategory: "form_interaction" as const,
+              label: `legacy_collect:${t}`,
+            };
     await ingestOcpEventBatch(
       db,
       ocpEnv,
@@ -109,6 +117,7 @@ analyticsRoutes.post("/collect/:key", async (c) => {
         events: [ocpEvent],
       },
       originHost,
+      { authority: "browser_observed" },
     ).catch(() => undefined);
   }
 

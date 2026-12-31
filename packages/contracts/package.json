@@ -16,6 +16,7 @@
     "build": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@hyperlynx/ocp-contracts": "workspace:*",
     "zod": "^4.1.12"
   },
   "devDependencies": {

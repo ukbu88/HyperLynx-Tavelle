@@ -167,6 +167,7 @@ export const ocpEventsRaw = sqliteTable(
     eventId: text("event_id").notNull(),
     sessionKey: text("session_key").notNull(),
     eventType: text("event_type").notNull(),
+    eventAuthority: text("event_authority").notNull().default("browser_observed"),
     path: text("path").notNull(),
     payloadJson: text("payload_json").notNull(),
     occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull(),
@@ -353,6 +354,9 @@ export const ocpLeadAttributions = sqliteTable(
     utmSource: text("utm_source"),
     utmMedium: text("utm_medium"),
     utmCampaign: text("utm_campaign"),
+    experimentsJson: text("experiments_json"),
+    appVersion: text("app_version"),
+    deploymentId: text("deployment_id"),
     touchedContentSlugsJson: text("touched_content_slugs_json").notNull().default("[]"),
     submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
@@ -482,6 +486,63 @@ export const ocpDeployments = sqliteTable(
       table.businessId,
       table.environmentId,
       table.deployedAt,
+    ),
+  ],
+);
+
+/**
+ * Atomic replay-protection ledger for signed OCP control-plane handshakes.
+ * Records expire shortly after the signature skew window and are pruned by Cron.
+ */
+export const ocpHandshakeReplays = sqliteTable(
+  "ocp_handshake_replays",
+  {
+    replayKey: text("replay_key").primaryKey(),
+    environmentId: text("environment_id"),
+    credentialScope: text("credential_scope").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [index("ocp_handshake_replays_expires_idx").on(table.expiresAt)],
+);
+
+/**
+ * Daily rollups of generic, industry-independent intents and media milestones.
+ */
+export const ocpDailyIntentMetrics = sqliteTable(
+  "ocp_daily_intent_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(), // YYYY-MM-DD
+    intentCategory: text("intent_category").notNull(),
+    intentName: text("intent_name").notNull(),
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    count: integer("count").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_intent_metrics_uidx").on(
+      table.environmentId,
+      table.day,
+      table.intentCategory,
+      table.intentName,
+      table.path,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_intent_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
     ),
   ],
 );

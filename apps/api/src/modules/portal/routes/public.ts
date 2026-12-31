@@ -362,8 +362,10 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
     );
   }
 
-  // Record explicit OCP attribution & server-confirmed conversion (non-blocking).
-  await recordLeadAttribution(db, {
+  // Record explicit OCP attribution & host-confirmed conversion.
+  // Register with waitUntil BEFORE awaiting so upstream client timeouts cannot cancel
+  // attribution persistence after addLead() has already committed the CRM record.
+  const attrWork = recordLeadAttribution(db, {
     orgId: business.orgId,
     businessId: business.id,
     clientId: made.customer.id,
@@ -377,6 +379,12 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
   }).catch((err) => {
     console.error("[ocp] attribution recording failed:", err);
   });
+  try {
+    c.executionCtx.waitUntil(attrWork);
+  } catch {
+    // Non-Workers test runtime without executionCtx.
+  }
+  await attrWork;
 
   const origin = resolvePublicOrigin(c.env, c.req.url);
   const subject =
