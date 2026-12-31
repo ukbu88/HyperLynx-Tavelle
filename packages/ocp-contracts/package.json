@@ -1,7 +1,7 @@
 {
   "name": "@hyperlynx/ocp-contracts",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "Versioned HyperLynx OCP protocol contracts: capabilities, manifests, handshake, intents, publishing, and observability events.",
   "exports": {

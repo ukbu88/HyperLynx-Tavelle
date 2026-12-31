@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -68,7 +68,7 @@ function collectExportPaths(exportsField) {
 }
 
 async function main() {
-  await rm(outDir, { recursive: true, force: true });
+  // Preserve prior version tarballs (e.g. 0.6.0) alongside new release artifacts.
   await mkdir(outDir, { recursive: true });
 
   const artifacts = [];
@@ -153,9 +153,9 @@ async function main() {
       console.log(`[ocp:pack] Browser-bundle audit passed for ${OCP_WEB_BROWSER_BUNDLES.length} @hyperlynx/ocp-web modules`);
     }
 
-    // Also assert expected 0.6.0 release version.
-    if (packedPkg.version !== "0.6.0") {
-      throw new Error(`${pkg.name} expected version 0.6.0, got ${packedPkg.version}.`);
+    // Also assert expected 0.7.0 release version.
+    if (packedPkg.version !== "0.7.0") {
+      throw new Error(`${pkg.name} expected version 0.7.0, got ${packedPkg.version}.`);
     }
 
     artifacts.push({

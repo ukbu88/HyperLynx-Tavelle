@@ -3023,10 +3023,14 @@ export function createTavelleOcpHost(db: TavelleDb, env?: Env): OcpHost {
 
   const geminiKey = env?.GEMINI_API_KEY?.trim();
   const parsedGeminiTimeout = env?.GEMINI_TIMEOUT_MS ? Number(env.GEMINI_TIMEOUT_MS) : NaN;
+  const geminiModel =
+    env?.GEMINI_SYSTEM2_MODEL?.trim() ||
+    env?.GEMINI_MODEL?.trim() ||
+    "gemini-3.5-flash-lite";
   const system2 = geminiKey
     ? createGeminiSystem2Provider({
         apiKey: geminiKey,
-        model: env?.GEMINI_SYSTEM2_MODEL?.trim() || env?.GEMINI_MODEL?.trim() || undefined,
+        model: geminiModel,
         timeoutMs:
           Number.isFinite(parsedGeminiTimeout) && parsedGeminiTimeout > 0
             ? parsedGeminiTimeout
@@ -3034,9 +3038,30 @@ export function createTavelleOcpHost(db: TavelleDb, env?: Env): OcpHost {
       })
     : undefined;
 
+  const primarySecrets = createAesGcmSecretManager(keyMaterial);
+  const legacyKey =
+    env?.CONNECTOR_SECRET_KEY?.trim() &&
+    env?.BETTER_AUTH_SECRET?.trim() &&
+    env.CONNECTOR_SECRET_KEY.trim() !== env.BETTER_AUTH_SECRET.trim()
+      ? env.BETTER_AUTH_SECRET.trim()
+      : null;
+  const legacySecrets = legacyKey ? createAesGcmSecretManager(legacyKey) : null;
+  const secrets = legacySecrets
+    ? {
+        encrypt: (plaintext: string) => primarySecrets.encrypt(plaintext),
+        decrypt: async (ciphertext: string) => {
+          try {
+            return await primarySecrets.decrypt(ciphertext);
+          } catch {
+            return legacySecrets.decrypt(ciphertext);
+          }
+        },
+      }
+    : primarySecrets;
+
   return createOcpHost({
     storage: createD1OcpStorageAdapter(db),
-    secrets: createAesGcmSecretManager(keyMaterial),
+    secrets,
     outcomes: createTavelleOutcomesAdapter(db),
     ...(system1 ? { system1 } : {}),
     ...(research ? { research } : {}),

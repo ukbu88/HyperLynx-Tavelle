@@ -9,6 +9,8 @@ import {
   DIRECTION_LABELS,
   LIFECYCLE_LABELS,
   SEVERITY_LABELS,
+  isBlueprintCoverageGap,
+  stripDeterministicPrefix,
 } from "./commandLabels";
 
 export function PortfolioOverviewTab({
@@ -30,6 +32,8 @@ export function PortfolioOverviewTab({
 }) {
   const { summary, businesses, urgentFindings, groupedIssues, emergingTrends } = data;
   const attentionCount = businesses.filter((b) => b.status === "attention").length;
+  const visibleTrends = emergingTrends.filter((s) => !isBlueprintCoverageGap(s));
+  const coverageGapCount = emergingTrends.length - visibleTrends.length;
 
   return (
     <div className="ocp-stack">
@@ -123,7 +127,21 @@ export function PortfolioOverviewTab({
                       <span className="cmd-muted num">P{Math.round(sig.priorityScore)}</span>
                     </div>
                     <strong className="cmd-finding-btn__title">{sig.title}</strong>
-                    <p className="cmd-finding-btn__desc">{sig.summary}</p>
+                    <p className="cmd-finding-btn__desc">
+                      {(() => {
+                        const clean = stripDeterministicPrefix(sig.summary);
+                        return (
+                          <>
+                            {clean.isRuleBased && (
+                              <span className="pill cmd-badge--rule-based" style={{ marginRight: 6 }}>
+                                Rule-based review
+                              </span>
+                            )}
+                            {clean.text}
+                          </>
+                        );
+                      })()}
+                    </p>
                     <div className="cmd-finding-btn__meta">
                       <span>
                         {sig.businessId
@@ -191,15 +209,30 @@ export function PortfolioOverviewTab({
           <h2 id="cmd-trends-heading" className="frame__title">
             Emerging positive &amp; portfolio trends
           </h2>
-          <span className="pill">{emergingTrends.length}</span>
+          <span className="pill">{visibleTrends.length}</span>
         </div>
-        {emergingTrends.length === 0 ? (
+        {coverageGapCount > 0 && (
+          <div className="cmd-coverage-card" style={{ margin: "0 12px 12px" }} role="note">
+            <div className="cmd-coverage-card__main">
+              <strong>Blueprint coverage onboarding</strong>
+              <span className="cmd-muted">
+                {coverageGapCount} repeated coverage{" "}
+                {coverageGapCount === 1 ? "notice is" : "notices are"} grouped under Findings &amp;
+                Groups.
+              </span>
+            </div>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => onSwitchTab("findings")}>
+              Review
+            </button>
+          </div>
+        )}
+        {visibleTrends.length === 0 ? (
           <p className="ocp-pad cmd-muted">
             No emerging positive or portfolio-level trends detected in the current window yet.
           </p>
         ) : (
           <div className="ocp-card-grid">
-            {emergingTrends.map((sig) => (
+            {visibleTrends.map((sig) => (
               <button
                 key={sig.id}
                 type="button"

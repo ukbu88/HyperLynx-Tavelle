@@ -38,7 +38,7 @@ crons = ["*/5 * * * *"]
 # Secrets (do not put in vars): BETTER_AUTH_SECRET via `wrangler secret put`
 [env.staging]
 name = "tavelle-api-staging"
-vars = { ENVIRONMENT = "staging", BETTER_AUTH_URL = "https://tavelle-api-staging.ukbu88.workers.dev", PLATFORM_ADMIN_EMAILS = "ukbu88@proton.me" }
+vars = { ENVIRONMENT = "staging", BETTER_AUTH_URL = "https://tavelle-api-staging.ukbu88.workers.dev", PLATFORM_ADMIN_EMAILS = "ukbu88@proton.me", GEMINI_SYSTEM2_MODEL = "gemini-3.5-flash-lite" }
 
 [[env.staging.d1_databases]]
 binding = "DB"
@@ -65,7 +65,7 @@ crons = ["*/5 * * * *"]
 # (real Better Auth enforced, no dev bypass, no seed tools, no logged links).
 [env.production]
 name = "tavelle"
-vars = { BETTER_AUTH_URL = "https://tavelle.ukbu88.workers.dev", PLATFORM_ADMIN_EMAILS = "ukbu88@proton.me" }
+vars = { BETTER_AUTH_URL = "https://tavelle.ukbu88.workers.dev", PLATFORM_ADMIN_EMAILS = "ukbu88@proton.me", GEMINI_SYSTEM2_MODEL = "gemini-3.5-flash-lite" }
 
 [[env.production.d1_databases]]
 binding = "DB"

@@ -2533,6 +2533,7 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
     name: "remember_user_fact",
     description:
       "Save a lasting fact, preference, workflow rule, goal, or communication style note into this user's private persistent memory so you remember it in future chats.",
+    requiredPermission: "note:write",
     parameters: {
       type: "object",
       properties: {
@@ -2585,6 +2586,7 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
   {
     name: "forget_user_fact",
     description: "Remove a saved memory belonging to the current user by its memory ID.",
+    requiredPermission: "note:write",
     parameters: {
       type: "object",
       properties: {

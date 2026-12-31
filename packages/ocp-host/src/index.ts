@@ -203,6 +203,7 @@ export {
 } from "./signals/portfolio.js";
 export {
   DEFAULT_SYSTEM1_BUDGET,
+  applyEscalationCalibration,
   assessSignalWithSystem1,
   createJevSystem1Provider,
   createMockSystem1Provider,
@@ -214,6 +215,7 @@ export {
   type System1AssessmentSource,
 } from "./signals/system1.js";
 export {
+  BLUEPRINT_GAP_COOLDOWN_DAYS,
   applySignalAction,
   computePriorityScore,
   generateAttentionDigest,
@@ -333,6 +335,7 @@ export {
   computeMsprtTwoProportion,
   computeSrmCheck,
   evaluateExperimentStatistics,
+  recommendedMsprtTau,
   type EvaluateExperimentStatisticsInput,
   type MsprtResult,
   type SrmCheckResult,

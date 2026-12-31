@@ -5,7 +5,7 @@ import {
   DataQualityStatusPill,
   MetricDefinitionsDisclosure,
 } from "./DataQualityBadge";
-import { fmtMs, fmtPct, shortHash } from "./formatters";
+import { fmtAttributionPath, fmtMs, fmtPct, isUnattributedPath, shortHash } from "./formatters";
 
 export function PagesSectionsView({ data }: { data: OcpPagesAndSectionsData }) {
   const [sectionTab, setSectionTab] = useState<"pages" | "sections">("pages");
@@ -109,8 +109,8 @@ export function PagesSectionsView({ data }: { data: OcpPagesAndSectionsData }) {
                   pages.map((p) => (
                     <tr key={p.path}>
                       <td>
-                        <div className="mono">
-                          <strong>{p.path}</strong>
+                        <div className={isUnattributedPath(p.path) ? "ocp-path-unattributed" : "mono"}>
+                          <strong>{fmtAttributionPath(p.path)}</strong>
                         </div>
                         <div className="ocp-row-sub">
                           {p.title && <span>{p.title}</span>}
@@ -201,8 +201,11 @@ export function PagesSectionsView({ data }: { data: OcpPagesAndSectionsData }) {
                           {s.inBlueprint && <span className="ocp-tag">Blueprint</span>}
                         </div>
                       </td>
-                      <td className="mono" data-label="Page">
-                        {s.path}
+                      <td
+                        className={isUnattributedPath(s.path) ? "ocp-path-unattributed" : "mono"}
+                        data-label="Page"
+                      >
+                        {fmtAttributionPath(s.path)}
                       </td>
                       <td data-label="Status">
                         <DataQualityStatusPill

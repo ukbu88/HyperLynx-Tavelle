@@ -44,6 +44,9 @@ const RESERVED_CONVERSION_EVENT_NAMES = new Set([
   "deal_won",
   "revenue_recorded",
   "payment_confirmed",
+  "payment_received",
+  "order_completed",
+  "invoice_paid",
 ]);
 
 /**

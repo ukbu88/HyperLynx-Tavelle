@@ -1,7 +1,14 @@
 import { formatAud } from "@tavelle/contracts";
 import type { OcpCommercialFunnelData, OcpExperimentsData } from "../../lib/api";
 import { DataQualityBadge, MetricDefinitionsDisclosure } from "./DataQualityBadge";
-import { CHANNEL_LABELS, fmtMins, fmtPct, fmtShortDate } from "./formatters";
+import {
+  CHANNEL_LABELS,
+  fmtAttributionPath,
+  fmtMins,
+  fmtPct,
+  fmtShortDate,
+  isUnattributedPath,
+} from "./formatters";
 
 const SAMPLE_STATUS_LABELS: Record<string, string> = {
   sufficient: "Sufficient sample",
@@ -212,7 +219,12 @@ export function CommercialAttributionView({
                 ) : (
                   commercial.byEntryPath.map((ep) => (
                     <tr key={ep.path}>
-                      <td className="mono">{ep.path}</td>
+                      <td
+                        className={isUnattributedPath(ep.path) ? "ocp-path-unattributed" : "mono"}
+                        title={isUnattributedPath(ep.path) ? "Origin page was not captured for this conversion" : undefined}
+                      >
+                        {fmtAttributionPath(ep.path)}
+                      </td>
                       <td className="num" data-label="Enquiries">
                         {ep.enquiries}
                       </td>
@@ -403,7 +415,17 @@ export function CommercialAttributionView({
                       )}
                     </td>
                     <td className="mono" data-label="Path">
-                      {row.entryPath ?? "—"} → {row.conversionPath ?? "—"}
+                      <span
+                        className={isUnattributedPath(row.entryPath) ? "ocp-path-unattributed" : undefined}
+                      >
+                        {fmtAttributionPath(row.entryPath)}
+                      </span>{" "}
+                      →{" "}
+                      <span
+                        className={isUnattributedPath(row.conversionPath) ? "ocp-path-unattributed" : undefined}
+                      >
+                        {fmtAttributionPath(row.conversionPath)}
+                      </span>
                     </td>
                     <td data-label="Pipeline / Stage">
                       {row.pipelineName || row.stageName

@@ -25,6 +25,30 @@ export async function listBusinessesForOrg(db: TavelleDb, orgId: string) {
 }
 
 /**
+ * Returns the business ID allowlist for a membership, or `null` when unrestricted.
+ * Owners always get `null`; non-owners with 0 allowlist rows also get `null`
+ * (backward-compatible). 1+ allowlist rows strictly restrict access to those IDs.
+ */
+export async function resolveAllowedBusinessIds(
+  db: TavelleDb,
+  tenant: { orgId: string; membershipId?: string; role: string },
+): Promise<string[] | null> {
+  if (tenant.role === "owner" || !tenant.membershipId) return null;
+  const rows = await db
+    .select({ businessId: membershipBusinessAccess.businessId })
+    .from(membershipBusinessAccess)
+    .where(
+      and(
+        eq(membershipBusinessAccess.orgId, tenant.orgId),
+        eq(membershipBusinessAccess.membershipId, tenant.membershipId),
+      ),
+    )
+    .all();
+  if (rows.length === 0) return null;
+  return rows.map((r) => r.businessId);
+}
+
+/**
  * Active businesses a specific org member is allowed to access.
  * Owners always see all businesses; non-owners with 0 allowlist rows also see
  * all (backward-compatible). 1+ allowlist rows strictly restrict access.
@@ -35,20 +59,12 @@ export async function listAllowedBusinessesForUser(
   membershipId: string | undefined,
   role: string,
 ) {
-  const all = await listBusinessesForOrg(db, orgId);
-  if (role === "owner" || !membershipId) return all;
-  const rows = await db
-    .select({ businessId: membershipBusinessAccess.businessId })
-    .from(membershipBusinessAccess)
-    .where(
-      and(
-        eq(membershipBusinessAccess.orgId, orgId),
-        eq(membershipBusinessAccess.membershipId, membershipId),
-      ),
-    )
-    .all();
-  if (rows.length === 0) return all;
-  const allowed = new Set(rows.map((r) => r.businessId));
+  const [all, allowedIds] = await Promise.all([
+    listBusinessesForOrg(db, orgId),
+    resolveAllowedBusinessIds(db, { orgId, membershipId, role }),
+  ]);
+  if (allowedIds === null) return all;
+  const allowed = new Set(allowedIds);
   return all.filter((b) => allowed.has(b.id));
 }
 
@@ -59,8 +75,9 @@ export async function isBusinessAllowedForUser(
   role: string,
   businessId: string,
 ): Promise<boolean> {
-  const allowed = await listAllowedBusinessesForUser(db, orgId, membershipId, role);
-  return allowed.some((b) => b.id === businessId);
+  const allowedIds = await resolveAllowedBusinessIds(db, { orgId, membershipId, role });
+  if (allowedIds === null) return true;
+  return allowedIds.includes(businessId);
 }
 
 /** Business ID allowlists keyed by membershipId for an org. */

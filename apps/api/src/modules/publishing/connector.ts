@@ -152,7 +152,16 @@ export async function dispatchPublication(
       connectorEncryptionKey(env),
     );
   } catch {
-    return { error: "Could not decrypt website connection credentials.", status: 400 };
+    const legacyKey = env.BETTER_AUTH_SECRET?.trim();
+    if (env.CONNECTOR_SECRET_KEY?.trim() && legacyKey && legacyKey !== env.CONNECTOR_SECRET_KEY.trim()) {
+      try {
+        secret = await decryptSecret(connection.credentialCiphertext, legacyKey);
+      } catch {
+        return { error: "Could not decrypt website connection credentials.", status: 400 };
+      }
+    } else {
+      return { error: "Could not decrypt website connection credentials.", status: 400 };
+    }
   }
 
   const existingPub = opts.retryPublicationId

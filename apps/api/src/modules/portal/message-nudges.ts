@@ -147,7 +147,7 @@ export type NudgeSweepResult = {
 export async function processUnseenMessageNudges(
   env: Env,
   db: TavelleDb,
-  opts: { minAgeMs?: number; now?: Date; origin?: string } = {},
+  opts: { minAgeMs?: number; now?: Date; origin?: string; orgId?: string } = {},
 ): Promise<NudgeSweepResult> {
   const now = opts.now ?? new Date();
   const minAgeMs = opts.minAgeMs ?? UNSEEN_NUDGE_MS;
@@ -173,6 +173,7 @@ export async function processUnseenMessageNudges(
     .innerJoin(clients, eq(clients.id, customerMessages.clientId))
     .where(
       and(
+        opts.orgId ? eq(customerMessages.orgId, opts.orgId) : undefined,
         isNull(customerMessages.seenAt),
         isNull(customerMessages.nudgedAt),
         isNull(clients.deletedAt),

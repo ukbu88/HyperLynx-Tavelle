@@ -115,12 +115,26 @@ export function chiSquaredSurvivalPValue(chiSq: number, df: number): number {
   if (!Number.isFinite(df) || df <= 0) {
     throw new RangeError(`Degrees of freedom must be positive and finite; received ${df}`);
   }
+  if (Number.isNaN(chiSq)) {
+    throw new RangeError("chiSq must not be NaN");
+  }
   if (chiSq <= 0) return 1;
   if (!Number.isFinite(chiSq)) return 0;
   if (df === 1) {
     return erfc(Math.sqrt(chiSq / 2));
   }
   return regularizedGammaQ(df / 2, chiSq / 2);
+}
+
+/**
+ * Recommends a baseline-scaled mSPRT mixing scale `tau` clamped to [0.005, 0.05].
+ * Returns the default 0.05 when `baselineRate` is non-finite or <= 0.
+ */
+export function recommendedMsprtTau(baselineRate: number): number {
+  if (!Number.isFinite(baselineRate) || baselineRate <= 0) {
+    return DEFAULT_TAU;
+  }
+  return Math.max(0.005, Math.min(DEFAULT_TAU, baselineRate * 0.25));
 }
 
 export interface SrmCheckResult {
@@ -306,6 +320,8 @@ export interface EvaluateExperimentStatisticsInput {
   srmAlpha?: number;
   guardrailsBreached?: readonly string[];
   tau?: number;
+  /** When true and `tau` is omitted, scales `tau` from control conversion rate via `recommendedMsprtTau`. */
+  autoScaleTau?: boolean;
 }
 
 /**
@@ -321,7 +337,11 @@ export function evaluateExperimentStatistics(
 ): OcpExperimentStats {
   const alpha = input.alpha ?? DEFAULT_ALPHA;
   const srmAlpha = input.srmAlpha ?? DEFAULT_SRM_ALPHA;
-  const tau = input.tau ?? DEFAULT_TAU;
+  const controlRateForTau =
+    input.controlExposures > 0 ? input.controlConversions / input.controlExposures : 0;
+  const tau =
+    input.tau ??
+    (input.autoScaleTau ? recommendedMsprtTau(controlRateForTau) : DEFAULT_TAU);
   const guardrailsBreached = [...(input.guardrailsBreached ?? [])].filter(
     (g) => g.trim().length > 0,
   );

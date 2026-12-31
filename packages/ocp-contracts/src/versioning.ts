@@ -14,7 +14,7 @@ export const OCP_PROTOCOL_VERSION = "2026-03" as const;
 export const OCP_BLUEPRINT_SCHEMA_VERSION = "1.0" as const;
 export const LEGACY_CONNECTOR_PROTOCOL_VERSION = "2026-01" as const;
 export const OCP_PUBLISHING_PROTOCOL_VERSION = "2026-01" as const;
-export const OCP_CONTRACTS_PACKAGE_VERSION = "0.6.0" as const;
+export const OCP_CONTRACTS_PACKAGE_VERSION = "0.7.0" as const;
 
 export const OCP_SUPPORTED_PROTOCOL_VERSIONS = [
   OCP_PROTOCOL_VERSION,

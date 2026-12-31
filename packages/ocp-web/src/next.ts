@@ -47,7 +47,7 @@ export function createOcpNextProxy(opts: CreateOcpNextProxyOptions = {}) {
     if (!endpoint) return;
     const siteKey = opts.siteKey?.trim() || readEnv("NEXT_PUBLIC_OCP_SITE_KEY");
     const siteVersion =
-      opts.siteVersion?.trim() || readEnv("VERCEL_GIT_COMMIT_SHA")?.slice(0, 7) || "0.6.0";
+      opts.siteVersion?.trim() || readEnv("VERCEL_GIT_COMMIT_SHA")?.slice(0, 7) || "0.7.0";
     const environment = opts.environment ?? inferEnvironment();
 
     event.waitUntil(

@@ -5,6 +5,7 @@ import {
   businessModuleConfig,
   businesses,
   clients,
+  contacts,
   memberships,
   organisations,
   outreachMessages,
@@ -74,6 +75,16 @@ async function seedTwoBusinesses(db: ReturnType<typeof createMigratedTestDb>["db
     { id: "cli_a", orgId: "org_1", businessId: "biz_a", name: "Jordan Lee", status: "prospect" },
     { id: "cli_b", orgId: "org_1", businessId: "biz_b", name: "Other Lead", status: "prospect" },
   ]);
+  await db.insert(contacts).values({
+    id: "con_a",
+    orgId: "org_1",
+    businessId: "biz_a",
+    clientId: "cli_a",
+    name: "Jordan Lee",
+    email: "jordan@example.com",
+    phone: "0412 345 678",
+    isPrimary: true,
+  });
 }
 
 describe("website analytics collection & summary", () => {

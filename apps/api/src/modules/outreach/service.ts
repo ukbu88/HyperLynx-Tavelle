@@ -1,5 +1,5 @@
 import { and, asc, desc, eq } from "drizzle-orm";
-import { outreachMessages, outreachTemplates, type TavelleDb } from "@tavelle/db";
+import { contacts, outreachMessages, outreachTemplates, type TavelleDb } from "@tavelle/db";
 import {
   OutreachOps,
   type OutreachChannel,
@@ -257,15 +257,37 @@ export async function sendCustomerOutreach(
   const customer = await getCustomerInTenant(db, tenant, clientId);
   if (!customer) return { error: "Customer not found.", status: 404 };
 
+  const linkedContacts = await db
+    .select({ id: contacts.id, email: contacts.email, phone: contacts.phone })
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.orgId, tenant.orgId),
+        eq(contacts.businessId, tenant.businessId),
+        eq(contacts.clientId, clientId),
+      ),
+    )
+    .all();
+
   let recipient = input.recipient.trim();
+  let matchedContactId: string | null = input.contactId ?? null;
   let status: OutreachStatus = "failed";
   let error: string | null = null;
   const subject = input.channel === "email" ? input.subject?.trim() || "Message from our team" : null;
 
   if (input.channel === "email") {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipient)) {
+    const normalizedEmail = recipient.toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
       return { error: "Enter a valid email address.", status: 400 };
     }
+    const match = linkedContacts.find(
+      (c) => c.email?.trim().toLowerCase() === normalizedEmail,
+    );
+    if (!match) {
+      return { error: "Recipient email is not linked to this customer.", status: 400 };
+    }
+    recipient = normalizedEmail;
+    matchedContactId = matchedContactId ?? match.id;
     const settings = await getPortalSettings(db, tenant.orgId, tenant.businessId);
     const replyTo = settings.issuer?.email?.trim() || undefined;
     const res = await sendTransactionalEmail(env, {
@@ -290,7 +312,14 @@ export async function sendCustomerOutreach(
     if (!normalized) {
       return { error: "Enter a valid Australian or E.164 mobile number.", status: 400 };
     }
+    const match = linkedContacts.find(
+      (c) => c.phone && normalizePhoneToE164(c.phone) === normalized,
+    );
+    if (!match) {
+      return { error: "Recipient phone number is not linked to this customer.", status: 400 };
+    }
     recipient = normalized;
+    matchedContactId = matchedContactId ?? match.id;
     const res = await sendTransactionalSms(env, { to: normalized, body: input.body });
     if (res === "sent") status = "sent";
     else if (res === "unconfigured") {
@@ -311,7 +340,7 @@ export async function sendCustomerOutreach(
     orgId: tenant.orgId,
     businessId: tenant.businessId,
     clientId,
-    contactId: input.contactId ?? null,
+    contactId: matchedContactId,
     templateId: input.templateId ?? null,
     channel: input.channel,
     recipient,

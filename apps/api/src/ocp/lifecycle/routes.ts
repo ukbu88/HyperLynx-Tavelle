@@ -1,5 +1,7 @@
 import { Hono } from "hono";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { ocpBusinessKnowledge } from "@tavelle/db";
 import {
   OcpDecisionActionInputSchema,
   OcpDecisionCreateInputSchema,
@@ -36,6 +38,14 @@ function isAllowedBusiness(
   if (allowedBusinessIds === null) return true;
   if (!businessId) return false;
   return allowedBusinessIds.includes(businessId);
+}
+
+function areAllBusinessesAllowed(
+  allowedBusinessIds: readonly string[] | null,
+  businessIds: readonly string[],
+): boolean {
+  if (allowedBusinessIds === null) return true;
+  return businessIds.length > 0 && businessIds.every((id) => allowedBusinessIds.includes(id));
 }
 
 function actorPermissionsForRole(role: string): string[] {
@@ -77,9 +87,12 @@ ocpLifecycleRoutes.post("/ocp/v1/investigations/:id/research", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid research query." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
   const inv = await host.investigations.get(auth.tenant.orgId, c.req.param("id"));
-  if (!inv) return c.json({ error: "not_found" }, 404);
+  if (!inv || !areAllBusinessesAllowed(scope.allowedBusinessIds, inv.affectedBusinessIds)) {
+    return c.json({ error: "not_found" }, 404);
+  }
 
   const res = await host.research.execute({
     orgId: auth.tenant.orgId,
@@ -101,9 +114,12 @@ ocpLifecycleRoutes.post("/ocp/v1/investigations/:id/reason", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { force?: boolean } | null;
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
   const inv = await host.investigations.get(auth.tenant.orgId, c.req.param("id"));
-  if (!inv) return c.json({ error: "not_found" }, 404);
+  if (!inv || !areAllBusinessesAllowed(scope.allowedBusinessIds, inv.affectedBusinessIds)) {
+    return c.json({ error: "not_found" }, 404);
+  }
 
   const primaryBusinessId = inv.affectedBusinessIds[0] ?? null;
   const [businessContext, researchRecords, knowledgeEntries] = await Promise.all([
@@ -141,12 +157,36 @@ ocpLifecycleRoutes.get("/ocp/v1/system2-runs", async (c) => {
   const auth = await authScope(c);
   if ("status" in auth) return c.json(auth.body, auth.status);
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const investigationId = c.req.query("investigationId")?.trim() || undefined;
+  if (investigationId && scope.allowedBusinessIds !== null) {
+    const inv = await host.investigations.get(auth.tenant.orgId, investigationId);
+    if (!inv || !areAllBusinessesAllowed(scope.allowedBusinessIds, inv.affectedBusinessIds)) {
+      return c.json({ error: "not_found" }, 404);
+    }
+  }
   const runs = await host.system2.listRuns(auth.tenant.orgId, {
-    investigationId: c.req.query("investigationId")?.trim() || undefined,
+    investigationId,
     limit: parseLimit(c.req.query("limit")),
   });
-  return c.json({ runs });
+  if (scope.allowedBusinessIds === null) {
+    return c.json({ runs });
+  }
+  const allowedCache = new Map<string, boolean>();
+  const filteredRuns = [];
+  for (const run of runs) {
+    const invId = run.investigationId;
+    if (!invId) continue;
+    let allowed = allowedCache.get(invId);
+    if (allowed === undefined) {
+      const inv = await host.investigations.get(auth.tenant.orgId, invId);
+      allowed = Boolean(inv && areAllBusinessesAllowed(scope.allowedBusinessIds, inv.affectedBusinessIds));
+      allowedCache.set(invId, allowed);
+    }
+    if (allowed) filteredRuns.push(run);
+  }
+  return c.json({ runs: filteredRuns });
 });
 
 /* ——— Phase 07: Decision Management & Governed Execution ——— */
@@ -179,6 +219,10 @@ ocpLifecycleRoutes.post("/ocp/v1/decisions", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid decision payload." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (!isAllowedBusiness(scope.allowedBusinessIds, parsed.data.businessId)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
   const host = createTavelleOcpHost(db, c.env);
   try {
     const decision = await host.decisions.create(auth.tenant.orgId, parsed.data, {
@@ -215,7 +259,12 @@ ocpLifecycleRoutes.patch("/ocp/v1/decisions/:id", async (c) => {
   if (!body || typeof body !== "object") return c.json({ error: "invalid_body" }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const existing = await host.decisions.get(auth.tenant.orgId, c.req.param("id"));
+  if (!existing || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   try {
     const decision = await host.decisions.update(auth.tenant.orgId, c.req.param("id"), body, {
       actorId: auth.tenant.actorUserId,
@@ -236,7 +285,12 @@ ocpLifecycleRoutes.post("/ocp/v1/decisions/:id/action", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid decision action." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const existing = await host.decisions.get(auth.tenant.orgId, c.req.param("id"));
+  if (!existing || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   try {
     const decision = await host.decisions.action(auth.tenant.orgId, c.req.param("id"), parsed.data, {
       actorId: auth.tenant.actorUserId,
@@ -264,7 +318,12 @@ ocpLifecycleRoutes.post("/ocp/v1/decisions/:id/execute", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Provide idempotencyKey." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const existing = await host.decisions.get(auth.tenant.orgId, c.req.param("id"));
+  if (!existing || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   try {
     const result = await host.decisions.execute(auth.tenant.orgId, c.req.param("id"), {
       actorId: auth.tenant.actorUserId,
@@ -293,7 +352,17 @@ ocpLifecycleRoutes.post("/ocp/v1/decisions/:id/rollback", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Provide executionId and reason." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const decisionId = c.req.param("id");
+  const existing = await host.decisions.get(auth.tenant.orgId, decisionId);
+  if (!existing || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const executions = await host.decisions.listExecutions(auth.tenant.orgId, { decisionId, limit: 100 });
+  if (!executions.some((e) => e.id === parsed.data.executionId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   try {
     const result = await host.decisions.rollback(auth.tenant.orgId, parsed.data.executionId, {
       actorId: auth.tenant.actorUserId,
@@ -338,6 +407,10 @@ ocpLifecycleRoutes.post("/ocp/v1/experiments", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid experiment payload." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (!isAllowedBusiness(scope.allowedBusinessIds, parsed.data.businessId)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
   const host = createTavelleOcpHost(db, c.env);
   const experiment = await host.experiments.create(auth.tenant.orgId, parsed.data);
   return c.json({ ok: true, experiment }, 201);
@@ -361,7 +434,12 @@ ocpLifecycleRoutes.post("/ocp/v1/experiments/:id/analyze", async (c) => {
   if ("status" in auth) return c.json(auth.body, auth.status);
   const body = (await c.req.json().catch(() => ({}))) as { guardrailsBreached?: string[] } | null;
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
   const host = createTavelleOcpHost(db, c.env);
+  const existing = await host.experiments.get(auth.tenant.orgId, c.req.param("id"));
+  if (!existing || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   try {
     const result = await host.experiments.analyze(auth.tenant.orgId, c.req.param("id"), {
       guardrailsBreached: Array.isArray(body?.guardrailsBreached) ? body.guardrailsBreached : undefined,
@@ -415,7 +493,15 @@ ocpLifecycleRoutes.post("/ocp/v1/evaluations", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid evaluation payload." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (!isAllowedBusiness(scope.allowedBusinessIds, parsed.data.businessId)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
   const host = createTavelleOcpHost(db, c.env);
+  const decision = await host.decisions.get(auth.tenant.orgId, parsed.data.decisionId);
+  if (!decision || !isAllowedBusiness(scope.allowedBusinessIds, decision.businessId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   const evaluation = await host.evaluations.evaluate(auth.tenant.orgId, {
     ...parsed.data,
     experimentId: parsed.data.experimentId ?? undefined,
@@ -467,6 +553,15 @@ ocpLifecycleRoutes.post("/ocp/v1/knowledge", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid knowledge payload." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (scope.allowedBusinessIds !== null) {
+    if (
+      parsed.data.scope === "portfolio_anonymized" ||
+      !isAllowedBusiness(scope.allowedBusinessIds, parsed.data.businessId)
+    ) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+  }
   const host = createTavelleOcpHost(db, c.env);
   const entry = await host.knowledge.record(auth.tenant.orgId, {
     ...parsed.data,
@@ -482,6 +577,28 @@ ocpLifecycleRoutes.post("/ocp/v1/knowledge/:id/supersede", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Invalid replacement knowledge payload." }, 400);
 
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (scope.allowedBusinessIds !== null) {
+    const existing = await db
+      .select({ businessId: ocpBusinessKnowledge.businessId, scope: ocpBusinessKnowledge.scope })
+      .from(ocpBusinessKnowledge)
+      .where(
+        and(
+          eq(ocpBusinessKnowledge.orgId, auth.tenant.orgId),
+          eq(ocpBusinessKnowledge.id, c.req.param("id")),
+        ),
+      )
+      .get();
+    if (!existing || existing.scope === "portfolio_anonymized" || !isAllowedBusiness(scope.allowedBusinessIds, existing.businessId)) {
+      return c.json({ error: "not_found" }, 404);
+    }
+    if (
+      parsed.data.scope === "portfolio_anonymized" ||
+      !isAllowedBusiness(scope.allowedBusinessIds, parsed.data.businessId)
+    ) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+  }
   const host = createTavelleOcpHost(db, c.env);
   try {
     const res = await host.knowledge.supersede(auth.tenant.orgId, c.req.param("id"), {
@@ -545,6 +662,10 @@ ocpLifecycleRoutes.put("/ocp/v1/providers/config", async (c) => {
     );
   }
   const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(db, auth.tenant.orgId, auth.tenant.membershipId, auth.tenant.role);
+  if (scope.isRestricted) {
+    return c.json({ error: "forbidden" }, 403);
+  }
   const host = createTavelleOcpHost(db, c.env);
   const policy = await host.providers.upsertConfig(auth.tenant.orgId, parsed.data, {
     updatedBy: auth.tenant.actorUserId,

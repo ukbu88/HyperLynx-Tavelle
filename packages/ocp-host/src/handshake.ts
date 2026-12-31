@@ -40,7 +40,7 @@ export const DEFAULT_OCP_PRIVACY: OcpPrivacyConfig = {
   collectHealth: true,
 };
 
-export const OCP_HOST_PACKAGE_VERSION = "0.6.0" as const;
+export const OCP_HOST_PACKAGE_VERSION = "0.7.0" as const;
 
 export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
@@ -57,7 +57,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-web",
     platform: "ocp",
-    version: "0.6.0",
+    version: "0.7.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
       "Zero-dependency, cookieless, framework-agnostic browser observability SDK, attribution sanitiser, lead sync helper, React hooks, Next.js proxy helper, Blueprint extractor, and Node HMAC handshake client.",
@@ -83,7 +83,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
     capabilities: [
       ...SUPPORTED_CAPABILITY_KEYS,
     ],
-    compatibility: { "@hyperlynx/ocp-contracts": "0.6.0", protocol: OCP_PROTOCOL_VERSION },
+    compatibility: { "@hyperlynx/ocp-contracts": "0.7.0", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "docs/ocp/HOST_RUNTIME.md",
   },
 ];

@@ -9,8 +9,15 @@ import {
   customerMessages,
   memberships,
   membershipBusinessAccess,
+  ocpBusinessClusters,
+  ocpBusinessKnowledge,
+  ocpDecisions,
   ocpEnvironments,
   ocpEventsRaw,
+  ocpExperiments,
+  ocpInvestigations,
+  ocpSignals,
+  ocpSystem2Runs,
   organisations,
   portalAccess,
   rateLimits,
@@ -367,7 +374,7 @@ describe("02. Cross-organisation access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-001: Org A cannot overwrite Org B portal user password via provisionPortalAccount", async () => {
+  it("HLX-SEC-001: Org A cannot overwrite Org B portal user password via provisionPortalAccount", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -396,7 +403,7 @@ describe("02. Cross-organisation access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-001: portal provisioning must not create PLATFORM_ADMIN_EMAILS with emailVerified=true", async () => {
+  it("HLX-SEC-001: portal provisioning must not create PLATFORM_ADMIN_EMAILS with emailVerified=true", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -426,7 +433,7 @@ describe("02. Cross-organisation access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-005: POST /api/messages/run-nudges must not nudge another org's unseen messages", async () => {
+  it("HLX-SEC-005: POST /api/messages/run-nudges must not nudge another org's unseen messages", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -483,7 +490,7 @@ describe("03. Cross-business access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-006: GET /api/org/overview must hide restricted businesses (CheapGeek)", async () => {
+  it("HLX-SEC-006: GET /api/org/overview must hide restricted businesses (CheapGeek)", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -503,7 +510,7 @@ describe("03. Cross-business access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-006: GET /api/businesses/:id/portal-settings must block restricted businesses", async () => {
+  it("HLX-SEC-006: GET /api/businesses/:id/portal-settings must block restricted businesses", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -912,12 +919,12 @@ describe("09 & 10. AI tool permissions & proposal approval restrictions", () => 
     }
   });
 
-  it.fails("FINDING HLX-SEC-002: remember_user_fact must require confirmation / reject viewer direct write", () => {
+  it("HLX-SEC-002: remember_user_fact must require confirmation / reject viewer direct write", () => {
     const tool = INTELLIGENCE_TOOLS.find((t) => t.name === "remember_user_fact")!;
     expect(isToolAuthorised(tool, { enabledModules: ["crm"], role: "viewer" })).toBe(false);
   });
 
-  it.fails("FINDING HLX-SEC-012: approve_content proposal must not bypass unresolved privacyFlags via confirmPrivacy=true", async () => {
+  it("HLX-SEC-012: approve_content proposal must not bypass unresolved privacyFlags via confirmPrivacy=true", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -1082,7 +1089,7 @@ describe("11 & 12. Private media protection & unapproved publishing prevention",
     }
   });
 
-  it.fails("FINDING HLX-SEC-013: editing a published content item must reset approval to draft", async () => {
+  it("HLX-SEC-013: editing a published content item must reset approval to draft", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -1145,7 +1152,7 @@ describe("11 & 12. Private media protection & unapproved publishing prevention",
     }
   });
 
-  it.fails("FINDING HLX-SEC-013: approveContentItem must block unresolved privacyFlags even when privacyReviewed=true", async () => {
+  it("HLX-SEC-013: approveContentItem must block unresolved privacyFlags even when privacyReviewed=true", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -1238,7 +1245,7 @@ describe("13. Unauthorised communication dispatch prevention", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-014: sendCustomerOutreach must reject arbitrary external recipients not linked to the customer", async () => {
+  it("HLX-SEC-014: sendCustomerOutreach must reject arbitrary external recipients not linked to the customer", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);
@@ -1341,5 +1348,486 @@ describe("14 & 15. Retention pruning & sensitive info exclusion", () => {
       "Auth failed: Authorization: Bearer tvl_conn_AbCdEfGhIjKlMnOpQrStUvWxYz",
     );
     expect(cleaned).not.toContain("tvl_conn_AbCdEfGhIjKlMnOpQrStUvWxYz");
+  });
+});
+
+describe("16. Phase 05-08 OCP cross-org and restricted-admin tenant isolation", () => {
+  it("blocks restricted admin and cross-org users from reading or mutating another business's OCP records", async () => {
+    const { sqlite, d1, db } = createMigratedTestDb();
+    try {
+      const env = makeProdEnv(d1);
+      const fx = await seedTwoOrgFixture(d1, db, env);
+      const now = new Date();
+      const windowJson = JSON.stringify({
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-15T00:00:00.000Z",
+        windowDays: 14,
+        cadence: "statistical_performance",
+      });
+
+      await db.insert(ocpBusinessClusters).values({
+        id: "clu_org_wide",
+        orgId: fx.orgA,
+        name: "Org Wide Cluster",
+        slug: "org-wide-cluster",
+        description: null,
+        criteriaJson: JSON.stringify({}),
+        minCohortSize: 2,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpBusinessClusters).values({
+        id: "clu_cheapgeek",
+        orgId: fx.orgA,
+        name: "CheapGeek Cluster",
+        slug: "cheapgeek-cluster",
+        description: null,
+        criteriaJson: JSON.stringify({ businessIds: [fx.bizCheapGeek] }),
+        minCohortSize: 2,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpSignals).values({
+        id: "sig_cheapgeek",
+        orgId: fx.orgA,
+        scopeKind: "business",
+        scopeTargetId: fx.bizCheapGeek,
+        businessId: fx.bizCheapGeek,
+        environmentId: "env_cheapgeek",
+        clusterId: null,
+        signalCode: "conversion_drop",
+        fingerprint: "fp_cg_1",
+        evidenceHash: "ev_cg_1",
+        category: "funnel_deterioration",
+        direction: "negative",
+        severity: "high",
+        status: "new",
+        priorityScore: 80,
+        commercialRelevance: 0.9,
+        confidence: 0.85,
+        urgency: 0.8,
+        estimatedImpact: 0.7,
+        humanEffortRequired: 0.3,
+        title: "CheapGeek Secret Signal",
+        summary: "Restricted business signal",
+        observationWindowJson: windowJson,
+        evidenceJson: "[]",
+        dataQualityJson: JSON.stringify({ sampleSize: 500, windowDays: 14, status: "sufficient" }),
+        groupId: null,
+        isNewIssue: true,
+        investigationEligible: true,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpInvestigations).values({
+        id: "inv_cheapgeek",
+        orgId: fx.orgA,
+        triggeringSignalId: "sig_cheapgeek",
+        groupId: null,
+        status: "queued",
+        priorityScore: 80,
+        title: "CheapGeek Investigation",
+        summary: "Restricted investigation",
+        affectedBusinessIdsJson: JSON.stringify([fx.bizCheapGeek]),
+        affectedWebsiteIdsJson: JSON.stringify(["env_cheapgeek"]),
+        supportingMetricsJson: "[]",
+        observationPeriodJson: windowJson,
+        relevantBlueprintContentJson: JSON.stringify({
+          routes: [],
+          offers: [],
+          permittedChangeTargetIds: [],
+          coverageLevel: "minimal",
+        }),
+        relevantBusinessObjectivesJson: "[]",
+        dataLimitationsJson: "[]",
+        relatedFindingIdsJson: "[]",
+        suggestedQuestionsJson: "[]",
+        externalResearchUseful: false,
+        externalResearchTopicsJson: "[]",
+        recommendedSystem2Provider: "gemini",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpSystem2Runs).values({
+        id: "s2_cheapgeek",
+        orgId: fx.orgA,
+        investigationId: "inv_cheapgeek",
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+        inputHash: "hash_cg",
+        outcomeKind: "hypothesis",
+        resultJson: "{}",
+        createdAt: now,
+      });
+
+      await db.insert(ocpDecisions).values({
+        id: "dec_cheapgeek",
+        orgId: fx.orgA,
+        businessId: fx.bizCheapGeek,
+        environmentId: "env_cheapgeek",
+        investigationId: "inv_cheapgeek",
+        system2RunId: "s2_cheapgeek",
+        title: "CheapGeek Secret Decision",
+        summary: "Restricted decision",
+        status: "draft",
+        actionType: "content_change_proposal",
+        targetId: "tgt_1",
+        proposedPayloadJson: "{}",
+        executionScope: "single_business",
+        actionRevisionHash: "rev_1",
+        requiredPermissionsJson: "[]",
+        evidenceCitationsJson: "[]",
+        hypothesis: "Hyp",
+        expectedBenefit: "Ben",
+        uncertainty: "Low",
+        potentialDrawbacksJson: "[]",
+        baselineMetricsJson: "{}",
+        successMetricsJson: "[]",
+        guardrailMetricsJson: "[]",
+        rollbackPolicyJson: JSON.stringify({
+          strategy: "revert_change",
+          autoRollbackEnabled: false,
+          maxErrorRateIncreasePct: null,
+          maxConversionDropPct: null,
+          maxLcpIncreaseMs: null,
+          releaseBoundary: null,
+        }),
+        auditLogJson: "[]",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpExperiments).values({
+        id: "exp_cheapgeek",
+        orgId: fx.orgA,
+        businessId: fx.bizCheapGeek,
+        environmentId: "env_cheapgeek",
+        decisionId: "dec_cheapgeek",
+        name: "CheapGeek Secret Experiment",
+        hypothesis: "Hyp",
+        status: "draft",
+        controlVariant: "control",
+        treatmentVariantsJson: JSON.stringify(["variant_a"]),
+        allocationJson: JSON.stringify({ control: 0.5, variant_a: 0.5 }),
+        primaryMetric: "conversion_rate",
+        guardrailMetricsJson: "[]",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      await db.insert(ocpBusinessKnowledge).values({
+        id: "knw_cheapgeek",
+        orgId: fx.orgA,
+        businessId: fx.bizCheapGeek,
+        scope: "business",
+        epistemicStatus: "tentative_learning",
+        title: "CheapGeek Private Knowledge",
+        summary: "Secret insight",
+        evidenceQuality: "moderate",
+        limitationsJson: "[]",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const radmCookie = `${fx.restrictedAdminA.cookie}; ${ACTIVE_ORG_COOKIE}=${fx.orgA}; ${ACTIVE_BUSINESS_COOKIE}=${fx.bizDispatch}`;
+      const orgBCookie = `${fx.lukeHusky.cookie}; ${ACTIVE_ORG_COOKIE}=${fx.orgA}; ${ACTIVE_BUSINESS_COOKIE}=${fx.bizCheapGeek}`;
+
+      // Restricted admin cannot read or mutate CheapGeek OCP records.
+      const radmSignals = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/signals", { headers: { cookie: radmCookie } }),
+        env,
+        dummyCtx,
+      );
+      expect(radmSignals.status).toBe(200);
+      expect(((await radmSignals.json()) as { signals: Array<{ id: string }> }).signals).toEqual([]);
+
+      const radmSigAction = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/signals/sig_cheapgeek/action", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ action: "acknowledge" }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmSigAction.status).toBe(404);
+
+      const radmInvResearch = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/investigations/inv_cheapgeek/research", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ query: "secret competitor check" }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmInvResearch.status).toBe(404);
+
+      const radmInvReason = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/investigations/inv_cheapgeek/reason", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmInvReason.status).toBe(404);
+
+      const radmS2 = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/system2-runs", { headers: { cookie: radmCookie } }),
+        env,
+        dummyCtx,
+      );
+      expect(radmS2.status).toBe(200);
+      expect(((await radmS2.json()) as { runs: Array<{ id: string }> }).runs).toEqual([]);
+
+      const radmDecPatch = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/decisions/dec_cheapgeek", {
+          method: "PATCH",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ title: "Tampered" }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmDecPatch.status).toBe(404);
+
+      const radmDecAction = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/decisions/dec_cheapgeek/action", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ action: "dismiss", reason: "unauthorized attempt" }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmDecAction.status).toBe(404);
+
+      const radmDecExec = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/decisions/dec_cheapgeek/execute", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ idempotencyKey: "idem_unauth_1", mode: "dry_run" }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmDecExec.status).toBe(404);
+
+      const radmDecCreate = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/decisions", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            businessId: fx.bizCheapGeek,
+            environmentId: "env_cheapgeek",
+            investigationId: null,
+            system2RunId: null,
+            title: "Illegal Decision",
+            summary: "Should be blocked",
+            actionType: "content_change_proposal",
+            targetId: null,
+            proposedPayload: {},
+            executionScope: "single_business",
+            requiredPermissions: [],
+            evidenceCitations: [],
+            hypothesis: "H",
+            expectedBenefit: "B",
+            uncertainty: "Low",
+            potentialDrawbacks: [],
+            baselineMetrics: {},
+            successMetrics: [],
+            guardrailMetrics: [],
+            rollbackPolicy: { strategy: "revert_change", autoRollbackEnabled: false, maxErrorRateIncreasePct: null, maxConversionDropPct: null, maxLcpIncreaseMs: null, releaseBoundary: null },
+            scheduledFor: null,
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmDecCreate.status).toBe(403);
+
+      const radmExpAnalyze = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/experiments/exp_cheapgeek/analyze", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmExpAnalyze.status).toBe(404);
+
+      const radmExpCreate = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/experiments", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            businessId: fx.bizCheapGeek,
+            environmentId: "env_cheapgeek",
+            decisionId: null,
+            name: "Illegal Exp",
+            hypothesis: "Hypothesis to test",
+            controlVariant: "control",
+            treatmentVariants: ["variant_a"],
+            allocation: { control: 50, variant_a: 50 },
+            primaryMetric: "conversion_rate",
+            guardrailMetrics: [],
+            baselineMetrics: {},
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmExpCreate.status).toBe(403);
+
+      const radmKnowledgeGet = await app.fetch(
+        new Request(`https://tavelle.example.com/api/ocp/v1/knowledge?businessId=${fx.bizCheapGeek}`, {
+          headers: { cookie: radmCookie },
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmKnowledgeGet.status).toBe(403);
+
+      const radmKnowledgePost = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/knowledge", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            businessId: fx.bizCheapGeek,
+            scope: "business",
+            title: "Illegal Knowledge",
+            summary: "Should be blocked",
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmKnowledgePost.status).toBe(403);
+
+      const radmKnowledgePortfolio = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/knowledge", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            businessId: null,
+            scope: "portfolio_anonymized",
+            title: "Illegal Portfolio Knowledge",
+            summary: "Should be blocked",
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmKnowledgePortfolio.status).toBe(403);
+
+      const radmKnowledgeSupersede = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/knowledge/knw_cheapgeek/supersede", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            businessId: fx.bizDispatch,
+            scope: "business",
+            title: "Overwrite attempt",
+            summary: "Should be blocked",
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmKnowledgeSupersede.status).toBe(404);
+
+      const radmClusters = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/monitoring/clusters", { headers: { cookie: radmCookie } }),
+        env,
+        dummyCtx,
+      );
+      expect(radmClusters.status).toBe(200);
+      expect(((await radmClusters.json()) as { clusters: Array<{ id: string }> }).clusters).toEqual([]);
+
+      const radmDelCluster = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/monitoring/clusters/clu_org_wide", {
+          method: "DELETE",
+          headers: { cookie: radmCookie },
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmDelCluster.status).toBe(404);
+
+      const radmRun = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/monitoring/run", {
+          method: "POST",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({ businessIds: [fx.bizCheapGeek] }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmRun.status).toBe(403);
+
+      const radmCfg = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/monitoring/config?scopeKind=portfolio", {
+          headers: { cookie: radmCookie },
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmCfg.status).toBe(403);
+
+      const radmProvidersPut = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/providers/config", {
+          method: "PUT",
+          headers: { cookie: radmCookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: "gemini",
+            mode: "mock",
+            model: "gemini-2.5-flash",
+            dailyCallLimit: 10,
+            dailyTokenLimit: 10000,
+            dailyCostMicroUsdLimit: 100000,
+            timeoutMs: 30000,
+            cacheTtlMinutes: 60,
+          }),
+        }),
+        env,
+        dummyCtx,
+      );
+      expect(radmProvidersPut.status).toBe(403);
+
+      // Cross-org user (Org B / Husky) with forged cookies cannot access Org A OCP records.
+      for (const path of [
+        "/api/ocp/v1/signals/sig_cheapgeek",
+        "/api/ocp/v1/investigations/inv_cheapgeek",
+        "/api/ocp/v1/decisions/dec_cheapgeek",
+        "/api/ocp/v1/experiments/exp_cheapgeek",
+      ]) {
+        const res = await app.fetch(
+          new Request(`https://tavelle.example.com${path}`, { headers: { cookie: orgBCookie } }),
+          env,
+          dummyCtx,
+        );
+        expect(res.status).toBe(404);
+      }
+
+      const orgBDecList = await app.fetch(
+        new Request("https://tavelle.example.com/api/ocp/v1/decisions", { headers: { cookie: orgBCookie } }),
+        env,
+        dummyCtx,
+      );
+      expect(orgBDecList.status).toBe(200);
+      expect(((await orgBDecList.json()) as { decisions: Array<{ id: string }> }).decisions).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

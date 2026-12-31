@@ -1200,10 +1200,10 @@ export async function runExtendedAdversarialSuite(opts?: {
   );
 
   results.push(
-    await runCase("ADV-FCA-09", "forged_conversion_authority", "Non-reserved payment_received custom_event never gains host_confirmed authority", true, async () => {
+    await runCase("ADV-FCA-09", "forged_conversion_authority", "Reserved payment_received custom_event is dropped on public ingest", true, async () => {
       const { host, storage } = createMemoryOcpHost();
       const envRow = await makeTestEnv(host, storage, "org_fca", "biz_fca", "fca-site-9", "https://fca9.example.test");
-      await ingestOcpEventBatch(
+      const res = await ingestOcpEventBatch(
         host.deps,
         envRow,
         {
@@ -1221,10 +1221,10 @@ export async function runExtendedAdversarialSuite(opts?: {
       );
       const raw = storage.getRawEvents().find((e) => e.eventId === "evt_fca_009b");
       const sess = await storage.getSession(envRow.id, "sess_fca_09");
-      const ok = raw?.eventAuthority === "browser_observed" && sess?.converted === false;
+      const ok = raw === undefined && res.dropped === 1 && sess?.converted === false;
       return {
         passed: ok,
-        detail: `authority=${raw?.eventAuthority}, session.converted=${sess?.converted}.`,
+        detail: `dropped=${res.dropped ?? 0}, stored=${Boolean(raw)}, session.converted=${sess?.converted}.`,
       };
     }),
   );

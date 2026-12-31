@@ -27,6 +27,7 @@ import {
   fmtDelta,
   fmtMetricValue,
   fmtUsdFromMicro,
+  stripDeterministicPrefix,
 } from "./commandLabels";
 
 const ALL_STATUSES: readonly OcpInvestigationStatus[] = [
@@ -478,7 +479,21 @@ export function InvestigationQueueTab({
                     </div>
                   )}
 
-                  <p className="cmd-drawer__summary">{inv.summary}</p>
+                  <p className="cmd-drawer__summary">
+                    {(() => {
+                      const clean = stripDeterministicPrefix(inv.summary);
+                      return (
+                        <>
+                          {clean.isRuleBased && (
+                            <span className="pill cmd-badge--rule-based" style={{ marginRight: 6 }}>
+                              Rule-based review
+                            </span>
+                          )}
+                          {clean.text}
+                        </>
+                      );
+                    })()}
+                  </p>
 
                   <dl className="cmd-kv-grid">
                     <div>
@@ -677,7 +692,11 @@ export function InvestigationQueueTab({
                         </span>
                       </div>
                       <div className="cmd-s2-list">
-                        {attachedRuns.map((run) => (
+                        {attachedRuns.map((run) => {
+                          const runSummaryClean = stripDeterministicPrefix(run.summary);
+                          const isRuleBasedRun =
+                            run.provider === "deterministic_fallback" || runSummaryClean.isRuleBased;
+                          return (
                           <div key={run.id} className="ocp-subcard cmd-s2-run-card">
                             <div className="ocp-subcard__head">
                               <div className="cmd-finding-btn__top">
@@ -687,9 +706,15 @@ export function InvestigationQueueTab({
                                 <span className="pill cmd-badge--sys2">
                                   {SYSTEM2_OUTCOME_LABELS[run.outcomeKind]}
                                 </span>
-                                <span className="pill cmd-mono">
-                                  {run.provider} / {run.model}
-                                </span>
+                                {isRuleBasedRun ? (
+                                  <span className="pill cmd-badge--rule-based">
+                                    Rule-based review
+                                  </span>
+                                ) : (
+                                  <span className="pill cmd-mono">
+                                    {run.provider} / {run.model}
+                                  </span>
+                                )}
                                 {run.cached && <span className="pill">cached</span>}
                                 {run.researchUsed && (
                                   <span className="pill cmd-badge--untrusted">
@@ -705,7 +730,7 @@ export function InvestigationQueueTab({
                             </div>
 
                             <p className="cmd-drawer__summary" style={{ marginTop: 8 }}>
-                              {run.summary}
+                              {runSummaryClean.text}
                             </p>
 
                             <div className="cmd-inv-grid" style={{ marginTop: 10 }}>
@@ -789,7 +814,8 @@ export function InvestigationQueueTab({
                               </div>
                             )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}

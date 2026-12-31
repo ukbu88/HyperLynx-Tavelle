@@ -868,6 +868,12 @@ export function PipelinePage() {
               <strong className="num">{formatAud(openTotal)}</strong>
             </>
           ) : null}
+          {mode === "board" && pipeline && pipeline.stages.length > 6 && (
+            <span className="pipeline-summary__hint">
+              {" · "}
+              {pipeline.stages.length} stages · scroll →
+            </span>
+          )}
         </span>
         {wonTotal > 0 && (
           <span>
@@ -901,7 +907,11 @@ export function PipelinePage() {
 
       {mode === "board" && pipeline && !error && phone && opportunities !== null && (
         <div className="mobile-board">
-          <div className="stage-pills" role="tablist" aria-label="Stages">
+          <div
+            className={pipeline.stages.length > 6 ? "stage-pills stage-pills--dense" : "stage-pills"}
+            role="tablist"
+            aria-label="Stages"
+          >
             {pipeline.stages.map((stage) => {
               const count = open.filter((o) => o.stageId === stage.id).length;
               const active = stage.id === activeMobileStage;
@@ -1000,7 +1010,11 @@ export function PipelinePage() {
       )}
 
       {mode === "board" && pipeline && !error && !phone && (
-        <div className="board" role="list" aria-label={`${pipeline.name} stages`}>
+        <div
+          className={pipeline.stages.length > 6 ? "board board--dense" : "board"}
+          role="list"
+          aria-label={`${pipeline.name} stages`}
+        >
           {pipeline.stages.map((stage) => {
             const inStage = open.filter((o) => o.stageId === stage.id);
             const shown = inStage.filter(matches);
@@ -1021,7 +1035,9 @@ export function PipelinePage() {
                 onDrop={(e) => onDrop(e, stage.id)}
               >
                 <header className="column__head">
-                  <h2 className="column__name">{stage.name}</h2>
+                  <h2 className="column__name" title={stage.name}>
+                    {stage.name}
+                  </h2>
                   <span className="column__count num">{inStage.length}</span>
                   {stageTotal > 0 && <span className="column__sum num">{formatAud(stageTotal)}</span>}
                 </header>

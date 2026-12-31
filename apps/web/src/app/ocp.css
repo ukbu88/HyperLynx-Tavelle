@@ -2066,3 +2066,74 @@
     padding: 0 12px 12px;
   }
 }
+
+/* ——— Phase 10 UX polish: unattributed paths, rule-based review & onboarding ——— */
+
+.ocp-path-unattributed {
+  font-family: var(--font-sans);
+  font-style: italic;
+  color: var(--ink-3);
+}
+
+.cmd-badge--rule-based {
+  color: var(--ink-2);
+  background: rgb(20 22 26 / 0.05);
+  border-color: rgb(20 22 26 / 0.14);
+  font-weight: 500;
+}
+
+.cmd-coverage-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 14px;
+  border: 1px solid rgb(20 22 26 / 0.1);
+  background: rgb(255 255 255 / 0.56);
+  -webkit-backdrop-filter: var(--frost);
+  backdrop-filter: var(--frost);
+}
+
+.cmd-coverage-card--stack {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.cmd-coverage-card__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.cmd-coverage-card__main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.cmd-coverage-card__main strong {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.cmd-coverage-list {
+  list-style: none;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid rgb(20 22 26 / 0.08);
+  display: grid;
+  gap: 6px;
+}
+
+.cmd-coverage-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}

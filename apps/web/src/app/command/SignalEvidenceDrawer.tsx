@@ -19,6 +19,7 @@ import {
   fmtDelta,
   fmtMetricValue,
   parseSystem1Summary,
+  stripDeterministicPrefix,
 } from "./commandLabels";
 
 const ALL_EPISTEMIC_KINDS: readonly OcpEvidenceKind[] = [
@@ -60,6 +61,16 @@ export function SignalEvidenceDrawer({
   const system1 = useMemo(
     () => (signal ? parseSystem1Summary(signal.system1Summary) : null),
     [signal],
+  );
+
+  const signalSummaryClean = useMemo(
+    () => stripDeterministicPrefix(signal?.summary),
+    [signal?.summary],
+  );
+
+  const s1SummaryClean = useMemo(
+    () => stripDeterministicPrefix(system1?.briefSummary),
+    [system1?.briefSummary],
   );
 
   const presentKinds = useMemo(() => {
@@ -134,7 +145,14 @@ export function SignalEvidenceDrawer({
             </span>
           </div>
 
-          <p className="cmd-drawer__summary">{signal.summary}</p>
+          <p className="cmd-drawer__summary">
+            {signalSummaryClean.isRuleBased && (
+              <span className="pill cmd-badge--rule-based" style={{ marginRight: 6 }}>
+                Rule-based review
+              </span>
+            )}
+            {signalSummaryClean.text}
+          </p>
 
           <dl className="cmd-kv-grid">
             <div>
@@ -290,7 +308,7 @@ export function SignalEvidenceDrawer({
                 <span>Duplicate event count:</span>{" "}
                 {signal.dataQuality.duplicateEventsCount === null ? (
                   <span className="cmd-honest-null">
-                    Unavailable (null — ingest does not currently persist duplicate drop counts)
+                    Unavailable (duplicate drop counts are not currently recorded at ingest)
                   </span>
                 ) : (
                   <strong className="num">
@@ -356,9 +374,13 @@ export function SignalEvidenceDrawer({
                   </span>
                   {system1.provider && (
                     <span className="pill">
-                      {system1.provider}
-                      {system1.model ? ` · ${system1.model}` : ""}
+                      {system1.provider === "deterministic_fallback"
+                        ? "Rule-based review"
+                        : `${system1.provider}${system1.model ? ` · ${system1.model}` : ""}`}
                     </span>
+                  )}
+                  {s1SummaryClean.isRuleBased && system1.provider !== "deterministic_fallback" && (
+                    <span className="pill cmd-badge--rule-based">Rule-based review</span>
                   )}
                   {system1.cached && <span className="pill">Cached</span>}
                   {system1.escalateToSystem2 && (
@@ -366,7 +388,7 @@ export function SignalEvidenceDrawer({
                   )}
                 </div>
 
-                {system1.briefSummary && <p className="cmd-s1-summary">{system1.briefSummary}</p>}
+                {s1SummaryClean.text && <p className="cmd-s1-summary">{s1SummaryClean.text}</p>}
 
                 <dl className="cmd-kv-grid">
                   {system1.commercialRelevanceScore !== undefined && (
@@ -425,7 +447,7 @@ export function SignalEvidenceDrawer({
                 {system1.externalResearchUseful && (
                   <div className="cmd-dq-row">
                     <span className="pill cmd-badge--research">
-                      External research useful (Phase 06)
+                      External research useful
                     </span>{" "}
                     {system1.externalResearchReason && (
                       <span className="field__hint">{system1.externalResearchReason}</span>

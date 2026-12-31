@@ -54,6 +54,18 @@ export function fmtPct(val: number | null | undefined): string {
   return `${val}%`;
 }
 
+export const UNATTRIBUTED_PATH_SENTINEL = "/_unattributed";
+
+export function isUnattributedPath(path: string | null | undefined): boolean {
+  return path === UNATTRIBUTED_PATH_SENTINEL;
+}
+
+export function fmtAttributionPath(path: string | null | undefined, emptyFallback = "—"): string {
+  if (!path) return emptyFallback;
+  if (path === UNATTRIBUTED_PATH_SENTINEL) return "Source unknown";
+  return path;
+}
+
 export function fmtSigned(val: number, suffix = ""): string {
   const sign = val > 0 ? "+" : "";
   return `${sign}${val}${suffix}`;

@@ -61,11 +61,21 @@ export function generateReadablePassword(): string {
 
 /**
  * Ensures a Better Auth user + credential account exists for this email.
- * Never overwrites the password of an existing organisation staff member.
+ * Never overwrites the password or email verification state of an existing
+ * staff member, a user belonging to another organisation/business/client, or
+ * an unrelated pre-existing account. Newly created portal accounts always start
+ * with `emailVerified: false` so portal provisioning can never forge mailbox
+ * verification (e.g. for `PLATFORM_ADMIN_EMAILS`).
  */
 async function ensureClientCredentialAccount(
   db: TavelleDb,
-  params: { email: string; name: string; rawPassword: string; allowPasswordOverwrite: boolean },
+  params: {
+    email: string;
+    name: string;
+    rawPassword: string;
+    allowPasswordOverwrite: boolean;
+    ownerScope?: { orgId: string; businessId: string; clientId: string };
+  },
 ): Promise<{ userId: string; passwordSet: boolean }> {
   const email = params.email.trim().toLowerCase();
   const now = new Date();
@@ -78,7 +88,7 @@ async function ensureClientCredentialAccount(
       id: userId,
       name: params.name,
       email,
-      emailVerified: true,
+      emailVerified: false,
       image: null,
       createdAt: now,
       updatedAt: now,
@@ -95,13 +105,41 @@ async function ensureClientCredentialAccount(
     return { userId, passwordSet: true };
   }
 
-  // Never touch the password of a staff member who belongs to an organisation.
+  // Never touch the password/account of a staff member who belongs to an organisation.
   const isStaff = await db
     .select({ id: memberships.id })
     .from(memberships)
     .where(eq(memberships.userId, existingUser.id))
     .get();
   if (isStaff) {
+    return { userId: existingUser.id, passwordSet: false };
+  }
+
+  // Never touch the password/account of an existing user who has portal access
+  // outside this exact (orgId, businessId, clientId), or no matching portal row.
+  const existingPortalRows = await db
+    .select({
+      orgId: portalAccess.orgId,
+      businessId: portalAccess.businessId,
+      clientId: portalAccess.clientId,
+    })
+    .from(portalAccess)
+    .where(eq(portalAccess.userId, existingUser.id))
+    .all();
+  if (params.ownerScope) {
+    const scope = params.ownerScope;
+    const ownsThisClientOnly =
+      existingPortalRows.length > 0 &&
+      existingPortalRows.every(
+        (r) =>
+          r.orgId === scope.orgId &&
+          r.businessId === scope.businessId &&
+          r.clientId === scope.clientId,
+      );
+    if (!ownsThisClientOnly) {
+      return { userId: existingUser.id, passwordSet: false };
+    }
+  } else if (existingPortalRows.length > 0) {
     return { userId: existingUser.id, passwordSet: false };
   }
 
@@ -244,6 +282,7 @@ export async function provisionPortalAccount(
     name: contactRow.name,
     rawPassword,
     allowPasswordOverwrite: true,
+    ownerScope: { orgId: tenant.orgId, businessId: tenant.businessId, clientId },
   });
 
   const now = new Date();
@@ -332,6 +371,7 @@ export async function resetPortalAccountPassword(
     name: row.name,
     rawPassword,
     allowPasswordOverwrite: true,
+    ownerScope: { orgId: tenant.orgId, businessId: tenant.businessId, clientId: row.clientId },
   });
 
   if (!cred.passwordSet) {

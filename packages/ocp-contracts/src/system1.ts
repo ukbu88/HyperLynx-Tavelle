@@ -210,6 +210,7 @@ export const OcpAttentionDigestSchema = z.object({
   resolvedSignalsCount: z.number().int().min(0),
   topFindings: z.array(OcpAttentionDigestFindingSchema),
   topGroups: z.array(OcpAttentionDigestGroupSchema),
+  weeklyDigestBatch: z.array(OcpAttentionDigestFindingSchema).optional(),
   dataQualityNotes: z.array(z.string()),
   summaryText: z.string().trim().min(1).max(4000),
 });

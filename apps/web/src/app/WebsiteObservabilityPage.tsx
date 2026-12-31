@@ -49,7 +49,13 @@ import { CommercialAttributionView } from "./ocp/CommercialAttributionView";
 import { DeploymentsView } from "./ocp/DeploymentsView";
 import { BlueprintInspectorView } from "./ocp/BlueprintInspectorView";
 import { BusinessContextView } from "./ocp/BusinessContextView";
-import { CHANNEL_LABELS, fmtMs, fmtShortDate } from "./ocp/formatters";
+import {
+  CHANNEL_LABELS,
+  fmtAttributionPath,
+  fmtMs,
+  fmtShortDate,
+  isUnattributedPath,
+} from "./ocp/formatters";
 import "./ocp.css";
 
 type TabId =
@@ -622,7 +628,7 @@ export function WebsiteObservabilityPage() {
         <PageGate ready={activeTabReady || error !== null} delayMs={160}>
           <div className={refreshing && activeTabReady ? "ocp-panel ocp-panel--busy" : "ocp-panel"}>
             {!error && tab === "overview" && overview && (
-              <OverviewTab data={overview} bundle={bundle} />
+              <OverviewTab data={overview} bundle={bundle} onOpenBlueprint={() => setTab("blueprint")} />
             )}
 
             {!error && tab === "funnels" && funnels && <FunnelsView data={funnels} />}
@@ -779,9 +785,11 @@ export function WebsiteObservabilityPage() {
 function OverviewTab({
   data,
   bundle,
+  onOpenBlueprint,
 }: {
   data: OcpOverviewData;
   bundle: OcpIntelligenceContextBundle | null;
+  onOpenBlueprint: () => void;
 }) {
   const intents =
     data.measured.callClicks +
@@ -791,10 +799,35 @@ function OverviewTab({
   const confirmed = data.measured.confirmedEnquiries + data.measured.confirmedBookings;
   const maxViews = Math.max(1, ...data.dailySeries.map((d) => d.pageviews));
   const deltas = bundle?.deltas ?? {};
+  const blueprintCoverage = bundle?.dataQuality?.blueprintCoverage;
 
   return (
     <div className="ocp-stack">
       {bundle?.dataQuality && <DataQualityBadge quality={bundle.dataQuality} />}
+
+      {blueprintCoverage && blueprintCoverage.coverageLevel !== "complete" && (
+        <div className="cmd-coverage-card" role="note">
+          <div className="cmd-coverage-card__main">
+            <strong>
+              {blueprintCoverage.coverageLevel === "missing"
+                ? "Connect a Site Blueprint to unlock section-level tracking"
+                : "Expand your Site Blueprint for fuller coverage"}
+            </strong>
+            <span className="cmd-muted">
+              {blueprintCoverage.coverageLevel === "missing"
+                ? "No Blueprint has been uploaded yet. Adding declared pages, sections, and forms improves drop-off and friction detection."
+                : `${blueprintCoverage.sectionCount} section${blueprintCoverage.sectionCount === 1 ? "" : "s"} declared across ${blueprintCoverage.pageCount} page${blueprintCoverage.pageCount === 1 ? "" : "s"}. Expanding sections helps detect mobile form friction and scroll drop-offs.`}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={onOpenBlueprint}
+          >
+            Inspect Blueprint
+          </button>
+        </div>
+      )}
 
       <div className="frame">
         <div className="frame__head">
@@ -905,7 +938,9 @@ function OverviewTab({
                 <tbody>
                   {data.topPages.slice(0, 10).map((p) => (
                     <tr key={p.path}>
-                      <td className="mono">{p.path}</td>
+                      <td className={isUnattributedPath(p.path) ? "ocp-path-unattributed" : "mono"}>
+                        {fmtAttributionPath(p.path)}
+                      </td>
                       <td className="num" data-label="Views">
                         {p.pageviews.toLocaleString()}
                       </td>
@@ -1104,7 +1139,9 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
               <tbody>
                 {data.topEntryPages.map((p) => (
                   <tr key={p.path}>
-                    <td className="mono">{p.path}</td>
+                    <td className={isUnattributedPath(p.path) ? "ocp-path-unattributed" : "mono"}>
+                      {fmtAttributionPath(p.path)}
+                    </td>
                     <td className="num" data-label="Sessions">
                       {p.sessions}
                     </td>
@@ -1133,7 +1170,9 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
               <tbody>
                 {data.topExitPages.map((p) => (
                   <tr key={p.path}>
-                    <td className="mono">{p.path}</td>
+                    <td className={isUnattributedPath(p.path) ? "ocp-path-unattributed" : "mono"}>
+                      {fmtAttributionPath(p.path)}
+                    </td>
                     <td className="num" data-label="Sessions">
                       {p.sessions}
                     </td>
@@ -1171,7 +1210,7 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
               ) : (
                 data.commonPaths.map((cp, idx) => (
                   <tr key={idx}>
-                    <td className="mono">{cp.sequence.join(" → ")}</td>
+                    <td className="mono">{cp.sequence.map((s) => fmtAttributionPath(s)).join(" → ")}</td>
                     <td className="num" data-label="Sessions">
                       {cp.sessions}
                     </td>
@@ -1684,8 +1723,11 @@ function HealthTab({ data }: { data: OcpHealthData }) {
                 data.recentErrors.map((err, idx) => (
                   <tr key={idx}>
                     <td>{err.errorKind}</td>
-                    <td className="mono" data-label="Path">
-                      {err.path}
+                    <td
+                      className={isUnattributedPath(err.path) ? "ocp-path-unattributed" : "mono"}
+                      data-label="Path"
+                    >
+                      {fmtAttributionPath(err.path)}
                     </td>
                     <td data-label="Message">{err.message}</td>
                     <td className="num" data-label="Count">
@@ -1898,7 +1940,9 @@ function AiAgentsTab({ data }: { data: OcpAiAgentsData }) {
               ) : (
                 data.topPaths.map((p) => (
                   <tr key={p.path}>
-                    <td className="mono">{p.path}</td>
+                    <td className={isUnattributedPath(p.path) ? "ocp-path-unattributed" : "mono"}>
+                      {fmtAttributionPath(p.path)}
+                    </td>
                     <td className="num" data-label="Live fetches">
                       {p.liveUserFetches}
                     </td>

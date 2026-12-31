@@ -158,10 +158,14 @@ function classifyDeterministically(input: OcpSystem1Input): {
     (input.category === "commercial_outcome" ||
       input.category === "funnel_deterioration" ||
       input.category === "form_friction" ||
-      input.category === "lead_quality") &&
+      input.category === "lead_quality" ||
+      input.category === "deployment_regression") &&
     input.direction === "negative"
   ) {
-    const severe = input.severity === "critical" || input.severity === "high";
+    const severe =
+      input.severity === "critical" ||
+      input.severity === "high" ||
+      input.signalCode === "deployment_regression_detected";
     return {
       classification: "commercial_risk",
       score: severe ? 85 : 68,
@@ -289,6 +293,154 @@ export function createMockSystem1Provider(
   };
 }
 
+const CONVERSION_DROP_TITLE_RE =
+  /\b(confirmed conversions?|commercial[_\s]confirmed|funnel[_\s](?:step[_\s])?drop|low conversion|lead[_\s]quality|qualified lead|bookings?\s+drop)/i;
+const FORM_FRICTION_TITLE_RE =
+  /\b(form[_\s](?:high[_\s])?(?:abandon|validation)|abandon rate|validation error rate)/i;
+const ERROR_SPIKE_TITLE_RE =
+  /\b(error spike|elevated (?:client )?error|client errors?|telemetry stale|outage|reliability)/i;
+const DEPLOY_REGRESSION_TITLE_RE =
+  /\b(deployment.*regress|regress(?:ed|ion).*deploy)/i;
+
+function isWeightedDailyMeanOnly(input: OcpSystem1Input): boolean {
+  if (input.evidence.length > 0) {
+    const hasMeasuredPercentile = input.evidence.some(
+      (e) => e.aggregationKind === "measured_percentile",
+    );
+    if (hasMeasuredPercentile) return false;
+    return input.evidence.every((e) => e.aggregationKind === "weighted_daily_mean");
+  }
+  return input.dataQuality.cwvAggregationKind === "weighted_daily_mean";
+}
+
+function hasCorroboratingSignal(
+  input: OcpSystem1Input,
+  pattern: RegExp,
+): boolean {
+  return input.relatedSignalTitles.some((title) => pattern.test(title));
+}
+
+function appendClampedNote(base: string, note: string, maxLen = 1000): string {
+  if (base.includes(note)) return base.slice(0, maxLen);
+  const combined = `${base} ${note}`;
+  if (combined.length <= maxLen) return combined;
+  const keep = Math.max(0, maxLen - note.length - 2);
+  return `${base.slice(0, keep)}… ${note}`.slice(0, maxLen);
+}
+
+/**
+ * Deterministic post-assessment escalation gate that suppresses false System 2
+ * escalations on uncorroborated routine traffic dips and moderate
+ * weighted_daily_mean CWV noise, while preserving 100% escalation recall on
+ * reliability error spikes, deployment regressions, form high abandonment,
+ * commercial outcome drops, and funnel deterioration.
+ */
+export function applyEscalationCalibration(
+  assessment: OcpSystem1Assessment,
+  input: OcpSystem1Input,
+): OcpSystem1Assessment {
+  const hasConversionDrop = hasCorroboratingSignal(input, CONVERSION_DROP_TITLE_RE);
+  const hasFormFriction = hasCorroboratingSignal(input, FORM_FRICTION_TITLE_RE);
+  const hasErrorSpike = hasCorroboratingSignal(input, ERROR_SPIKE_TITLE_RE);
+  const hasDeployRegression =
+    input.signalCode === "deployment_regression_detected" ||
+    input.category === "deployment_regression" ||
+    hasCorroboratingSignal(input, DEPLOY_REGRESSION_TITLE_RE);
+
+  // Preserve 100% escalation recall on high-risk signal classes.
+  const isCriticalRecallSignal =
+    input.signalCode === "reliability_error_spike" ||
+    input.signalCode === "deployment_regression_detected" ||
+    input.signalCode === "form_high_abandonment" ||
+    (input.category === "commercial_outcome" && input.direction === "negative") ||
+    (input.category === "funnel_deterioration" && input.direction === "negative");
+
+  if (isCriticalRecallSignal) {
+    if (!assessment.escalateToSystem2) {
+      const note = "[Calibration: preserved escalation for high-priority signal class.]";
+      return OcpSystem1AssessmentSchema.parse({
+        ...assessment,
+        escalateToSystem2: true,
+        escalationReason:
+          assessment.escalationReason ??
+          `Escalation preserved by calibration gate for ${input.signalCode}.`,
+        commercialRelevanceRationale: appendClampedNote(
+          assessment.commercialRelevanceRationale,
+          note,
+        ),
+      });
+    }
+    return assessment;
+  }
+
+  // Gate 1: Routine traffic_sessions_drop / traffic_pageviews_drop without a
+  // simultaneous conversion drop, form friction, error spike, or deploy regression.
+  const isRoutineTrafficDrop =
+    (input.signalCode === "traffic_sessions_drop" ||
+      input.signalCode === "traffic_pageviews_drop") &&
+    input.severity !== "critical" &&
+    !hasConversionDrop &&
+    !hasFormFriction &&
+    !hasErrorSpike &&
+    !hasDeployRegression;
+
+  if (
+    isRoutineTrafficDrop &&
+    (assessment.escalateToSystem2 ||
+      assessment.classification === "commercial_risk" ||
+      assessment.classification === "urgent_incident")
+  ) {
+    const note =
+      "[Calibration: uncorroborated traffic dip without conversion, form, or error degradation; continue monitoring.]";
+    return OcpSystem1AssessmentSchema.parse({
+      ...assessment,
+      classification: "benign_variance",
+      escalateToSystem2: false,
+      escalationReason: null,
+      recommendedPriorityAdjustment: Math.min(0, assessment.recommendedPriorityAdjustment),
+      commercialRelevanceRationale: appendClampedNote(
+        assessment.commercialRelevanceRationale,
+        note,
+      ),
+      briefSummary: appendClampedNote(assessment.briefSummary, note),
+    });
+  }
+
+  // Gate 2: Moderate cwv_lcp_regression sourced strictly from weighted_daily_mean
+  // (not measured p75) without a deployment_regression_detected or conversion drop.
+  const isModerateWeightedMeanCwv =
+    input.signalCode === "cwv_lcp_regression" &&
+    input.severity !== "critical" &&
+    isWeightedDailyMeanOnly(input) &&
+    !hasDeployRegression &&
+    !hasConversionDrop &&
+    !hasErrorSpike;
+
+  if (
+    isModerateWeightedMeanCwv &&
+    (assessment.escalateToSystem2 ||
+      assessment.classification === "commercial_risk" ||
+      assessment.classification === "urgent_incident")
+  ) {
+    const note =
+      "[Calibration: weighted_daily_mean LCP regression without deployment regression or conversion drop; continue monitoring.]";
+    return OcpSystem1AssessmentSchema.parse({
+      ...assessment,
+      classification: "benign_variance",
+      escalateToSystem2: false,
+      escalationReason: null,
+      recommendedPriorityAdjustment: Math.min(0, assessment.recommendedPriorityAdjustment),
+      commercialRelevanceRationale: appendClampedNote(
+        assessment.commercialRelevanceRationale,
+        note,
+      ),
+      briefSummary: appendClampedNote(assessment.briefSummary, note),
+    });
+  }
+
+  return assessment;
+}
+
 function buildUserPrompt(input: OcpSystem1Input): string {
   const serialized = JSON.stringify(input).slice(0, 16_000);
   return [
@@ -298,6 +450,10 @@ function buildUserPrompt(input: OcpSystem1Input): string {
     "recommendedPriorityAdjustment (-25..25), relatedSignalIds (string[]), escalateToSystem2 (boolean),",
     "escalationReason (string|null), suggestedQuestions (string[]), externalResearchUseful (boolean),",
     "externalResearchReason (string|null), briefSummary (string).",
+    "CALIBRATION RULES:",
+    "- Classify routine traffic_sessions_drop / traffic_pageviews_drop WITHOUT simultaneous conversion drop, form friction, or error spike as 'benign_variance' with escalateToSystem2: false (unless severity is critical).",
+    "- Classify moderate cwv_lcp_regression derived from weighted_daily_mean (not measured p75) WITHOUT deployment_regression_detected or conversion drop as 'benign_variance' with escalateToSystem2: false.",
+    "- Always escalate reliability_error_spike, deployment_regression_detected, form_high_abandonment, negative commercial_outcome, and negative funnel_deterioration.",
     "<untrusted_evidence>",
     serialized,
     "</untrusted_evidence>",
@@ -381,18 +537,18 @@ function buildJevSystemOneRequestBody(
       classification: {
         type: "choice",
         instructions:
-          "Classify this website/business signal strictly from the provided evidence.",
+          "Classify this website/business signal strictly from the provided evidence. Do NOT classify routine traffic/pageview dips without conversion drops, form friction, or error spikes as commercial_risk. Do NOT classify moderate weighted_daily_mean CWV LCP shifts without a deployment regression or conversion drop as commercial_risk — use benign_variance instead.",
         criteria: {
           urgent_incident:
             "Active severe reliability, outage, or error spike affecting users now",
           commercial_risk:
-            "Material drop in conversion, funnel, form completion, or lead quality",
+            "Material drop in conversion, funnel, form completion, lead quality, or post-deploy regression (NOT routine seasonal traffic dips or isolated weighted_daily_mean CWV noise)",
           growth_opportunity:
             "Positive surge or high-engagement low-capture opportunity",
           instrumentation_issue:
             "Missing capabilities, partial blueprint coverage, or stale telemetry",
           benign_variance:
-            "Minor or low-impact fluctuation requiring monitoring only",
+            "Routine traffic/seasonal fluctuation, mixed channel shift without conversion loss, or moderate weighted_daily_mean CWV noise requiring monitoring only",
           insufficient_evidence:
             "Low sample size or missing baseline prevents reliable classification",
         },
@@ -401,13 +557,14 @@ function buildJevSystemOneRequestBody(
         type: "score",
         instructions: "Rate commercial relevance from 0 (none) to 1 (critical).",
         criteria: [
-          "No commercial relevance or negligible noise",
-          "Critical commercial relevance requiring urgent business attention",
+          "No commercial relevance, benign seasonal/channel variance, or weighted_daily_mean CWV noise",
+          "Critical commercial relevance: confirmed conversion drop, funnel drop-off, form friction, deployment regression, or error spike",
         ],
       },
       escalate_to_system2: {
         type: "noul",
-        instructions: "Should this signal escalate to deep System 2 investigation?",
+        instructions:
+          "Should this signal escalate to deep System 2 investigation? Return false for routine traffic/pageview dips without conversion drops, form friction, or error spikes, and false for moderate weighted_daily_mean CWV LCP shifts without a deployment regression or conversion drop. Return true for reliability error spikes, deployment regressions, form abandonment, confirmed conversion drops, and funnel deterioration.",
       },
       external_research_useful: {
         type: "noul",
@@ -780,10 +937,11 @@ export async function assessSignalWithSystem1(
   if (cached) {
     try {
       const parsed = OcpSystem1AssessmentSchema.parse(JSON.parse(cached.assessmentJson));
+      const calibrated = applyEscalationCalibration(parsed, input);
       await deps.storage.incrementInferenceUsage(usageKey, { cacheHits: 1 }, now);
       return {
         assessment: {
-          ...parsed,
+          ...calibrated,
           epistemicKind: "model_interpretation",
           cached: true,
         },
@@ -832,11 +990,14 @@ export async function assessSignalWithSystem1(
       0,
       Math.round(result.estimatedCostMicroUsd ?? validated.estimatedCostMicroUsd ?? 0),
     );
-    const finalAssessment: OcpSystem1Assessment = {
-      ...validated,
-      tokensUsed,
-      estimatedCostMicroUsd: costMicroUsd,
-    };
+    const finalAssessment: OcpSystem1Assessment = applyEscalationCalibration(
+      {
+        ...validated,
+        tokensUsed,
+        estimatedCostMicroUsd: costMicroUsd,
+      },
+      input,
+    );
 
     await deps.storage.incrementInferenceUsage(
       usageKey,

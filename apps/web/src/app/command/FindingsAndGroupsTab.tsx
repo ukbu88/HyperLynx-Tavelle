@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getSignalGroups,
   getSignals,
@@ -15,6 +15,8 @@ import {
   DIRECTION_LABELS,
   LIFECYCLE_LABELS,
   SEVERITY_LABELS,
+  isBlueprintCoverageGap,
+  stripDeterministicPrefix,
 } from "./commandLabels";
 
 export function FindingsAndGroupsTab({
@@ -37,6 +39,7 @@ export function FindingsAndGroupsTab({
   const [groups, setGroups] = useState<OcpSignalGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [coverageExpanded, setCoverageExpanded] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,6 +81,36 @@ export function FindingsAndGroupsTab({
   }
 
   const hasFilters = Boolean(statusFilter || severityFilter || categoryFilter || businessFilter);
+  const groupCoverageGaps = categoryFilter !== "instrumentation_gap";
+
+  const { coverageGapSignals, actionableSignals, affectedCoverageSites } = useMemo(() => {
+    if (!groupCoverageGaps) {
+      return {
+        coverageGapSignals: [] as OcpSignalRecord[],
+        actionableSignals: signals,
+        affectedCoverageSites: [] as string[],
+      };
+    }
+    const gaps: OcpSignalRecord[] = [];
+    const rest: OcpSignalRecord[] = [];
+    const siteSet = new Set<string>();
+    for (const sig of signals) {
+      if (isBlueprintCoverageGap(sig)) {
+        gaps.push(sig);
+        const name = sig.businessId
+          ? businessNameMap.get(sig.businessId) ?? sig.businessId
+          : "Portfolio";
+        siteSet.add(name);
+      } else {
+        rest.push(sig);
+      }
+    }
+    return {
+      coverageGapSignals: gaps,
+      actionableSignals: rest,
+      affectedCoverageSites: Array.from(siteSet),
+    };
+  }, [signals, groupCoverageGaps, businessNameMap]);
 
   return (
     <div className="ocp-stack">
@@ -184,13 +217,67 @@ export function FindingsAndGroupsTab({
         )}
       </div>
 
+      {/* Consolidated Blueprint coverage onboarding banner */}
+      {!loading && !error && coverageGapSignals.length > 0 && (
+        <section className="cmd-coverage-card cmd-coverage-card--stack" aria-label="Blueprint coverage onboarding">
+          <div className="cmd-coverage-card__row">
+            <div className="cmd-coverage-card__main">
+              <div className="cmd-finding-btn__top">
+                <span className="pill cmd-badge--rule-based">Onboarding</span>
+                <span className="cmd-muted num">
+                  {coverageGapSignals.length} coverage{" "}
+                  {coverageGapSignals.length === 1 ? "notice" : "notices"} grouped
+                </span>
+              </div>
+              <strong>
+                Expand Site Blueprints for {affectedCoverageSites.length}{" "}
+                {affectedCoverageSites.length === 1 ? "business" : "businesses"}
+              </strong>
+              <span className="cmd-muted">
+                {affectedCoverageSites.join(", ")} — declaring full page sections and forms
+                unlocks mobile form-friction and section drop-off detection.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-expanded={coverageExpanded}
+              onClick={() => setCoverageExpanded((v) => !v)}
+            >
+              {coverageExpanded ? "Hide notices" : "Review notices"}
+            </button>
+          </div>
+          {coverageExpanded && (
+            <ul className="cmd-coverage-list">
+              {coverageGapSignals.map((sig) => {
+                const clean = stripDeterministicPrefix(sig.title);
+                return (
+                  <li key={sig.id}>
+                    <button
+                      type="button"
+                      className="cmd-biz-link cmd-row-title-btn"
+                      onClick={() => onOpenSignal(sig)}
+                    >
+                      {clean.text}
+                    </button>
+                    <span className="cmd-muted num">
+                      {sig.occurrenceCount}× · {fmtShortDate(sig.lastSeenAt)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
       {/* Signals table */}
       <section className="frame" aria-labelledby="cmd-signals-heading">
         <div className="frame__head">
           <h2 id="cmd-signals-heading" className="frame__title">
             Findings
           </h2>
-          <span className="pill">{signals.length}</span>
+          <span className="pill">{actionableSignals.length}</span>
         </div>
 
         {error && (
@@ -210,14 +297,20 @@ export function FindingsAndGroupsTab({
           </div>
         )}
 
-        {!loading && !error && signals.length === 0 && (
+        {!loading && !error && actionableSignals.length === 0 && (
           <div className="frame__state">
-            <p className="frame__state-title">No findings match</p>
-            <p>Adjust your filters or run a monitoring sweep to evaluate current data.</p>
+            <p className="frame__state-title">
+              {coverageGapSignals.length > 0 ? "No actionable findings" : "No findings match"}
+            </p>
+            <p>
+              {coverageGapSignals.length > 0
+                ? "Repeated Blueprint coverage warnings are grouped in the onboarding card above."
+                : "Adjust your filters or run a monitoring sweep to evaluate current data."}
+            </p>
           </div>
         )}
 
-        {!loading && !error && signals.length > 0 && (
+        {!loading && !error && actionableSignals.length > 0 && (
           <table className="ocp-table">
             <thead>
               <tr>
@@ -231,7 +324,7 @@ export function FindingsAndGroupsTab({
               </tr>
             </thead>
             <tbody>
-              {signals.map((sig) => (
+              {actionableSignals.map((sig) => (
                 <tr
                   key={sig.id}
                   className="cmd-clickable-row"

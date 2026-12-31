@@ -189,7 +189,7 @@ function makeSampleBlueprint() {
   };
 }
 
-describe("@hyperlynx/ocp-contracts 0.6.0", () => {
+describe("@hyperlynx/ocp-contracts 0.7.0", () => {
   it("defines unique canonical capabilities including Phase 03/04/05/06/07/08 keys", () => {
     const keys = HYPERLYNX_CAPABILITIES.map((c) => c.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -220,7 +220,7 @@ describe("@hyperlynx/ocp-contracts 0.6.0", () => {
       expect(def?.schemaVersion).toBe("2026-06");
       expect(def?.status).toBe("active");
     }
-    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.6.0");
+    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.7.0");
     expect(OCP_BLUEPRINT_SCHEMA_VERSION).toBe("1.0");
   });
 
@@ -300,7 +300,16 @@ describe("@hyperlynx/ocp-contracts 0.6.0", () => {
     ).toBe(true);
 
     // Reserved conversion names rejected in custom_event and conversion_intent.
-    for (const bad of ["conversion_confirmed", "booking_confirmed", "lead_created", "conversion.won", "ocp.conversion.paid"]) {
+    for (const bad of [
+      "conversion_confirmed",
+      "booking_confirmed",
+      "lead_created",
+      "conversion.won",
+      "ocp.conversion.paid",
+      "payment_received",
+      "order_completed",
+      "invoice_paid",
+    ]) {
       expect(isReservedConversionCustomEventName(bad)).toBe(true);
       expect(
         OcpPublicEventBatchInputSchema.safeParse({

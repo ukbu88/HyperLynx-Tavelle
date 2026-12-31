@@ -78,7 +78,7 @@ export const EPISTEMIC_LABELS: Record<OcpEvidenceKind, string> = {
   verified_observation: "Verified Observation",
   statistical_relationship: "Statistical Relationship",
   hypothesis: "Hypothesis",
-  model_interpretation: "Model Interpretation (Jev / Fallback)",
+  model_interpretation: "Model Interpretation (Jev / Rule-based)",
 };
 
 export const AGGREGATION_LABELS: Record<OcpAggregationKind, string> = {
@@ -225,6 +225,25 @@ export const PROVIDER_MODE_LABELS: Record<OcpProviderMode, string> = {
   live: "Live API",
   disabled: "Disabled",
 };
+
+const DETERMINISTIC_PREFIX_RE = /^\s*\[Deterministic\s+(?:fallback|triage)\]\s*/i;
+
+export function stripDeterministicPrefix(text: string | null | undefined): {
+  text: string;
+  isRuleBased: boolean;
+} {
+  if (!text) return { text: "", isRuleBased: false };
+  if (DETERMINISTIC_PREFIX_RE.test(text)) {
+    return { text: text.replace(DETERMINISTIC_PREFIX_RE, ""), isRuleBased: true };
+  }
+  return { text, isRuleBased: false };
+}
+
+export const BLUEPRINT_COVERAGE_GAP_CODE = "instrumentation_blueprint_coverage_gap";
+
+export function isBlueprintCoverageGap(signal: { signalCode?: string | null }): boolean {
+  return signal.signalCode === BLUEPRINT_COVERAGE_GAP_CODE;
+}
 
 export function shortHash(hash: string | null | undefined, length = 8): string {
   if (!hash) return "—";

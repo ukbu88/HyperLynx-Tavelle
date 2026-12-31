@@ -181,7 +181,9 @@ export function WebsiteAnalyticsCard({
                           } as React.CSSProperties
                         }
                       >
-                        <span className="analytics-bar__label analytics-bar__path">{p.path}</span>
+                        <span className="analytics-bar__label analytics-bar__path">
+                          {p.path === "/_unattributed" ? "Source unknown" : p.path}
+                        </span>
                         <span className="analytics-bar__val num">{p.views.toLocaleString()}</span>
                       </li>
                     ))}

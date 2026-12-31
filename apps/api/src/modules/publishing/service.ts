@@ -832,7 +832,7 @@ export async function updateContentItem(
     nextFlags = scan.flags;
   }
 
-  // Editing substantive copy on an approved/scheduled/rejected item returns it to draft
+  // Editing substantive copy on an approved/scheduled/published/rejected item returns it to draft
   // so an approver signs off on the exact version that goes live.
   const contentEdited =
     copyChanged || patch.slug !== undefined || patch.serviceCategories !== undefined;
@@ -840,6 +840,7 @@ export async function updateContentItem(
     contentEdited &&
     (existing.status === "approved" ||
       existing.status === "scheduled" ||
+      existing.status === "published" ||
       existing.status === "rejected");
 
   const nextSlug =
@@ -900,10 +901,10 @@ export async function approveContentItem(
   if (!existing) return { error: "Content draft not found.", status: 404 };
 
   const flags = parseJson<PrivacyFlag[]>(existing.privacyFlags, []);
-  const unresolved = flags.filter((f) => !f.resolved);
-  if (unresolved.length > 0 && !existing.privacyReviewed) {
+  const unresolved = flags.filter((f) => f?.resolved !== true);
+  if (unresolved.length > 0) {
     return {
-      error: `Resolve ${unresolved.length} privacy flag${unresolved.length === 1 ? "" : "s"} or confirm privacy review before approving.`,
+      error: `Resolve ${unresolved.length} privacy flag${unresolved.length === 1 ? "" : "s"} before approving.`,
       status: 400,
     };
   }

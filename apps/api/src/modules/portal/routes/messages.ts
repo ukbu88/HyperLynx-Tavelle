@@ -112,7 +112,11 @@ messageRoutes.post("/messages/run-nudges", async (c) => {
   const minAgeMs =
     rawSec !== undefined && /^\d+$/.test(rawSec) ? Number(rawSec) * 1000 : undefined;
   const origin = resolvePublicOrigin(c.env, c.req.url);
-  const result = await processUnseenMessageNudges(c.env, getDb(c.env), { minAgeMs, origin });
+  const result = await processUnseenMessageNudges(c.env, getDb(c.env), {
+    minAgeMs,
+    origin,
+    orgId: guard.tenant.orgId,
+  });
   return c.json({ ok: true, ...result });
 });
 

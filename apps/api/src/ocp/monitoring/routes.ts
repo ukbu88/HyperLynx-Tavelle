@@ -339,7 +339,16 @@ ocpMonitoringRoutes.get("/ocp/v1/monitoring/clusters", async (c) => {
     auth.tenant.role,
   );
   const clusters = await listScopedClusters(db, auth.tenant.orgId, scope.allowedBusinessIds);
-  return c.json({ clusters });
+  const visibleClusters =
+    scope.allowedBusinessIds === null
+      ? clusters
+      : clusters.filter((cl) => {
+          const ids = cl.criteria.businessIds;
+          return Boolean(
+            ids && ids.length > 0 && ids.every((id) => scope.allowedBusinessIds!.includes(id)),
+          );
+        });
+  return c.json({ clusters: visibleClusters });
 });
 
 ocpMonitoringRoutes.post("/ocp/v1/monitoring/clusters", async (c) => {
@@ -369,7 +378,33 @@ ocpMonitoringRoutes.post("/ocp/v1/monitoring/clusters", async (c) => {
     );
   }
 
-  const cluster = await upsertOrgCluster(getDb(c.env), auth.tenant.orgId, parsed.data, optionalId);
+  const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(
+    db,
+    auth.tenant.orgId,
+    auth.tenant.membershipId,
+    auth.tenant.role,
+  );
+  if (scope.allowedBusinessIds !== null) {
+    const allowedSet = new Set(scope.allowedBusinessIds);
+    const reqIds = parsed.data.criteria.businessIds;
+    if (!reqIds || reqIds.length === 0 || !reqIds.every((id) => allowedSet.has(id))) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+    if (optionalId) {
+      const existingClusters = await listScopedClusters(db, auth.tenant.orgId, null);
+      const existing = existingClusters.find((cl) => cl.id === optionalId);
+      if (
+        existing &&
+        (!existing.criteria.businessIds ||
+          existing.criteria.businessIds.length === 0 ||
+          !existing.criteria.businessIds.every((id) => allowedSet.has(id)))
+      ) {
+        return c.json({ error: "forbidden" }, 403);
+      }
+    }
+  }
+  const cluster = await upsertOrgCluster(db, auth.tenant.orgId, parsed.data, optionalId);
   return c.json({ ok: true, cluster });
 });
 
@@ -377,7 +412,28 @@ ocpMonitoringRoutes.delete("/ocp/v1/monitoring/clusters/:id", async (c) => {
   const auth = await authenticateAndScope(c, { requireManage: true });
   if ("status" in auth) return c.json(auth.body, auth.status);
 
-  await deleteOrgCluster(getDb(c.env), auth.tenant.orgId, c.req.param("id"));
+  const db = getDb(c.env);
+  const clusterId = c.req.param("id");
+  const scope = await resolveScopedOrgBusinesses(
+    db,
+    auth.tenant.orgId,
+    auth.tenant.membershipId,
+    auth.tenant.role,
+  );
+  if (scope.allowedBusinessIds !== null) {
+    const allowedSet = new Set(scope.allowedBusinessIds);
+    const allClusters = await listScopedClusters(db, auth.tenant.orgId, null);
+    const existing = allClusters.find((cl) => cl.id === clusterId);
+    if (
+      !existing ||
+      !existing.criteria.businessIds ||
+      existing.criteria.businessIds.length === 0 ||
+      !existing.criteria.businessIds.every((id) => allowedSet.has(id))
+    ) {
+      return c.json({ ok: false, error: "not_found", message: "Cluster not found." }, 404);
+    }
+  }
+  await deleteOrgCluster(db, auth.tenant.orgId, clusterId);
   return c.json({ ok: true });
 });
 
@@ -395,8 +451,22 @@ ocpMonitoringRoutes.get("/ocp/v1/monitoring/config", async (c) => {
   const scopeKind = scopeKindParsed?.data ?? "portfolio";
   const scopeTargetId = q.scopeTargetId?.trim() || auth.tenant.orgId;
 
+  const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(
+    db,
+    auth.tenant.orgId,
+    auth.tenant.membershipId,
+    auth.tenant.role,
+  );
+  if (
+    scope.allowedBusinessIds !== null &&
+    (scopeKind !== "business" || !scope.allowedBusinessIds.includes(scopeTargetId))
+  ) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+
   const config = await getOrgMonitoringConfig(
-    getDb(c.env),
+    db,
     auth.tenant.orgId,
     scopeKind,
     scopeTargetId,
@@ -426,8 +496,23 @@ ocpMonitoringRoutes.put("/ocp/v1/monitoring/config", async (c) => {
     );
   }
 
+  const db = getDb(c.env);
+  const scope = await resolveScopedOrgBusinesses(
+    db,
+    auth.tenant.orgId,
+    auth.tenant.membershipId,
+    auth.tenant.role,
+  );
+  if (
+    scope.allowedBusinessIds !== null &&
+    (parsed.data.scopeKind !== "business" ||
+      !scope.allowedBusinessIds.includes(parsed.data.scopeTargetId))
+  ) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+
   const config = await upsertOrgMonitoringConfig(
-    getDb(c.env),
+    db,
     auth.tenant.orgId,
     parsed.data,
     auth.tenant.actorUserId,
@@ -525,6 +610,34 @@ ocpMonitoringRoutes.post("/ocp/v1/monitoring/run", async (c) => {
     auth.tenant.membershipId,
     auth.tenant.role,
   );
+  if (scope.allowedBusinessIds !== null) {
+    const allowedSet = new Set(scope.allowedBusinessIds);
+    if (
+      parsed.data.businessIds &&
+      parsed.data.businessIds.some((id) => !allowedSet.has(id))
+    ) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+    if (
+      parsed.data.scopeKind === "business" &&
+      parsed.data.scopeTargetId &&
+      !allowedSet.has(parsed.data.scopeTargetId)
+    ) {
+      return c.json({ error: "forbidden" }, 403);
+    }
+    if (parsed.data.clusterId) {
+      const allClusters = await listScopedClusters(db, auth.tenant.orgId, null);
+      const cl = allClusters.find((item) => item.id === parsed.data.clusterId);
+      if (
+        !cl ||
+        !cl.criteria.businessIds ||
+        cl.criteria.businessIds.length === 0 ||
+        !cl.criteria.businessIds.every((id) => allowedSet.has(id))
+      ) {
+        return c.json({ error: "forbidden" }, 403);
+      }
+    }
+  }
   const result = await runManualMonitoringSweep(db, c.env, {
     orgId: auth.tenant.orgId,
     ...parsed.data,

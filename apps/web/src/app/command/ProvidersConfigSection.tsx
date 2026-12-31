@@ -249,8 +249,8 @@ export function ProvidersConfigSection({
           }`}
         >
           {liveExecutionAllowed
-            ? "liveExecutionAllowed: true"
-            : "liveExecutionAllowed: false (Safe Mode)"}
+            ? "Live execution enabled"
+            : "Safe mode · Live execution disabled"}
         </span>
       </div>
 

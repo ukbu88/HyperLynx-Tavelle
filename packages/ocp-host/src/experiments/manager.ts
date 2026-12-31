@@ -284,7 +284,7 @@ export async function analyzeExperiment(
     ? Math.max(0, (now.getTime() - row.startedAt.getTime()) / MS_PER_DAY)
     : 0;
 
-  const stats = evaluateExperimentStatistics({
+  const rawStats = evaluateExperimentStatistics({
     controlExposures: exposureCounts[hydrated.controlVariant] ?? 0,
     controlConversions: conversionCounts[hydrated.controlVariant] ?? 0,
     treatmentExposures: exposureCounts[treatmentVariant] ?? 0,
@@ -298,6 +298,20 @@ export async function analyzeExperiment(
     guardrailsBreached: opts?.guardrailsBreached,
     tau: opts?.tau,
   });
+
+  // Enforce running-minimum monotonic always-valid p-value across sequential peeks.
+  const prevPValue = hydrated.latestStats?.alwaysValidPValue;
+  const currPValue = rawStats.alwaysValidPValue;
+  const stats: OcpExperimentStats =
+    typeof prevPValue === "number" &&
+    Number.isFinite(prevPValue) &&
+    typeof currPValue === "number" &&
+    Number.isFinite(currPValue)
+      ? {
+          ...rawStats,
+          alwaysValidPValue: Math.min(prevPValue, currPValue),
+        }
+      : rawStats;
 
   const nextStatus =
     !stats.srmPassed && row.status !== "cancelled" ? "invalid_srm" : row.status;

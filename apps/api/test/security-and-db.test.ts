@@ -590,4 +590,29 @@ describe("Tavelle Intelligence ui_focus_record & ui_stage_draft DB integration",
       sqlite.close();
     }
   });
+
+  it("decrypts secrets encrypted with legacy BETTER_AUTH_SECRET after CONNECTOR_SECRET_KEY is configured", async () => {
+    const { encryptOcpSecret } = await import("@hyperlynx/ocp-host");
+    const { createTavelleOcpHost } = await import("../src/ocp/adapter/d1-storage.js");
+    const { sqlite, d1, db } = createMigratedTestDb();
+    try {
+      const legacyKey = "legacy-better-auth-secret-32-chars-min";
+      const newKey = "dedicated-connector-secret-key-32-chars";
+      const ciphertext = await encryptOcpSecret("ocp_hs_legacy_test_value", legacyKey);
+
+      const host = createTavelleOcpHost(db, {
+        ...makeEnv(d1),
+        BETTER_AUTH_SECRET: legacyKey,
+        CONNECTOR_SECRET_KEY: newKey,
+      });
+
+      const decrypted = await host.deps.secrets.decrypt(ciphertext);
+      expect(decrypted).toBe("ocp_hs_legacy_test_value");
+
+      const newCipher = await host.deps.secrets.encrypt("ocp_hs_new_value");
+      expect(await host.deps.secrets.decrypt(newCipher)).toBe("ocp_hs_new_value");
+    } finally {
+      sqlite.close();
+    }
+  });
 });

@@ -226,6 +226,10 @@ function shouldSuppressCandidate(
   return null;
 }
 
+export const BLUEPRINT_GAP_COOLDOWN_DAYS = 14;
+const BLUEPRINT_GAP_COOLDOWN_MS = BLUEPRINT_GAP_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+const BLUEPRINT_GAP_SIGNAL_CODE = "instrumentation_blueprint_coverage_gap";
+
 const OPEN_STATUSES = new Set<OcpSignalLifecycleStatus>([
   "new",
   "ongoing",
@@ -259,8 +263,18 @@ export async function reconcileDetectedSignals(
   let ongoingCount = 0;
   let reopenedCount = 0;
   let suppressedCount = 0;
+  const seenBlueprintGapEnvs = new Set<string>();
 
   for (const candidate of candidates) {
+    const isBlueprintGap = candidate.signalCode === BLUEPRINT_GAP_SIGNAL_CODE;
+    const blueprintEnvKey = candidate.environmentId ?? candidate.scopeTargetId;
+    if (isBlueprintGap) {
+      if (seenBlueprintGapEnvs.has(blueprintEnvKey)) {
+        continue;
+      }
+      seenBlueprintGapEnvs.add(blueprintEnvKey);
+    }
+
     const system1 = opts.system1AssessmentsByFingerprint?.get(candidate.fingerprint);
     const system1Summary = system1
       ? (system1 as unknown as Record<string, unknown>)
@@ -277,12 +291,23 @@ export async function reconcileDetectedSignals(
             (candidate.severity === "high" && candidate.dataQuality.status === "sufficient")),
       );
 
-    const existing = await deps.storage.getSignalByFingerprint(
+    let existing = await deps.storage.getSignalByFingerprint(
       orgId,
       candidate.scopeKind,
       candidate.scopeTargetId,
       candidate.fingerprint,
     );
+    if (!existing && isBlueprintGap) {
+      const priorSignals = await deps.storage.listSignals(orgId, {
+        limit: 500,
+      });
+      existing =
+        priorSignals.find(
+          (s) =>
+            s.signalCode === BLUEPRINT_GAP_SIGNAL_CODE &&
+            (s.environmentId ?? s.scopeTargetId) === blueprintEnvKey,
+        ) ?? null;
+    }
 
     if (!existing) {
       const suppressionReason = shouldSuppressCandidate(
@@ -352,6 +377,7 @@ export async function reconcileDetectedSignals(
       nextMaterialChangeCount += 1;
     }
 
+    let inBlueprintGapCooldown = false;
     if (existing.status === "snoozed") {
       if (existing.snoozedUntil && existing.snoozedUntil.getTime() > now.getTime()) {
         nextStatus = "snoozed";
@@ -361,7 +387,10 @@ export async function reconcileDetectedSignals(
         ongoingCount += 1;
       }
     } else if (CLOSED_OR_SUPPRESSED_STATUSES.has(existing.status)) {
-      if (materialChange) {
+      const cooldownRefMs = (existing.resolvedAt ?? existing.updatedAt ?? existing.firstSeenAt).getTime();
+      inBlueprintGapCooldown =
+        isBlueprintGap && now.getTime() - cooldownRefMs < BLUEPRINT_GAP_COOLDOWN_MS;
+      if (materialChange && !inBlueprintGapCooldown) {
         nextStatus = "reopened";
         nextResolvedAt = null;
         nextSuppressionReason = null;
@@ -374,6 +403,20 @@ export async function reconcileDetectedSignals(
         nextStatus = "ongoing";
       }
       ongoingCount += 1;
+    }
+
+    if (inBlueprintGapCooldown) {
+      // Preserve existing evidenceHash and updatedAt so the 14-day cooldown window
+      // does not slide forward on every sweep and pending material changes reopen
+      // once the cooldown expires.
+      const throttled: OcpSignalStorageRecord = {
+        ...existing,
+        occurrenceCount: existing.occurrenceCount + 1,
+        lastSeenAt: now,
+      };
+      await deps.storage.upsertSignal(throttled);
+      records.push(hydrateSignalRecord(throttled));
+      continue;
     }
 
     const updated: OcpSignalStorageRecord = {
@@ -578,6 +621,36 @@ export async function generateAttentionDigest(
       status: s.status,
     }));
 
+  const weeklyDigestBatch = [...activeSignals]
+    .filter((s) => {
+      if (s.severity === "critical" || s.severity === "high") return false;
+      const s1Class =
+        s.system1Summary && typeof s.system1Summary.classification === "string"
+          ? s.system1Summary.classification
+          : null;
+      const s1Outcome =
+        s.system1Summary && typeof s.system1Summary.outcomeKind === "string"
+          ? s.system1Summary.outcomeKind
+          : null;
+      return (
+        s1Outcome === "request_more_evidence" ||
+        s1Class === "insufficient_evidence" ||
+        s.dataQuality.status === "low_sample" ||
+        s.dataQuality.status === "no_activity" ||
+        s.dataQuality.status === "not_instrumented" ||
+        s.category === "instrumentation_gap"
+      );
+    })
+    .sort((a, b) => b.priorityScore - a.priorityScore)
+    .map((s) => ({
+      id: s.id,
+      title: s.title,
+      severity: s.severity,
+      priorityScore: s.priorityScore,
+      businessId: s.businessId,
+      status: s.status,
+    }));
+
   const topGroups = [...groups]
     .filter((g) => OPEN_STATUSES.has(g.status))
     .sort((a, b) => b.priorityScore - a.priorityScore)
@@ -624,6 +697,7 @@ export async function generateAttentionDigest(
     resolvedSignalsCount,
     topFindings,
     topGroups,
+    weeklyDigestBatch,
     dataQualityNotes,
     summaryText: summaryText.slice(0, 4000),
   };

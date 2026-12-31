@@ -136,7 +136,7 @@ describe("OCP attribution sanitiser & v0.3 structured events", () => {
     const headerNonce = capturedHeaders?.get("x-tavelle-nonce");
     expect(headerNonce).toMatch(/^[a-f0-9]{32}$/);
     expect(capturedBody?.nonce).toBe(headerNonce);
-    expect(capturedBody?.sdkVersion).toBe("0.6.0");
+    expect(capturedBody?.sdkVersion).toBe("0.7.0");
 
     const dir = await mkdtemp(join(tmpdir(), "ocp-manifest-test-"));
     try {

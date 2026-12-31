@@ -13,9 +13,10 @@ import { resolvePublicOrigin } from "../../../lib/origin.js";
 import { requireSessionUser } from "../../../middleware/session.js";
 import { requireTenant } from "../../../middleware/tenant.js";
 import { recordActivity } from "../../activity/service.js";
-import { getBusinessInOrgAnyStatus } from "../../businesses/service.js";
+import { getBusinessInOrgAnyStatus, resolveAllowedBusinessIds } from "../../businesses/service.js";
 import { sendTransactionalEmail } from "../../identity/email.js";
 import { sendTransactionalSms } from "../../identity/sms.js";
+import { parsePlatformAdminEmails } from "../../orgs/platform.js";
 import { can } from "../../permissions/can.js";
 import { getPortalSettings, setPortalSettings } from "../onboarding.js";
 import {
@@ -118,6 +119,14 @@ accessRoutes.post("/customers/:id/portal/provision", async (c) => {
     return c.json(
       { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check the contact details." },
       400,
+    );
+  }
+
+  const requestedEmail = parsed.data.email?.trim().toLowerCase();
+  if (requestedEmail && parsePlatformAdminEmails(c.env).has(requestedEmail)) {
+    return c.json(
+      { error: "forbidden", message: "Platform administrator emails cannot be provisioned as portal accounts." },
+      403,
     );
   }
 
@@ -357,7 +366,12 @@ accessRoutes.get("/businesses/:id/portal-settings", async (c) => {
   const tenant = requireTenant(c);
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
   const db = getDb(c.env);
-  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  const businessId = c.req.param("id");
+  const allowedIds = await resolveAllowedBusinessIds(db, tenant);
+  if (allowedIds !== null && !allowedIds.includes(businessId)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
   return c.json({ settings: await getPortalSettings(db, tenant.orgId, business.id) });
 });
@@ -370,7 +384,12 @@ accessRoutes.put("/businesses/:id/portal-settings", async (c) => {
   const parsed = PortalSettingsSchema.safeParse(await c.req.json());
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
   const db = getDb(c.env);
-  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  const businessId = c.req.param("id");
+  const allowedIds = await resolveAllowedBusinessIds(db, tenant);
+  if (allowedIds !== null && !allowedIds.includes(businessId)) {
+    return c.json({ error: "forbidden" }, 403);
+  }
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
   const settings = await setPortalSettings(db, tenant.orgId, business.id, parsed.data);
   return c.json({ settings });

@@ -29,9 +29,9 @@ async function main() {
   const webPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-web");
   const hostPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-host");
   assert.ok(contractsPkg && webPkg && hostPkg, "Missing packed OCP packages in manifest.json");
-  assert.equal(contractsPkg.version, "0.6.0");
-  assert.equal(webPkg.version, "0.6.0");
-  assert.equal(hostPkg.version, "0.6.0");
+  assert.equal(contractsPkg.version, "0.7.0");
+  assert.equal(webPkg.version, "0.7.0");
+  assert.equal(hostPkg.version, "0.7.0");
 
   const tempDir = await mkdtemp(join(tmpdir(), "ocp-standalone-verify-"));
   console.log(`[ocp:verify] Isolated install dir: ${tempDir}`);
@@ -46,7 +46,7 @@ async function main() {
     const webTgz = resolve(packDir, webPkg.filename);
     const hostTgz = resolve(packDir, hostPkg.filename);
 
-    console.log("[ocp:verify] Installing all 3 packed 0.6.0 OCP tarballs outside monorepo...");
+    console.log("[ocp:verify] Installing all 3 packed 0.7.0 OCP tarballs outside monorepo...");
     run(
       npmBin,
       ["install", "--no-audit", "--no-fund", contractsTgz, webTgz, hostTgz, "zod@^4.1.12"],
@@ -146,7 +146,7 @@ import {
 } from "@hyperlynx/ocp-host/experiments/knowledge";
 
 assert.equal(OCP_PROTOCOL_VERSION, "2026-03");
-assert.equal(OCP_SDK_VERSION, "0.6.0");
+assert.equal(OCP_SDK_VERSION, "0.7.0");
 
 // Verify backward compatibility fixtures against installed @hyperlynx/ocp-contracts.
 const fixDir = fileURLToPath("${fixturesJsonUrl}");
@@ -179,7 +179,7 @@ await writeFile(
     platform: "ocp",
     appVersion: "5.0.0",
     origin: "https://saas.example.test",
-    sdk: { name: "@hyperlynx/ocp-web", version: "0.6.0" },
+    sdk: { name: "@hyperlynx/ocp-web", version: "0.7.0" },
     capabilities: [
       "observability.traffic",
       "observability.engagement",
@@ -319,7 +319,7 @@ const envCreated = await host.environments.create(scope, {
   environment: "production",
   origin: "https://saas.example.test",
   appVersion: "5.0.0",
-  sdkVersion: "0.6.0",
+  sdkVersion: "0.7.0",
   capabilities: [
     "observability.traffic",
     "observability.engagement",

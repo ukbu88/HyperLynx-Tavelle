@@ -122,6 +122,10 @@ export interface DetectSignalsForBundleInput {
   lastEventAt?: Date | null;
   businessContext?: OcpBusinessContext | null;
   interactions?: OcpInteractionsReport | null;
+  /** Optional timestamp of the last emitted blueprint coverage gap finding for cooldown gating. */
+  lastBlueprintGapEmittedAt?: Date | null;
+  /** Cooldown window in days for `instrumentation_blueprint_coverage_gap` (default: 14). */
+  blueprintGapCooldownDays?: number;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -1453,7 +1457,17 @@ export async function detectSignalsForBundle(
     }
 
     const cov = dq.blueprintCoverage;
-    if (input.cadence !== "realtime_reliability" && cov && cov.coverageLevel !== "complete") {
+    const blueprintGapCooldownMs =
+      Math.max(1, input.blueprintGapCooldownDays ?? 14) * 24 * 60 * 60 * 1000;
+    const blueprintGapInCooldown =
+      Boolean(input.lastBlueprintGapEmittedAt) &&
+      input.now.getTime() - input.lastBlueprintGapEmittedAt!.getTime() < blueprintGapCooldownMs;
+    if (
+      input.cadence !== "realtime_reliability" &&
+      cov &&
+      cov.coverageLevel !== "complete" &&
+      !blueprintGapInCooldown
+    ) {
       const detail =
         cov.coverageLevel === "missing"
           ? "No Site Blueprint has been uploaded for this environment."

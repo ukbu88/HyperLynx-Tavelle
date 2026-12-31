@@ -506,6 +506,19 @@ export async function approveAndExecuteProposal(
           failureError = "Content draft not found.";
           break;
         }
+        let privacyFlags: Array<{ resolved?: boolean }> = [];
+        try {
+          const parsedFlags = JSON.parse(content.privacyFlags || "[]");
+          if (Array.isArray(parsedFlags)) privacyFlags = parsedFlags;
+        } catch {
+          failureError = "Content privacy flags could not be verified.";
+          break;
+        }
+        const unresolvedCount = privacyFlags.filter((f) => f?.resolved !== true).length;
+        if (unresolvedCount > 0) {
+          failureError = `Resolve ${unresolvedCount} privacy flag${unresolvedCount === 1 ? "" : "s"} before approving.`;
+          break;
+        }
         if (p.confirmPrivacy) {
           await db
             .update(contentItems)

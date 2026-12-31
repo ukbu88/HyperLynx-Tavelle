@@ -34,6 +34,7 @@ import {
   listAllBusinessesForOrg,
   listAllowedBusinessesForUser,
   listModuleConfigForBusiness,
+  resolveAllowedBusinessIds,
   setModuleEnabled,
   updateBusiness,
 } from "./service.js";
@@ -185,7 +186,16 @@ businessRoutes.patch("/businesses/:id", async (c) => {
   }
 
   const db = getDb(c.env);
-  const result = await updateBusiness(db, tenant.orgId, c.req.param("id"), parsed.data);
+  const businessId = c.req.param("id");
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const result = await updateBusiness(db, tenant.orgId, businessId, parsed.data);
   if ("error" in result) {
     if (result.error === "not_found") return c.json({ error: "not_found" }, 404);
     return c.json(
@@ -240,7 +250,16 @@ businessRoutes.put("/businesses/:id/modules", async (c) => {
   }
 
   const db = getDb(c.env);
-  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  const businessId = c.req.param("id");
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
 
   for (const [key, enabled] of Object.entries(parsed.data.modules)) {
@@ -271,11 +290,12 @@ businessRoutes.get("/org/overview", async (c) => {
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
 
   const db = getDb(c.env);
-  const [org, branding, rows, modules, customerCounts, memberCount, inviteCount] =
+  const [org, branding, rows, allowedIds, modules, customerCounts, memberCount, inviteCount] =
     await Promise.all([
       db.select().from(organisations).where(eq(organisations.id, tenant.orgId)).get(),
       db.select().from(orgBranding).where(eq(orgBranding.orgId, tenant.orgId)).get(),
       listAllBusinessesForOrg(db, tenant.orgId),
+      resolveAllowedBusinessIds(db, tenant),
       enabledModulesByBusiness(db, tenant.orgId),
       customerCountsByBusiness(db, tenant.orgId),
       db
@@ -296,13 +316,16 @@ businessRoutes.get("/org/overview", async (c) => {
         .get(),
     ]);
 
+  const visibleRows =
+    allowedIds === null ? rows : rows.filter((b) => allowedIds.includes(b.id));
+
   return c.json(
     OrgOverviewSchema.parse({
       org: {
         id: tenant.orgId,
         name: branding?.displayName ?? org?.name ?? "Organisation",
       },
-      businesses: rows.map((b) => ({
+      businesses: visibleRows.map((b) => ({
         ...serializeBusiness(b, modules.get(b.id)),
         customerCount: customerCounts.get(b.id) ?? 0,
       })),
@@ -321,6 +344,14 @@ businessRoutes.get("/businesses/:id/modules", async (c) => {
 
   const businessId = c.req.param("id");
   const db = getDb(c.env);
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
   const business = await getBusinessInOrg(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
 
@@ -343,7 +374,17 @@ businessRoutes.get("/businesses/:id/lead-webhook", async (c) => {
   const tenant = requireTenant(c);
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
   if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
-  const business = await getBusinessInOrgAnyStatus(getDb(c.env), tenant.orgId, c.req.param("id"));
+  const db = getDb(c.env);
+  const businessId = c.req.param("id");
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
   return c.json({ token: business.inboundLeadToken ?? null });
 });
@@ -354,7 +395,16 @@ businessRoutes.post("/businesses/:id/lead-webhook/rotate", async (c) => {
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
   if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
   const db = getDb(c.env);
-  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  const businessId = c.req.param("id");
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
   const token = newToken(24);
   await db
@@ -370,7 +420,16 @@ businessRoutes.delete("/businesses/:id/lead-webhook", async (c) => {
   if (!tenant) return c.json({ error: "no_active_org" }, 400);
   if (!can(tenant.role, "org:manage")) return c.json({ error: "forbidden" }, 403);
   const db = getDb(c.env);
-  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, c.req.param("id"));
+  const businessId = c.req.param("id");
+  const allowed = await isBusinessAllowedForUser(
+    db,
+    tenant.orgId,
+    tenant.membershipId,
+    tenant.role,
+    businessId,
+  );
+  if (!allowed) return c.json({ error: "forbidden" }, 403);
+  const business = await getBusinessInOrgAnyStatus(db, tenant.orgId, businessId);
   if (!business) return c.json({ error: "not_found" }, 404);
   await db
     .update(businesses)
