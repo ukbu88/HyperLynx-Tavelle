@@ -202,6 +202,7 @@ export const AgentReminderUpdateInputSchema = z.object({
 export type AgentReminderUpdateInput = z.infer<typeof AgentReminderUpdateInputSchema>;
 
 export const StaffNotificationKindSchema = z.enum([
+  "new_lead",
   "reminder",
   "enquiry_unanswered",
   "content_review",

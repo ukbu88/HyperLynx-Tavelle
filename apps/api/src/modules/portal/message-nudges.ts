@@ -9,10 +9,12 @@ import {
   user,
   type TavelleDb,
 } from "@tavelle/db";
-import { messageTitle } from "@tavelle/contracts";
+import { messageTitle, type StaffNotificationKind } from "@tavelle/contracts";
 import type { Env } from "../../env.js";
+import type { PushUrgency } from "../../lib/webpush.js";
 import { sendTransactionalEmail } from "../identity/email.js";
 import { sendTransactionalSms } from "../identity/sms.js";
+import { createStaffNotification } from "../intelligence/notifications.js";
 import { portalPath } from "./notify.js";
 import { getPortalSettings, type CustomerScope } from "./onboarding.js";
 
@@ -44,16 +46,16 @@ export async function markMessagesSeen(
     );
 }
 
-/** Resolve who on the business side should receive staff alerts (email + mobile phone). */
+/** Resolve who on the business side should receive staff alerts (email, mobile phone, user IDs). */
 async function resolveStaffAlertTargets(
   db: TavelleDb,
   env: Env,
   scope: { orgId: string; businessId: string },
-): Promise<{ emails: string[]; phones: string[] }> {
+): Promise<{ emails: string[]; phones: string[]; userIds: string[] }> {
   const [settings, owners] = await Promise.all([
     getPortalSettings(db, scope.orgId, scope.businessId),
     db
-      .select({ email: user.email, role: memberships.role })
+      .select({ userId: memberships.userId, email: user.email, role: memberships.role })
       .from(memberships)
       .innerJoin(user, eq(user.id, memberships.userId))
       .where(
@@ -68,24 +70,26 @@ async function resolveStaffAlertTargets(
 
   const emailSet = new Set<string>();
   const phoneSet = new Set<string>();
+  const userIdSet = new Set<string>();
 
   if (settings.issuer?.email?.trim()) emailSet.add(settings.issuer.email.trim().toLowerCase());
   if (settings.issuer?.phone?.trim()) phoneSet.add(settings.issuer.phone.trim());
 
   for (const m of owners) {
     if (m.email?.trim()) emailSet.add(m.email.trim().toLowerCase());
+    if (m.userId?.trim()) userIdSet.add(m.userId.trim());
   }
   if (emailSet.size === 0 && env.PLATFORM_ADMIN_EMAILS) {
     const first = env.PLATFORM_ADMIN_EMAILS.split(",")[0]?.trim();
     if (first) emailSet.add(first.toLowerCase());
   }
 
-  return { emails: [...emailSet], phones: [...phoneSet] };
+  return { emails: [...emailSet], phones: [...phoneSet], userIds: [...userIdSet] };
 }
 
 /**
  * Instant alert to the business owner/admins when high-priority client actions
- * happen (signing an agreement, accepting a quote, or marking an invoice paid).
+ * happen (new website leads, signing an agreement, accepting a quote, or marking an invoice paid).
  * Never throws so alerting never blocks the client action.
  */
 export async function notifyStaffInstant(
@@ -97,13 +101,19 @@ export async function notifyStaffInstant(
     subject: string;
     summary: string;
     path: string;
+    kind?: StaffNotificationKind;
+    dedupeKey?: string | null;
+    agentPrompt?: string | null;
+    includePush?: boolean;
+    urgency?: PushUrgency;
   },
-): Promise<{ emailed: number; texted: number }> {
+): Promise<{ emailed: number; texted: number; pushed: number }> {
   try {
     const targets = await resolveStaffAlertTargets(db, env, scope);
     const url = `${origin.replace(/\/$/, "")}${event.path}`;
     let emailed = 0;
     let texted = 0;
+    let pushed = 0;
 
     for (const email of targets.emails) {
       const r = await sendTransactionalEmail(env, {
@@ -122,13 +132,43 @@ export async function notifyStaffInstant(
       if (r === "sent") texted += 1;
     }
 
+    if (event.includePush !== false) {
+      for (const userId of targets.userIds) {
+        const res = await createStaffNotification(db, env, {
+          orgId: scope.orgId,
+          businessId: scope.businessId,
+          userId,
+          kind: event.kind ?? "proactive_nudge",
+          dedupeKey: event.dedupeKey ?? null,
+          title: event.subject,
+          body: event.summary,
+          href: event.path,
+          agentPrompt: event.agentPrompt ?? null,
+          allowPush: true,
+          urgency: event.urgency ?? "high",
+        }).catch(() => ({
+          created: false,
+          notificationId: null,
+          pushed: false,
+          pushedCount: 0,
+        }));
+        if (res.pushed) pushed += res.pushedCount || 1;
+      }
+    }
+
     console.info(
-      JSON.stringify({ type: "staff_notified", subject: event.subject, emailed, texted }),
+      JSON.stringify({
+        type: "staff_notified",
+        subject: event.subject,
+        emailed,
+        texted,
+        pushed,
+      }),
     );
-    return { emailed, texted };
+    return { emailed, texted, pushed };
   } catch (err) {
     console.error(JSON.stringify({ type: "staff_notify_failed", message: String(err) }));
-    return { emailed: 0, texted: 0 };
+    return { emailed: 0, texted: 0, pushed: 0 };
   }
 }
 

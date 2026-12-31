@@ -120,13 +120,34 @@ app.route("/api", ocpMonitoringRoutes);
 app.route("/api", ocpLifecycleRoutes);
 app.route("/api", seedRoutes);
 
-app.notFound((c) => {
+app.notFound(async (c) => {
   if (c.req.path.startsWith("/api/")) {
     return c.json({ error: "not_found" }, 404);
   }
-  return c.env.ASSETS
-    ? c.env.ASSETS.fetch(c.req.raw)
-    : c.json({ error: "not_found" }, 404);
+  if (!c.env.ASSETS) {
+    return c.json({ error: "not_found" }, 404);
+  }
+  const res = await c.env.ASSETS.fetch(c.req.raw);
+  const wantsAppManifest =
+    c.req.path === "/app" ||
+    c.req.path.startsWith("/app/") ||
+    c.req.path === "/capture" ||
+    c.req.path.startsWith("/capture/");
+  const contentType = res.headers.get("content-type") ?? "";
+  if (wantsAppManifest && contentType.includes("text/html")) {
+    const html = (await res.text()).replace(
+      'href="/portal.webmanifest"',
+      'href="/app.webmanifest"',
+    );
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    return new Response(html, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  }
+  return res;
 });
 
 app.onError((err, c) => {

@@ -1,6 +1,12 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
-import { intelligenceMessages, intelligenceSessions, type TavelleDb } from "@tavelle/db";
+import {
+  businesses,
+  intelligenceMessages,
+  intelligenceSessions,
+  pushSubscriptions,
+  type TavelleDb,
+} from "@tavelle/db";
 import {
   AgentMemoryCreateInputSchema,
   AgentMemoryUpdateInputSchema,
@@ -26,6 +32,7 @@ import { getDb } from "../../lib/db.js";
 import { newId } from "../../lib/ids.js";
 import { guardBusiness } from "../../middleware/guards.js";
 import { requireSessionUser } from "../../middleware/session.js";
+import { sendTransactionalEmail } from "../identity/email.js";
 import { listAccountsForUser } from "../portal/service.js";
 import {
   latestNotificationFor,
@@ -41,6 +48,7 @@ import {
   upsertUserMemory,
 } from "./memory.js";
 import {
+  createStaffNotification,
   getOrDefaultPrefs,
   latestStaffNotificationForUser,
   listStaffNotifications,
@@ -682,6 +690,67 @@ intelligenceRoutes.post("/notifications/push/unsubscribe", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_body" }, 400);
   await removePushSubscription(getDb(c.env), user.id, parsed.data.endpoint);
   return c.json({ ok: true });
+});
+
+intelligenceRoutes.post("/notifications/push/test", async (c) => {
+  const guard = guardBusiness(c, { permission: "member:read" });
+  if ("status" in guard) return c.json(guard.body, guard.status);
+  const sessionUser = requireSessionUser(c);
+  if (!sessionUser) return c.json({ error: "unauthorized" }, 401);
+
+  const rawBody = await c.req.json().catch(() => ({}));
+  const includeEmail =
+    rawBody && typeof rawBody === "object" && "includeEmail" in rawBody
+      ? Boolean((rawBody as { includeEmail?: unknown }).includeEmail)
+      : true;
+
+  const db = getDb(c.env);
+  const [subRow, business] = await Promise.all([
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, guard.tenant.actorUserId))
+      .get(),
+    db
+      .select({ name: businesses.name })
+      .from(businesses)
+      .where(eq(businesses.id, guard.tenant.businessId))
+      .get(),
+  ]);
+  const subCount = Number(subRow?.count ?? 0);
+  const businessName = business?.name ?? "Tavelle";
+
+  const created = await createStaffNotification(db, c.env, {
+    orgId: guard.tenant.orgId,
+    businessId: guard.tenant.businessId,
+    userId: guard.tenant.actorUserId,
+    kind: "new_lead",
+    dedupeKey: null,
+    title: "[Tavelle] Instant lead alerts are active",
+    body: `Test push from ${businessName} — website leads now alert immediately.`,
+    href: "/app",
+    allowPush: true,
+    urgency: "high",
+  });
+
+  let emailResult: "sent" | "logged" | "undelivered" | "skipped" = "skipped";
+  if (includeEmail && sessionUser.email) {
+    const origin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, "");
+    emailResult = await sendTransactionalEmail(c.env, {
+      to: sessionUser.email,
+      subject: "[Tavelle] Test lead notification",
+      text: `Instant lead alerts are active for ${businessName}.\n\nNew website leads will trigger both an email and a push notification straight away.\n\nOpen Tavelle: ${origin}/app\n`,
+    }).catch(() => "undelivered" as const);
+  }
+
+  return c.json({
+    ok: true,
+    vapidConfigured: Boolean(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY),
+    subscriptions: subCount,
+    pushed: created.pushedCount ?? (created.pushed ? 1 : 0),
+    emailed: emailResult === "sent",
+    notificationId: created.notificationId,
+  });
 });
 
 /** Zero-payload Service Worker fetch: staff alert first, then portal fallback. */

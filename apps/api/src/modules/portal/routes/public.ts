@@ -392,10 +392,10 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
   const origin = resolvePublicOrigin(c.env, c.req.url);
   const subject =
     parsed.data.leadKind === "booking_request"
-      ? `New booking request: ${made.customer.name}`
+      ? `[${business.name}] New booking request: ${made.customer.name}`
       : parsed.data.leadKind === "confirmed_booking"
-        ? `Confirmed booking: ${made.customer.name}`
-        : `New website enquiry: ${made.customer.name}`;
+        ? `[${business.name}] Confirmed booking: ${made.customer.name}`
+        : `[${business.name}] New website enquiry: ${made.customer.name}`;
   const summaryParts = [
     parsed.data.externalId,
     parsed.data.wants ?? parsed.data.deviceSummary,
@@ -410,6 +410,10 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
       subject,
       summary: summaryParts.join(" · ") || "New lead received from your website.",
       path: `/app/customers/${made.customer.id}`,
+      kind: "new_lead",
+      dedupeKey: `inbound_lead:${made.customer.id}`,
+      agentPrompt: `Help me review and follow up on the new lead from ${made.customer.name} (${business.name}).`,
+      urgency: "high",
     },
   );
   try {

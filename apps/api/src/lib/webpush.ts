@@ -83,6 +83,7 @@ export async function vapidAuthorization(
 }
 
 export type PushResult = "sent" | "gone" | "failed";
+export type PushUrgency = "very-low" | "low" | "normal" | "high";
 
 /**
  * Wakes one phone or browser. "gone" means the person turned notifications off
@@ -92,6 +93,7 @@ export async function sendEmptyPush(
   endpoint: string,
   keys: VapidKeys,
   send: typeof fetch = fetch,
+  urgency: PushUrgency = "normal",
 ): Promise<PushResult> {
   try {
     const res = await send(endpoint, {
@@ -100,7 +102,7 @@ export async function sendEmptyPush(
         Authorization: await vapidAuthorization(endpoint, keys),
         // Keep trying for a day if the phone is off; after that it is old news.
         TTL: "86400",
-        Urgency: "normal",
+        Urgency: urgency,
         "Content-Length": "0",
       },
     });

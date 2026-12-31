@@ -8,12 +8,14 @@ import {
   listStaffNotifications,
   markAllStaffNotificationsRead,
   markStaffNotificationRead,
+  sendTestStaffNotification,
   subscribeStaffPush,
   updateStaffNotificationPrefs,
 } from "../lib/api";
 import { Icon, formatDate } from "./ui";
 
 const KIND_LABEL: Record<StaffNotification["kind"], string> = {
+  new_lead: "New lead",
   reminder: "Reminder",
   enquiry_unanswered: "Enquiry",
   content_review: "Content",
@@ -53,6 +55,14 @@ function canUsePush(): boolean {
   );
 }
 
+function isAppleTouchDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function NotificationsMenu({
   open,
   onToggle,
@@ -72,6 +82,7 @@ export function NotificationsMenu({
   const [prefs, setPrefs] = useState<StaffNotificationPrefs | null>(null);
   const [pushStatus, setPushStatus] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [testing, setTesting] = useState(false);
 
   const refresh = useCallback(async () => {
     const [listRes, prefsRes] = await Promise.all([
@@ -157,7 +168,11 @@ export function NotificationsMenu({
   async function onEnablePush() {
     setPushStatus(null);
     if (!canUsePush()) {
-      setPushStatus("Push alerts aren’t supported in this browser.");
+      setPushStatus(
+        isAppleTouchDevice()
+          ? "Open Tavelle in Safari, tap Share → Add to Home Screen, open from the Home Screen icon, then tap Push alerts."
+          : "Push alerts aren’t supported in this browser.",
+      );
       return;
     }
     const keyRes = await getStaffPushKey();
@@ -196,6 +211,32 @@ export function NotificationsMenu({
       }
     } catch {
       setPushStatus("Could not enable push alerts.");
+    }
+  }
+
+  async function onSendTestAlert() {
+    setTesting(true);
+    setPushStatus(null);
+    const res = await sendTestStaffNotification({ includeEmail: true });
+    setTesting(false);
+    if (!res.ok) {
+      setPushStatus("Could not send test alert.");
+      return;
+    }
+    void refresh();
+    const { pushed, emailed, subscriptions, vapidConfigured } = res.data;
+    if (pushed > 0 && emailed) {
+      setPushStatus(`Test sent: ${pushed} device${pushed === 1 ? "" : "s"} pushed, email sent.`);
+    } else if (pushed > 0) {
+      setPushStatus(`Test sent: ${pushed} device${pushed === 1 ? "" : "s"} pushed.`);
+    } else if (emailed && subscriptions === 0) {
+      setPushStatus("Test email sent. Tap Push alerts on your Home Screen app to register this device.");
+    } else if (emailed) {
+      setPushStatus("Test email sent, but push delivery failed.");
+    } else if (!vapidConfigured) {
+      setPushStatus("Push keys aren’t configured on this server yet.");
+    } else {
+      setPushStatus("In-app test alert created. Tap Push alerts on your Home Screen app to register this device.");
     }
   }
 
@@ -301,6 +342,14 @@ export function NotificationsMenu({
               <span className={prefs?.proactiveEnabled ? "tag tag--ok" : "tag"}>
                 {prefs?.proactiveEnabled ? "On" : "Off"}
               </span>
+            </button>
+            <button
+              type="button"
+              className="notif-link-btn"
+              disabled={testing}
+              onClick={() => void onSendTestAlert()}
+            >
+              {testing ? "Sending…" : "Test alert"}
             </button>
             <button
               type="button"

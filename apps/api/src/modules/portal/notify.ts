@@ -17,7 +17,7 @@ import {
 } from "@tavelle/contracts";
 import type { Env } from "../../env.js";
 import { newId } from "../../lib/ids.js";
-import { sendEmptyPush, type VapidKeys } from "../../lib/webpush.js";
+import { sendEmptyPush, type PushUrgency, type VapidKeys } from "../../lib/webpush.js";
 import { sendTransactionalEmail } from "../identity/email.js";
 import { sendTransactionalSms } from "../identity/sms.js";
 import type { CustomerScope } from "./onboarding.js";
@@ -212,7 +212,12 @@ export function vapidKeys(env: Env, fallbackSubject: string): VapidKeys | null {
 }
 
 /** Wakes every phone and browser these people have allowed. Returns how many it reached. */
-export async function sendPush(db: TavelleDb, keys: VapidKeys, userIds: string[]): Promise<number> {
+export async function sendPush(
+  db: TavelleDb,
+  keys: VapidKeys,
+  userIds: string[],
+  opts?: { urgency?: PushUrgency },
+): Promise<number> {
   if (userIds.length === 0) return 0;
   const subs = await db
     .select()
@@ -223,7 +228,7 @@ export async function sendPush(db: TavelleDb, keys: VapidKeys, userIds: string[]
   const gone: string[] = [];
   await Promise.all(
     subs.map(async (sub) => {
-      const result = await sendEmptyPush(sub.endpoint, keys);
+      const result = await sendEmptyPush(sub.endpoint, keys, fetch, opts?.urgency ?? "normal");
       if (result === "sent") sent += 1;
       if (result === "gone") gone.push(sub.id);
     }),

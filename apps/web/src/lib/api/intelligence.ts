@@ -272,3 +272,17 @@ export function unsubscribeStaffPush(endpoint: string) {
     body: JSON.stringify({ endpoint }),
   });
 }
+
+export function sendTestStaffNotification(input?: { includeEmail?: boolean }) {
+  return api<{
+    ok: boolean;
+    vapidConfigured: boolean;
+    subscriptions: number;
+    pushed: number;
+    emailed: boolean;
+    notificationId: string | null;
+  }>("/api/notifications/push/test", {
+    method: "POST",
+    body: JSON.stringify(input ?? { includeEmail: true }),
+  });
+}

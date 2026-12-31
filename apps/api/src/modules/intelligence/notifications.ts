@@ -12,6 +12,7 @@ import type {
 } from "@tavelle/contracts";
 import type { Env } from "../../env.js";
 import { newId } from "../../lib/ids.js";
+import type { PushUrgency } from "../../lib/webpush.js";
 import { sendPush, vapidKeys } from "../portal/notify.js";
 
 export const DEFAULT_PREFS: StaffNotificationPrefs = {
@@ -134,8 +135,9 @@ export async function createStaffNotification(
     href: string;
     agentPrompt?: string | null;
     allowPush?: boolean;
+    urgency?: PushUrgency;
   },
-): Promise<{ created: boolean; notificationId: string | null; pushed: boolean }> {
+): Promise<{ created: boolean; notificationId: string | null; pushed: boolean; pushedCount: number }> {
   const id = newId();
   const now = new Date();
 
@@ -161,18 +163,19 @@ export async function createStaffNotification(
     .get();
 
   if (!inserted) {
-    return { created: false, notificationId: null, pushed: false };
+    return { created: false, notificationId: null, pushed: false, pushedCount: 0 };
   }
 
-  let pushed = false;
+  let pushedCount = 0;
   if (input.allowPush !== false) {
     const prefs = await getOrDefaultPrefs(db, input.userId);
     const origin = env.BETTER_AUTH_URL || "https://tavelle.ukbu88.workers.dev";
     const keys = prefs.pushEnabled ? vapidKeys(env, origin) : null;
     if (keys) {
-      const count = await sendPush(db, keys, [input.userId]).catch(() => 0);
-      if (count > 0) {
-        pushed = true;
+      pushedCount = await sendPush(db, keys, [input.userId], {
+        urgency: input.urgency,
+      }).catch(() => 0);
+      if (pushedCount > 0) {
         await db
           .update(staffNotifications)
           .set({ pushedAt: new Date() })
@@ -181,7 +184,7 @@ export async function createStaffNotification(
     }
   }
 
-  return { created: true, notificationId: id, pushed };
+  return { created: true, notificationId: id, pushed: pushedCount > 0, pushedCount };
 }
 
 export async function listStaffNotifications(
