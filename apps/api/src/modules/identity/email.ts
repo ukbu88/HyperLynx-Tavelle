@@ -11,15 +11,40 @@ export type SendEmailInput = {
   to: string;
   subject: string;
   text: string;
+  fromName?: string;
   replyTo?: string;
   html?: string;
 };
+
+/**
+ * Replaces only the RFC 5322 display name on `baseFrom`, keeping the verified
+ * sending address intact so Resend domain verification always passes.
+ */
+export function formatFromHeader(baseFrom: string, fromName?: string): string {
+  const trimmedBase = baseFrom.trim();
+  if (!fromName) return trimmedBase;
+
+  const safeName = fromName
+    .replace(/[\r\n<>\\"]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  if (!safeName) return trimmedBase;
+
+  const angleMatch = /<([^<>]+)>/.exec(trimmedBase);
+  const address = (angleMatch ? angleMatch[1]! : trimmedBase).trim();
+  if (!address) return trimmedBase;
+
+  const display = /[,;:()@[\]]/.test(safeName) ? `"${safeName}"` : safeName;
+  return `${display} <${address}>`;
+}
 
 export async function sendTransactionalEmail(
   env: { EMAIL_API_KEY?: string; EMAIL_FROM?: string; ENVIRONMENT?: string },
   input: SendEmailInput,
 ): Promise<"logged" | "sent" | "undelivered"> {
   if (env.EMAIL_API_KEY && env.EMAIL_FROM) {
+    const from = formatFromHeader(env.EMAIL_FROM, input.fromName);
     try {
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
@@ -28,7 +53,7 @@ export async function sendTransactionalEmail(
           "content-type": "application/json",
         },
         body: JSON.stringify({
-          from: env.EMAIL_FROM,
+          from,
           to: [input.to],
           subject: input.subject,
           text: input.text,
@@ -73,6 +98,7 @@ export async function sendTransactionalEmail(
   console.info(
     JSON.stringify({
       type: env.EMAIL_API_KEY ? "email_from_missing" : "email_stub",
+      from: env.EMAIL_FROM ? formatFromHeader(env.EMAIL_FROM, input.fromName) : undefined,
       to: input.to,
       subject: input.subject,
       text: input.text,

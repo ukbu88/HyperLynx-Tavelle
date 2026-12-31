@@ -410,6 +410,7 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
       subject,
       summary: summaryParts.join(" · ") || "New lead received from your website.",
       path: `/app/customers/${made.customer.id}`,
+      businessName: business.name,
       kind: "new_lead",
       dedupeKey: `inbound_lead:${made.customer.id}`,
       agentPrompt: `Help me review and follow up on the new lead from ${made.customer.name} (${business.name}).`,

@@ -12,6 +12,7 @@ import {
 import type { Env } from "../src/env.js";
 import { app } from "../src/index.js";
 import { ACTIVE_BUSINESS_COOKIE, ACTIVE_ORG_COOKIE } from "../src/middleware/tenant.js";
+import { formatFromHeader } from "../src/modules/identity/email.js";
 import { createMigratedTestDb } from "./sqlite-d1.js";
 
 const b64url = (bytes: ArrayBuffer) => Buffer.from(bytes).toString("base64url");
@@ -37,7 +38,7 @@ function makeEnv(d1: D1Database, overrides: Partial<Env> = {}): Env {
     BETTER_AUTH_SECRET: "test-secret-with-at-least-32-characters-00",
     BETTER_AUTH_URL: "https://tavelle.example.com",
     EMAIL_API_KEY: "re_test_key",
-    EMAIL_FROM: "Tavelle <alerts@tavelle.test>",
+    EMAIL_FROM: "Dispatch Sites <alerts@tavelle.test>",
     ...overrides,
   };
 }
@@ -157,6 +158,8 @@ describe("instant website lead alerts (email + high-urgency web push)", () => {
         "owner-a@tavelle.test",
       ]);
       expect(emailBodies[0].subject).toBe("[HyperLynx] New website enquiry: Taylor Prospect");
+      expect(emailBodies[0].from).toBe("HyperLynx via Tavelle <alerts@tavelle.test>");
+      expect(emailBodies[0].from).not.toContain("Dispatch Sites");
 
       // Staff notifications created for Org A owner & admin only (not Org B).
       const notifs = await db.select().from(staffNotifications).all();
@@ -304,6 +307,14 @@ describe("instant website lead alerts (email + high-urgency web push)", () => {
       );
       expect(pushCalls).toHaveLength(1);
       expect(new Headers(pushCalls[0]![1]?.headers).get("urgency")).toBe("high");
+
+      const emailCalls = fetchSpy.mock.calls.filter(([url]) =>
+        String(url).includes("api.resend.com/emails"),
+      );
+      expect(emailCalls).toHaveLength(1);
+      const sentEmail = JSON.parse(String(emailCalls[0]![1]?.body ?? "{}"));
+      expect(sentEmail.from).toBe("HyperLynx via Tavelle <alerts@tavelle.test>");
+      expect(sentEmail.from).not.toContain("Dispatch Sites");
     } finally {
       vi.restoreAllMocks();
       sqlite.close();
@@ -352,5 +363,37 @@ describe("instant website lead alerts (email + high-urgency web push)", () => {
     } finally {
       sqlite.close();
     }
+  });
+});
+
+describe("formatFromHeader", () => {
+  it("replaces display name while preserving the verified sending address", () => {
+    expect(
+      formatFromHeader("Dispatch Sites <alerts@tavelle.test>", "Husky Tech Repairs via Tavelle"),
+    ).toBe("Husky Tech Repairs via Tavelle <alerts@tavelle.test>");
+  });
+
+  it("handles bare email EMAIL_FROM values", () => {
+    expect(formatFromHeader("alerts@tavelle.test", "Husky Tech Repairs")).toBe(
+      "Husky Tech Repairs <alerts@tavelle.test>",
+    );
+  });
+
+  it("returns baseFrom unchanged when fromName is missing or blank", () => {
+    expect(formatFromHeader("Dispatch Sites <alerts@tavelle.test>")).toBe(
+      "Dispatch Sites <alerts@tavelle.test>",
+    );
+    expect(formatFromHeader("Dispatch Sites <alerts@tavelle.test>", "   \r\n  ")).toBe(
+      "Dispatch Sites <alerts@tavelle.test>",
+    );
+  });
+
+  it("sanitizes CRLF/angle brackets and quotes RFC 5322 specials", () => {
+    expect(formatFromHeader("Dispatch Sites <alerts@tavelle.test>", "Acme\r\n<Evil> \"Co\"")).toBe(
+      "Acme Evil Co <alerts@tavelle.test>",
+    );
+    expect(formatFromHeader("Dispatch Sites <alerts@tavelle.test>", "Smith, Jones (AU)")).toBe(
+      '"Smith, Jones (AU)" <alerts@tavelle.test>',
+    );
   });
 });

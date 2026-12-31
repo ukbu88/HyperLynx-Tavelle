@@ -74,6 +74,7 @@ export function createAuth(env: Env) {
         sendMagicLink: async ({ email, url }) => {
           await sendTransactionalEmail(env, {
             to: email,
+            fromName: "Tavelle",
             subject: "Sign in to Tavelle",
             text: `Use this magic link to sign in (expires in 30 minutes):\n\n${url}\n`,
           });

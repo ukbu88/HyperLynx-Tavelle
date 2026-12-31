@@ -738,8 +738,10 @@ intelligenceRoutes.post("/notifications/push/test", async (c) => {
   let emailResult: "sent" | "logged" | "undelivered" | "skipped" = "skipped";
   if (includeEmail && sessionUser.email) {
     const origin = (c.env.BETTER_AUTH_URL || new URL(c.req.url).origin).replace(/\/$/, "");
+    const fromName = businessName === "Tavelle" ? "Tavelle" : `${businessName} via Tavelle`;
     emailResult = await sendTransactionalEmail(c.env, {
       to: sessionUser.email,
+      fromName,
       subject: "[Tavelle] Test lead notification",
       text: `Instant lead alerts are active for ${businessName}.\n\nNew website leads will trigger both an email and a push notification straight away.\n\nOpen Tavelle: ${origin}/app\n`,
     }).catch(() => "undelivered" as const);

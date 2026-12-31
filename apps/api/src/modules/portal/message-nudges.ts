@@ -101,6 +101,7 @@ export async function notifyStaffInstant(
     subject: string;
     summary: string;
     path: string;
+    businessName?: string;
     kind?: StaffNotificationKind;
     dedupeKey?: string | null;
     agentPrompt?: string | null;
@@ -109,7 +110,18 @@ export async function notifyStaffInstant(
   },
 ): Promise<{ emailed: number; texted: number; pushed: number }> {
   try {
-    const targets = await resolveStaffAlertTargets(db, env, scope);
+    const [targets, bizRow] = await Promise.all([
+      resolveStaffAlertTargets(db, env, scope),
+      event.businessName?.trim()
+        ? Promise.resolve(null)
+        : db
+            .select({ name: businesses.name })
+            .from(businesses)
+            .where(eq(businesses.id, scope.businessId))
+            .get(),
+    ]);
+    const businessName = event.businessName?.trim() || bizRow?.name?.trim() || "Tavelle";
+    const fromName = businessName === "Tavelle" ? "Tavelle" : `${businessName} via Tavelle`;
     const url = `${origin.replace(/\/$/, "")}${event.path}`;
     let emailed = 0;
     let texted = 0;
@@ -118,6 +130,7 @@ export async function notifyStaffInstant(
     for (const email of targets.emails) {
       const r = await sendTransactionalEmail(env, {
         to: email,
+        fromName,
         subject: event.subject,
         text: `${event.summary}\n\nOpen in Tavelle: ${url}\n`,
       }).catch(() => "undelivered" as const);
@@ -296,6 +309,7 @@ export async function processUnseenMessageNudges(
         if (person.email) {
           const r = await sendTransactionalEmail(env, {
             to: person.email,
+            fromName: first.businessName || "Tavelle",
             subject,
             text: `${person.name ? `Hi ${person.name},` : "Hi,"}\n\n${subject}:\n“${preview}”\n\nReply in your portal: ${portalUrl}\n`,
           }).catch(() => "undelivered" as const);
@@ -328,6 +342,7 @@ export async function processUnseenMessageNudges(
       for (const email of targets.emails) {
         const r = await sendTransactionalEmail(env, {
           to: email,
+          fromName: first.businessName ? `${first.businessName} via Tavelle` : "Tavelle",
           subject,
           text: `${subject} (${first.businessName}):\n“${preview}”\n\nReply in Tavelle: ${staffUrl}\n`,
         }).catch(() => "undelivered" as const);

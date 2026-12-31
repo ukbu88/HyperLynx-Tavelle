@@ -66,6 +66,7 @@ membershipRoutes.post("/invites", async (c) => {
 
   await sendTransactionalEmail(c.env, {
     to: parsed.data.email,
+    fromName: "Tavelle",
     subject: "You're invited to Tavelle",
     text: `You have been invited to join an organisation on Tavelle.\n\nAccept: ${acceptUrl}\n\nExpires: ${invite.expiresAt.toISOString()}\n`,
   });

@@ -1,5 +1,11 @@
 import { and, asc, desc, eq } from "drizzle-orm";
-import { contacts, outreachMessages, outreachTemplates, type TavelleDb } from "@tavelle/db";
+import {
+  businesses,
+  contacts,
+  outreachMessages,
+  outreachTemplates,
+  type TavelleDb,
+} from "@tavelle/db";
 import {
   OutreachOps,
   type OutreachChannel,
@@ -288,10 +294,19 @@ export async function sendCustomerOutreach(
     }
     recipient = normalizedEmail;
     matchedContactId = matchedContactId ?? match.id;
-    const settings = await getPortalSettings(db, tenant.orgId, tenant.businessId);
+    const [settings, biz] = await Promise.all([
+      getPortalSettings(db, tenant.orgId, tenant.businessId),
+      db
+        .select({ name: businesses.name })
+        .from(businesses)
+        .where(eq(businesses.id, tenant.businessId))
+        .get(),
+    ]);
     const replyTo = settings.issuer?.email?.trim() || undefined;
+    const fromName = settings.issuer?.tradingName?.trim() || biz?.name?.trim() || "Tavelle";
     const res = await sendTransactionalEmail(env, {
       to: recipient,
+      fromName,
       subject: subject!,
       text: input.body,
       replyTo,

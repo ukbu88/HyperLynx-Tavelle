@@ -80,9 +80,12 @@ accessRoutes.post("/customers/:id/portal/invites", async (c) => {
     );
   }
 
+  const biz = await getBusinessInOrgAnyStatus(db, guard.tenant.orgId, guard.tenant.businessId);
+  const fromName = biz?.name?.trim() || "Tavelle";
   const acceptUrl = acceptUrlFor(c.env, c.req.url, result.rawToken);
   const emailRes = await sendTransactionalEmail(c.env, {
     to: result.access.email,
+    fromName,
     subject: "Your customer portal invitation",
     text: `You have been invited to a customer portal.\n\nAccept: ${acceptUrl}\n\nThis link works for 7 days.\n`,
   });
@@ -150,6 +153,7 @@ accessRoutes.post("/customers/:id/portal/provision", async (c) => {
       : "Use your existing Tavelle password to sign in.\n";
     const emailRes = await sendTransactionalEmail(c.env, {
       to: result.access.email,
+      fromName: result.businessName || "Tavelle",
       subject: `Your ${result.businessName} client portal is ready`,
       text: [
         `Hi ${result.access.name},`,
@@ -236,6 +240,7 @@ accessRoutes.post("/portal-access/:id/reset-password", async (c) => {
   if (parsed.data.sendEmail) {
     const emailRes = await sendTransactionalEmail(c.env, {
       to: result.access.email,
+      fromName: result.businessName || "Tavelle",
       subject: `Your new ${result.businessName} portal password`,
       text: [
         `Hi ${result.access.name},`,
@@ -288,9 +293,12 @@ accessRoutes.post("/portal-access/:id/resend", async (c) => {
       ? c.json({ error: "not_found" }, 404)
       : c.json({ error: result.error, message: "This person has already accepted." }, 409);
   }
+  const biz = await getBusinessInOrgAnyStatus(db, guard.tenant.orgId, guard.tenant.businessId);
+  const fromName = biz?.name?.trim() || "Tavelle";
   const acceptUrl = acceptUrlFor(c.env, c.req.url, result.rawToken);
   const emailRes = await sendTransactionalEmail(c.env, {
     to: result.access.email,
+    fromName,
     subject: "Your customer portal invitation",
     text: `Here is a new link to your customer portal.\n\nAccept: ${acceptUrl}\n\nThis link works for 7 days.\n`,
   });

@@ -168,6 +168,7 @@ async function sendEmail(
   person: Recipient,
   notice: Notice,
   portalUrl: string,
+  businessName: string,
 ): Promise<boolean> {
   if (!env.EMAIL_API_KEY || !env.EMAIL_FROM || !person.email) return false;
   const lines = [
@@ -180,6 +181,7 @@ async function sendEmail(
   ].filter((line): line is string => line !== null);
   const res = await sendTransactionalEmail(env, {
     to: person.email,
+    fromName: businessName,
     subject: notice.title,
     text: `${lines.join("\n")}\n`,
   });
@@ -325,7 +327,13 @@ export async function tellCustomer(
           null;
         const recipient: Recipient = { ...person, phone };
         const portalUrl = `${origin}${portalPath(person.accessId, notice.view)}`;
-        if (await sendEmail(env, recipient, notice, portalUrl).catch(() => false)) emailed += 1;
+        if (
+          await sendEmail(env, recipient, notice, portalUrl, business?.name ?? "Tavelle").catch(
+            () => false,
+          )
+        ) {
+          emailed += 1;
+        }
         if (await sendSms(env, recipient, notice, portalUrl).catch(() => false)) messaged += 1;
       }
     }

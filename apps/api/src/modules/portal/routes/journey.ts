@@ -8,6 +8,7 @@ import {
 import { getDb } from "../../../lib/db.js";
 import { hasModule } from "../../../middleware/tenant.js";
 import { recordActivity } from "../../activity/service.js";
+import { getBusinessInOrgAnyStatus } from "../../businesses/service.js";
 import { sendTransactionalEmail } from "../../identity/email.js";
 import { can } from "../../permissions/can.js";
 import { addLead, customerJourney, lockIn, markDepositHandled } from "../journey.js";
@@ -89,11 +90,13 @@ journeyRoutes.post("/customers/:id/lock-in", async (c) => {
   }
   let inviteUrl: string | null = null;
   if (done.rawInviteToken && done.invitedEmail) {
+    const biz = await getBusinessInOrgAnyStatus(db, guard.tenant.orgId, guard.tenant.businessId);
     const acceptUrl = acceptUrlFor(c.env, c.req.url, done.rawInviteToken);
     // Shown to the person who locked them in, so they can pass it on however suits.
     inviteUrl = acceptUrl;
     await sendTransactionalEmail(c.env, {
       to: done.invitedEmail,
+      fromName: biz?.name?.trim() || "Tavelle",
       subject: "Your customer portal invitation",
       text: `You have been invited to a customer portal.\n\nAccept: ${acceptUrl}\n\nThis link works for 7 days.\n`,
     });
