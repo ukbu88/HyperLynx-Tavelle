@@ -107,8 +107,19 @@ export async function sendEmptyPush(
       },
     });
     if (res.status === 404 || res.status === 410) return "gone";
-    return res.ok ? "sent" : "failed";
-  } catch {
+    if (!res.ok) {
+      let host = "unknown";
+      try {
+        host = new URL(endpoint).host;
+      } catch {
+        // Ignore invalid URL parse while logging status safely.
+      }
+      console.error(JSON.stringify({ type: "webpush_failed", status: res.status, host }));
+      return "failed";
+    }
+    return "sent";
+  } catch (err) {
+    console.error(JSON.stringify({ type: "webpush_error", message: String(err) }));
     return "failed";
   }
 }

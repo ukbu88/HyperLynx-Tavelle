@@ -36,10 +36,11 @@ function relativeAge(iso: string): string {
 }
 
 function keyBytes(base64Url: string) {
-  const padded = base64Url
+  const cleaned = base64Url.trim();
+  const padded = cleaned
     .replace(/-/g, "+")
     .replace(/_/g, "/")
-    .padEnd(Math.ceil(base64Url.length / 4) * 4, "=");
+    .padEnd(Math.ceil(cleaned.length / 4) * 4, "=");
   const raw = atob(padded);
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
@@ -112,7 +113,24 @@ export function NotificationsMenu({
   }, [businessId, refresh]);
 
   useEffect(() => {
-    if (open) void refresh();
+    if (!open) return;
+    void refresh();
+    if (!canUsePush() || Notification.permission !== "granted") return;
+    // Keep this device's push endpoint registered silently when permission is already granted.
+    void (async () => {
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const existing = await reg.pushManager.getSubscription();
+        const json = existing?.toJSON();
+        if (!json?.endpoint) return;
+        await subscribeStaffPush({
+          endpoint: json.endpoint,
+          keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
+        });
+      } catch {
+        // Silent background sync only; explicit button surfaces any error.
+      }
+    })();
   }, [open, refresh]);
 
   async function onCheckNow() {
@@ -209,8 +227,9 @@ export function NotificationsMenu({
       } else {
         setPushStatus("Could not save push subscription.");
       }
-    } catch {
-      setPushStatus("Could not enable push alerts.");
+    } catch (err) {
+      const detail = err instanceof Error && err.message ? err.message : "unknown error";
+      setPushStatus(`Could not enable push alerts: ${detail}`);
     }
   }
 

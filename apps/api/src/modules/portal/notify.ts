@@ -203,12 +203,11 @@ async function sendSms(
 }
 
 export function vapidKeys(env: Env, fallbackSubject: string): VapidKeys | null {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return null;
-  return {
-    publicKey: env.VAPID_PUBLIC_KEY,
-    privateKey: env.VAPID_PRIVATE_KEY,
-    subject: env.VAPID_SUBJECT || fallbackSubject,
-  };
+  const publicKey = env.VAPID_PUBLIC_KEY?.trim() ?? "";
+  const privateKey = env.VAPID_PRIVATE_KEY?.trim() ?? "";
+  if (!publicKey || !privateKey) return null;
+  const subject = env.VAPID_SUBJECT?.trim() || fallbackSubject;
+  return { publicKey, privateKey, subject };
 }
 
 /** Wakes every phone and browser these people have allowed. Returns how many it reached. */

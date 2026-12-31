@@ -140,6 +140,34 @@ describe("proving who a push is from", () => {
     expect(
       vapidKeys({ VAPID_PUBLIC_KEY: "a", VAPID_PRIVATE_KEY: "b" } as never, "https://app.example.com"),
     ).toEqual({ publicKey: "a", privateKey: "b", subject: "https://app.example.com" });
+    expect(
+      vapidKeys(
+        {
+          VAPID_PUBLIC_KEY: "  pub\r\n",
+          VAPID_PRIVATE_KEY: "priv\r\n",
+          VAPID_SUBJECT: "mailto:ops@example.com\r\n",
+        } as never,
+        "https://app.example.com",
+      ),
+    ).toEqual({ publicKey: "pub", privateKey: "priv", subject: "mailto:ops@example.com" });
+    expect(
+      vapidKeys({ VAPID_PUBLIC_KEY: "   \r\n", VAPID_PRIVATE_KEY: "b" } as never, "https://app.example.com"),
+    ).toBeNull();
+  });
+
+  it("signs cleanly with trimmed whitespace-padded VAPID keys", async () => {
+    const { keys } = await makeKeys();
+    const trimmed = vapidKeys(
+      {
+        VAPID_PUBLIC_KEY: `${keys.publicKey}\r\n`,
+        VAPID_PRIVATE_KEY: `${keys.privateKey}\r\n`,
+        VAPID_SUBJECT: `${keys.subject}\r\n`,
+      } as never,
+      "https://fallback.example.com",
+    );
+    expect(trimmed).not.toBeNull();
+    const reply201 = (async () => new Response(null, { status: 201 })) as typeof fetch;
+    expect(await sendEmptyPush("https://web.push.apple.com/abc", trimmed!, reply201)).toBe("sent");
   });
 
   it("signs a token the push service can check against the public key", async () => {

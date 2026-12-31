@@ -668,8 +668,10 @@ intelligenceRoutes.delete("/intelligence/reminders/:id", async (c) => {
 
 intelligenceRoutes.get("/notifications/push/key", (c) => {
   if (!requireSessionUser(c)) return c.json({ error: "unauthorized" }, 401);
-  const ready = Boolean(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY);
-  return c.json({ publicKey: ready ? c.env.VAPID_PUBLIC_KEY : null });
+  const publicKey = c.env.VAPID_PUBLIC_KEY?.trim() ?? "";
+  const privateKey = c.env.VAPID_PRIVATE_KEY?.trim() ?? "";
+  const ready = Boolean(publicKey && privateKey);
+  return c.json({ publicKey: ready ? publicKey : null });
 });
 
 intelligenceRoutes.post("/notifications/push/subscribe", async (c) => {
@@ -745,7 +747,9 @@ intelligenceRoutes.post("/notifications/push/test", async (c) => {
 
   return c.json({
     ok: true,
-    vapidConfigured: Boolean(c.env.VAPID_PUBLIC_KEY && c.env.VAPID_PRIVATE_KEY),
+    vapidConfigured: Boolean(
+      c.env.VAPID_PUBLIC_KEY?.trim() && c.env.VAPID_PRIVATE_KEY?.trim(),
+    ),
     subscriptions: subCount,
     pushed: created.pushedCount ?? (created.pushed ? 1 : 0),
     emailed: emailResult === "sent",
