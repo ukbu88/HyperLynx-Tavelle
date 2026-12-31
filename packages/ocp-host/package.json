@@ -53,9 +53,41 @@
       "types": "./dist/research/tavily.d.ts",
       "default": "./dist/research/tavily.js"
     },
+    "./research/sanitizer": {
+      "types": "./dist/research/sanitizer.d.ts",
+      "default": "./dist/research/sanitizer.js"
+    },
     "./system2": {
       "types": "./dist/system2/service.d.ts",
       "default": "./dist/system2/service.js"
+    },
+    "./decisions": {
+      "types": "./dist/decisions/lifecycle.d.ts",
+      "default": "./dist/decisions/lifecycle.js"
+    },
+    "./decisions/executor": {
+      "types": "./dist/decisions/executor.d.ts",
+      "default": "./dist/decisions/executor.js"
+    },
+    "./decisions/adapters": {
+      "types": "./dist/decisions/adapters.d.ts",
+      "default": "./dist/decisions/adapters.js"
+    },
+    "./experiments": {
+      "types": "./dist/experiments/manager.d.ts",
+      "default": "./dist/experiments/manager.js"
+    },
+    "./experiments/stats": {
+      "types": "./dist/experiments/stats.d.ts",
+      "default": "./dist/experiments/stats.js"
+    },
+    "./experiments/evaluation": {
+      "types": "./dist/experiments/evaluation.d.ts",
+      "default": "./dist/experiments/evaluation.js"
+    },
+    "./experiments/knowledge": {
+      "types": "./dist/experiments/knowledge.d.ts",
+      "default": "./dist/experiments/knowledge.js"
     }
   },
   "files": ["dist", "README.md"],

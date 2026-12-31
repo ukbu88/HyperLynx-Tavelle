@@ -251,3 +251,113 @@ export type {
   OcpSystem2RecommendedAction,
   OcpSystem2RootCauseHypothesis,
 } from "./signals/phase6-interfaces.js";
+export {
+  quarantineExternalSnippet,
+  sanitizeExternalQuery,
+  scoreSourceQuality,
+} from "./research/sanitizer.js";
+export {
+  createMockResearchProvider,
+  createTavilyResearchProvider,
+  toResearchProviderRef,
+  type OcpResearchProvider,
+  type OcpResearchProviderResult,
+  type OcpResearchSearchOptions,
+} from "./research/tavily.js";
+export {
+  DEFAULT_RESEARCH_BUDGET,
+  executeExternalResearch,
+  type ExecuteExternalResearchOptions,
+  type ExecuteExternalResearchResult,
+} from "./research/service.js";
+export {
+  DEFAULT_SYSTEM2_BUDGET,
+  buildSystem2Prompt,
+  createGeminiSystem2Provider,
+  createMockSystem2Provider,
+  resolveGeminiEndpoint,
+  runDeterministicSystem2Fallback,
+  runSystem2Investigation,
+  type CreateGeminiSystem2ProviderOptions,
+  type CreateMockSystem2ProviderOptions,
+  type RunSystem2InvestigationOptions,
+} from "./system2/service.js";
+export {
+  ALLOWED_DECISION_TRANSITIONS,
+  DEFAULT_APPROVAL_TTL_HOURS,
+  DecisionGovernanceError,
+  applyDecisionAction,
+  assertValidDecisionTransition,
+  canTransitionDecisionStatus,
+  computeActionRevisionHash,
+  createDecisionProposal,
+  dehydrateDecisionRecord,
+  getDecision,
+  hasRequiredPermissions,
+  hydrateDecisionRecord,
+  listDecisions,
+  transitionDecisionStatus,
+  updateDecisionProposal,
+  type ApplyDecisionActionOptions,
+  type CreateDecisionProposalOptions,
+  type DecisionGovernanceErrorCode,
+  type DecisionProposalPatch,
+  type OcpDecisionActionHashInput,
+  type OcpDecisionActorKind,
+  type UpdateDecisionProposalOptions,
+} from "./decisions/lifecycle.js";
+export {
+  createDefaultActionAdapterRegistry,
+  registerCustomActionAdapter,
+  resolveActionAdapter,
+  type OcpActionAdapterRegistry,
+  type OcpActionExecuteResult,
+  type OcpActionRollbackResult,
+  type OcpGovernedActionAdapter,
+} from "./decisions/adapters.js";
+export {
+  evaluateEmergencyRollback,
+  executeApprovedDecision,
+  hydrateExecutionReceipt,
+  rollbackDecisionExecution,
+  type EmergencyRollbackHealthMetrics,
+  type EvaluateEmergencyRollbackOptions,
+  type EvaluateEmergencyRollbackResult,
+  type ExecuteApprovedDecisionOptions,
+  type ExecuteApprovedDecisionResult,
+  type RollbackDecisionExecutionOptions,
+  type RollbackDecisionExecutionResult,
+} from "./decisions/executor.js";
+export {
+  chiSquaredSurvivalPValue,
+  computeMsprtTwoProportion,
+  computeSrmCheck,
+  evaluateExperimentStatistics,
+  type EvaluateExperimentStatisticsInput,
+  type MsprtResult,
+  type SrmCheckResult,
+} from "./experiments/stats.js";
+export {
+  analyzeExperiment,
+  assignExperimentVariant,
+  completeExperiment,
+  createExperiment,
+  hydrateExperimentRecord,
+  recordExperimentExposure,
+  startExperiment,
+  type AnalyzeExperimentOptions,
+} from "./experiments/manager.js";
+export {
+  evaluateDecisionOutcome,
+  hydrateOutcomeEvaluation,
+  type EvaluateDecisionOutcomeOptions,
+} from "./experiments/evaluation.js";
+export {
+  hydrateKnowledgeRecord,
+  queryRelevantKnowledge,
+  recordBusinessKnowledge,
+  stripConfidentialIdentifiers,
+  supersedeBusinessKnowledge,
+  type QueryRelevantKnowledgeOptions,
+  type RecordBusinessKnowledgeInput,
+} from "./experiments/knowledge.js";
