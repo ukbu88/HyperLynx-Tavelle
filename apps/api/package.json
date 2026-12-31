@@ -18,6 +18,7 @@
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.28",
     "@hyperlynx/ocp-contracts": "workspace:*",
+    "@hyperlynx/ocp-host": "workspace:*",
     "@tavelle/contracts": "workspace:*",
     "@tavelle/db": "workspace:*",
     "better-auth": "^1.7.28",

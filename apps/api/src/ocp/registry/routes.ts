@@ -10,6 +10,7 @@ import { getDb } from "../../lib/db.js";
 import { guardBusiness } from "../../middleware/guards.js";
 import { requireSessionUser } from "../../middleware/session.js";
 import { requireTenant } from "../../middleware/tenant.js";
+import { listAllowedBusinessesForUser } from "../../modules/businesses/service.js";
 import { isPlatformAdmin } from "../../modules/orgs/platform.js";
 import { can } from "../../modules/permissions/can.js";
 import {
@@ -61,7 +62,7 @@ ocpRegistryRoutes.post("/ocp/v1/handshake", async (c) => {
   return c.json(res.response);
 });
 
-/** Machine-readable registry snapshot for Platform Admin, org managers, and AI coding agents. */
+/** Machine-readable registry snapshot scoped by org & business allowlist (HLX-SEC-006). */
 ocpRegistryRoutes.get("/ocp/v1/registry", async (c) => {
   const user = requireSessionUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -70,14 +71,22 @@ ocpRegistryRoutes.get("/ocp/v1/registry", async (c) => {
   if (!platform && (!tenant || !can(tenant.role, "org:manage"))) {
     return c.json({ error: "forbidden" }, 403);
   }
-  const snapshot = await buildRegistrySnapshot(getDb(c.env), {
+  const db = getDb(c.env);
+  const allowedBusinessIds =
+    !platform && tenant
+      ? (await listAllowedBusinessesForUser(db, tenant.orgId, tenant.membershipId, tenant.role)).map(
+          (b) => b.id,
+        )
+      : null;
+  const snapshot = await buildRegistrySnapshot(db, {
     scope: platform ? "platform" : "org",
     orgId: tenant?.orgId,
+    allowedBusinessIds,
   });
   return c.json(snapshot);
 });
 
-/** Live architecture graph (nodes, edges, and Mermaid flowchart). */
+/** Live architecture graph (nodes, edges, and Mermaid flowchart) scoped by business allowlist (HLX-SEC-006). */
 ocpRegistryRoutes.get("/ocp/v1/registry/graph", async (c) => {
   const user = requireSessionUser(c);
   if (!user) return c.json({ error: "unauthorized" }, 401);
@@ -86,9 +95,17 @@ ocpRegistryRoutes.get("/ocp/v1/registry/graph", async (c) => {
   if (!platform && (!tenant || !can(tenant.role, "org:manage"))) {
     return c.json({ error: "forbidden" }, 403);
   }
-  const graph = await buildArchitectureGraph(getDb(c.env), {
+  const db = getDb(c.env);
+  const allowedBusinessIds =
+    !platform && tenant
+      ? (await listAllowedBusinessesForUser(db, tenant.orgId, tenant.membershipId, tenant.role)).map(
+          (b) => b.id,
+        )
+      : null;
+  const graph = await buildArchitectureGraph(db, {
     scope: platform ? "platform" : "org",
     orgId: tenant?.orgId,
+    allowedBusinessIds,
   });
   return c.json(graph);
 });

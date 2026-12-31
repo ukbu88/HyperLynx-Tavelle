@@ -521,7 +521,7 @@ describe("03. Cross-business access denial", () => {
     }
   });
 
-  it.fails("FINDING HLX-SEC-006: GET /api/ocp/v1/registry must exclude restricted businesses", async () => {
+  it("HLX-SEC-006: GET /api/ocp/v1/registry excludes restricted businesses", async () => {
     const { sqlite, d1, db } = createMigratedTestDb();
     try {
       const env = makeProdEnv(d1);

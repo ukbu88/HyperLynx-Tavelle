@@ -9,7 +9,6 @@ import {
 } from "@tavelle/db";
 import {
   CONNECTOR_PROTOCOL_VERSION,
-  ConnectorResponseSchema,
   type ConnectorMediaPayload,
   type ConnectorPublishPayload,
   type ConnectorUnpublishPayload,
@@ -20,10 +19,11 @@ import {
   type RepairMediaRole,
   type SelectedMedia,
 } from "@tavelle/contracts";
+import { dispatchOcpPublication } from "@hyperlynx/ocp-host/publishing";
 import type { BusinessTenantContext, Env } from "../../env.js";
 import { sha256Hex } from "../../lib/hash.js";
 import { newId } from "../../lib/ids.js";
-import { decryptSecret, signConnectorPayload } from "./crypto.js";
+import { decryptSecret } from "./crypto.js";
 import { bytesToBase64, stripImageMetadata } from "./media-sanitize.js";
 import { mockWebsiteRoutes } from "./mock-receiver.js";
 import {
@@ -43,43 +43,24 @@ function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-async function sendSignedRequest(
+async function resolveFetchForTarget(
   env: Env,
-  url: string,
-  secret: string,
-  idempotencyKey: string,
-  rawBody: string,
+  targetUrl: string,
   fetchImpl?: typeof fetch,
-): Promise<Response> {
-  const timestamp = new Date().toISOString();
-  const signature = await signConnectorPayload(timestamp, rawBody, secret);
-  const request = new Request(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${secret}`,
-      "X-Tavelle-Protocol-Version": CONNECTOR_PROTOCOL_VERSION,
-      "X-Tavelle-Timestamp": timestamp,
-      "X-Tavelle-Idempotency-Key": idempotencyKey,
-      "X-Tavelle-Signature": signature,
-    },
-    body: rawBody,
-  });
-
+): Promise<typeof fetch> {
+  if (fetchImpl) return fetchImpl;
+  const parsed = new URL(targetUrl);
   // Route in-process when targeting the built-in local mock receiver so
   // Wrangler dev and Vitest work without loopback self-fetch restrictions.
-  const parsed = new URL(url);
-  if (!fetchImpl && parsed.pathname.startsWith("/api/mock-website/")) {
-    const subUrl = new URL(parsed.pathname.replace(/^\/api/, "") + parsed.search, parsed.origin);
-    const subReq = new Request(subUrl.toString(), {
-      method: request.method,
-      headers: request.headers,
-      body: rawBody,
-    });
-    return mockWebsiteRoutes.fetch(subReq, env);
+  if (parsed.pathname.startsWith("/api/mock-website/")) {
+    return async (input, init) => {
+      const reqUrl = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+      const subUrl = new URL(reqUrl.pathname.replace(/^\/api/, "") + reqUrl.search, reqUrl.origin);
+      const subReq = new Request(subUrl.toString(), init);
+      return mockWebsiteRoutes.fetch(subReq, env);
+    };
   }
-
-  return (fetchImpl ?? fetch)(request);
+  return fetch;
 }
 
 async function buildPublicMediaPayloads(
@@ -283,57 +264,26 @@ export async function dispatchPublication(
     });
   }
 
-  let attempts = existingPub?.attemptCount ?? 0;
-  let lastHttpStatus: number | null = null;
-  let lastError: string | null = null;
-  let succeeded: {
-    externalId: string | null;
-    liveUrl: string | null;
-  } | null = null;
-
-  for (let i = 0; i < MAX_ATTEMPTS; i++) {
-    attempts++;
-    try {
-      const res = await sendSignedRequest(
-        env,
-        targetUrl,
-        secret,
-        idempotencyKey,
-        rawBody,
-        opts.fetchImpl,
-      );
-      lastHttpStatus = res.status;
-      if (res.ok) {
-        const json: unknown = await res.json().catch(() => null);
-        const parsed = ConnectorResponseSchema.safeParse(json);
-        if (!parsed.success || !parsed.data.ok) {
-          lastError = "Receiving website returned an invalid response payload.";
-          break;
-        }
-        succeeded = {
-          externalId: parsed.data.externalId ?? null,
-          liveUrl: parsed.data.liveUrl ?? null,
-        };
-        lastError = null;
-        break;
+  const effectiveFetch = await resolveFetchForTarget(env, targetUrl, opts.fetchImpl);
+  const dispatched = await dispatchOcpPublication({
+    endpointUrl: targetUrl,
+    secret,
+    idempotencyKey,
+    rawBody,
+    protocolVersion: CONNECTOR_PROTOCOL_VERSION,
+    maxAttempts: MAX_ATTEMPTS,
+    retryDelayMs: 80,
+    fetchImpl: effectiveFetch,
+  });
+  const attempts = (existingPub?.attemptCount ?? 0) + dispatched.attempts;
+  const lastHttpStatus = dispatched.httpStatus;
+  const lastError = dispatched.ok ? null : dispatched.error;
+  const succeeded = dispatched.ok
+    ? {
+        externalId: dispatched.response.externalId ?? null,
+        liveUrl: dispatched.response.liveUrl ?? null,
       }
-      if (res.status === 413) {
-        lastError =
-          "Payload too large for destination website (HTTP 413). Select fewer photos or re-upload smaller images.";
-        break;
-      }
-      const errText = await res.text().catch(() => "");
-      lastError = `HTTP ${res.status}${errText ? `: ${errText.slice(0, 180)}` : ""}`;
-      // Do not retry non-transient 4xx errors other than 429.
-      if (res.status < 500 && res.status !== 429) break;
-    } catch (err) {
-      lastHttpStatus = null;
-      lastError = err instanceof Error ? err.message : "Network error";
-    }
-    if (i < MAX_ATTEMPTS - 1) {
-      await new Promise((r) => setTimeout(r, 80 * (i + 1)));
-    }
-  }
+    : null;
 
   const finishedAt = new Date();
   if (succeeded) {

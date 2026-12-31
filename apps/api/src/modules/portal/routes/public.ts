@@ -348,23 +348,10 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
   );
   if ("error" in made) return c.json({ error: made.error }, 400, WEBHOOK_CORS);
 
-  if (made.duplicate) {
-    return c.json(
-      {
-        ok: true,
-        op: JourneyOps.addLead,
-        customerId: made.customer.id,
-        opportunityId: made.opportunityId,
-        duplicate: true,
-      },
-      200,
-      WEBHOOK_CORS,
-    );
-  }
-
-  // Record explicit OCP attribution & host-confirmed conversion.
-  // Register with waitUntil BEFORE awaiting so upstream client timeouts cannot cancel
-  // attribution persistence after addLead() has already committed the CRM record.
+  // Record explicit OCP attribution & host-confirmed conversion on BOTH fresh leads
+  // and duplicate externalId retries. Because `recordLeadAttribution` is strictly
+  // idempotent on (orgId, businessId, externalReference), retries heal interrupted
+  // partial failures without duplicating CRM or attribution records.
   const attrWork = recordLeadAttribution(db, {
     orgId: business.orgId,
     businessId: business.id,
@@ -378,13 +365,29 @@ publicQuoteRoutes.post("/inbound/leads/:token", async (c) => {
     ocpAttribution: parsed.data.ocpAttribution,
   }).catch((err) => {
     console.error("[ocp] attribution recording failed:", err);
+    return { recorded: false, id: null };
   });
   try {
     c.executionCtx.waitUntil(attrWork);
   } catch {
     // Non-Workers test runtime without executionCtx.
   }
-  await attrWork;
+  const attrResult = await attrWork;
+
+  if (made.duplicate) {
+    return c.json(
+      {
+        ok: true,
+        op: JourneyOps.addLead,
+        customerId: made.customer.id,
+        opportunityId: made.opportunityId,
+        duplicate: true,
+        attributionRecorded: attrResult.recorded,
+      },
+      200,
+      WEBHOOK_CORS,
+    );
+  }
 
   const origin = resolvePublicOrigin(c.env, c.req.url);
   const subject =

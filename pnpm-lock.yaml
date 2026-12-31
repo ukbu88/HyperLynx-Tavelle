@@ -20,6 +20,9 @@ importers:
       '@hyperlynx/ocp-contracts':
         specifier: workspace:*
         version: link:../../packages/ocp-contracts
+      '@hyperlynx/ocp-host':
+        specifier: workspace:*
+        version: link:../../packages/ocp-host
       '@tavelle/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -158,6 +161,22 @@ importers:
       zod:
         specifier: ^4.1.12
         version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.8
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^4.0.4
+        version: 4.1.12(@types/node@22.20.8)(vite@7.3.8(@types/node@22.20.8)(tsx@4.23.15))
+
+  packages/ocp-host:
+    dependencies:
+      '@hyperlynx/ocp-contracts':
+        specifier: workspace:*
+        version: link:../ocp-contracts
     devDependencies:
       '@types/node':
         specifier: ^22.15.0

@@ -1,0 +1,256 @@
+import {
+  OCP_EVENT_SCHEMA_VERSION,
+  type OcpAttributionSnapshot,
+} from "@hyperlynx/ocp-contracts";
+import {
+  defaultOcpClock,
+  defaultOcpIdGenerator,
+  type OcpHostDeps,
+  type OcpTenantScope,
+} from "./adapters.js";
+import { classifyAcquisition, sanitizeEventPath } from "./classify.js";
+import { ingestOcpEventBatch } from "./ingest.js";
+
+export interface RecordLeadAttributionInput {
+  orgId: string;
+  businessId: string;
+  clientId: string;
+  opportunityId?: string | null;
+  repairRecordId?: string | null;
+  externalReference?: string | null;
+  conversionKind?:
+    | "enquiry_submitted"
+    | "booking_submitted"
+    | "confirmed_booking"
+    | "lead_created"
+    | "conversion_completed"
+    | "deal_won";
+  leadKind?: "enquiry" | "booking_request" | "confirmed_booking";
+  referrer?: string | null;
+  landingPage?: string | null;
+  submittedAt?: string | null;
+  ocpAttribution?: OcpAttributionSnapshot | null;
+}
+
+function sanitizeEventId(raw: string, fallbackId: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 56);
+  return `lead_${cleaned || fallbackId.slice(0, 20)}`.slice(0, 64);
+}
+
+function parseExperiments(raw: string | null | undefined): Record<string, string> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Record<string, string> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (count >= 8) break;
+      if (typeof k === "string" && typeof v === "string" && k.trim() && v.trim()) {
+        out[k.trim().slice(0, 40)] = v.trim().slice(0, 40);
+        count += 1;
+      }
+    }
+    return count > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records an explicit, idempotent, honest-null attribution link between an inbound
+ * conversion and the pseudonymous OCP session, experiments, release version, and
+ * touched content slugs. Also emits a `host_confirmed` `conversion_confirmed` event.
+ *
+ * Safe to call on duplicate lead webhook retries to heal interrupted partial failures
+ * without duplicating CRM or attribution records.
+ */
+export async function recordLeadAttribution(
+  deps: OcpHostDeps,
+  input: RecordLeadAttributionInput,
+): Promise<{ recorded: boolean; id: string | null }> {
+  const clock = deps.clock ?? defaultOcpClock;
+  const ids = deps.ids ?? defaultOcpIdGenerator;
+  const now = clock.now();
+  const submittedMs = input.submittedAt ? Date.parse(input.submittedAt) : NaN;
+  const submittedAt = Number.isNaN(submittedMs) ? now : new Date(submittedMs);
+  const scope: OcpTenantScope = { orgId: input.orgId, businessId: input.businessId };
+
+  if (input.externalReference) {
+    const existing = await deps.storage.getLeadAttributionByExternalRef(
+      scope,
+      input.externalReference,
+    );
+    if (existing) {
+      return { recorded: false, id: existing.id };
+    }
+  }
+
+  const attr = input.ocpAttribution ?? null;
+
+  let envRow = attr?.websiteKey
+    ? await deps.storage.getEnvironmentBySiteKey(scope, attr.websiteKey)
+    : null;
+  if (!envRow) {
+    envRow = await deps.storage.getFirstActiveEnvironment(scope);
+  }
+
+  const sessionRow =
+    envRow && attr?.sessionId
+      ? await deps.storage.getSession(envRow.id, attr.sessionId)
+      : null;
+
+  const utmSource = attr?.utm?.source ?? sessionRow?.utmSource ?? undefined;
+  const utmMedium = attr?.utm?.medium ?? sessionRow?.utmMedium ?? undefined;
+  const utmCampaign = attr?.utm?.campaign ?? sessionRow?.utmCampaign ?? undefined;
+
+  const rawRefForClassify =
+    attr?.referrerHost && attr.referrerHost !== "direct"
+      ? attr.referrerHost === "unknown"
+        ? "opaque"
+        : attr.referrerHost.includes("://")
+          ? attr.referrerHost
+          : `https://${attr.referrerHost}`
+      : sessionRow?.referrerHost && sessionRow.referrerHost !== "direct"
+        ? sessionRow.referrerHost === "unknown"
+          ? "opaque"
+          : `https://${sessionRow.referrerHost}`
+        : input.referrer ?? null;
+
+  const acq = classifyAcquisition({
+    referrer: rawRefForClassify,
+    utm:
+      utmSource || utmMedium || utmCampaign
+        ? { source: utmSource, medium: utmMedium, campaign: utmCampaign }
+        : null,
+  });
+
+  const entryPath = attr?.entryPath
+    ? sanitizeEventPath(attr.entryPath)
+    : sessionRow?.entryPath ?? (input.landingPage ? sanitizeEventPath(input.landingPage) : null);
+  const conversionPath = attr?.conversionPath
+    ? sanitizeEventPath(attr.conversionPath)
+    : input.landingPage
+      ? sanitizeEventPath(input.landingPage)
+      : null;
+
+  const experiments =
+    attr?.experiments && Object.keys(attr.experiments).length > 0
+      ? attr.experiments
+      : parseExperiments(sessionRow?.experimentsJson);
+  const experimentsJson = experiments ? JSON.stringify(experiments) : null;
+
+  const appVersion =
+    attr?.appVersion ?? sessionRow?.appVersion ?? envRow?.appVersion ?? null;
+
+  let deploymentId: string | null = attr?.deploymentId ?? null;
+  if (!deploymentId && envRow) {
+    if (appVersion) {
+      deploymentId = (await deps.storage.getLatestDeployment(envRow.id, { appVersion }))?.id ?? null;
+    }
+    if (!deploymentId) {
+      deploymentId = (await deps.storage.getLatestDeployment(envRow.id))?.id ?? null;
+    }
+  }
+
+  const touchedSlugs = (attr?.touchedContentSlugs ?? [])
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 10);
+
+  const id = ids.newId();
+  await deps.storage.insertLeadAttribution({
+    id,
+    orgId: input.orgId,
+    businessId: input.businessId,
+    environmentId: envRow?.id ?? null,
+    clientId: input.clientId,
+    opportunityId: input.opportunityId ?? null,
+    repairRecordId: input.repairRecordId ?? null,
+    externalReference: input.externalReference ?? null,
+    sessionKey: attr?.sessionId ?? null,
+    entryPath,
+    conversionPath,
+    referrerHost: sessionRow?.referrerHost ?? acq.referrerHost,
+    sourceChannel: sessionRow?.sourceChannel ?? acq.sourceChannel,
+    utmSource: utmSource ?? null,
+    utmMedium: utmMedium ?? null,
+    utmCampaign: utmCampaign ?? null,
+    experimentsJson,
+    appVersion,
+    deploymentId,
+    touchedContentSlugsJson: JSON.stringify(touchedSlugs),
+    submittedAt,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  if (envRow) {
+    if (sessionRow) {
+      await deps.storage.updateSession(sessionRow.id, {
+        converted: true,
+        experimentsJson: sessionRow.experimentsJson ?? experimentsJson,
+        appVersion: sessionRow.appVersion ?? appVersion,
+        lastSeenAt: now,
+      });
+    }
+
+    const conversionKind =
+      input.conversionKind ??
+      (input.leadKind === "confirmed_booking"
+        ? "confirmed_booking"
+        : input.leadKind === "booking_request"
+          ? "booking_submitted"
+          : "enquiry_submitted");
+
+    const safeSessionId =
+      attr?.sessionId && /^[a-zA-Z0-9_-]{8,64}$/.test(attr.sessionId)
+        ? attr.sessionId
+        : `srv_${input.clientId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32)}`;
+
+    await ingestOcpEventBatch(
+      deps,
+      envRow,
+      {
+        schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+        sessionId: safeSessionId,
+        siteVersion: appVersion ?? undefined,
+        deviceCategory:
+          (sessionRow?.deviceCategory as "mobile" | "tablet" | "desktop" | "unknown") ?? "unknown",
+        browserFamily: sessionRow?.browserFamily ?? undefined,
+        viewportBucket: (sessionRow?.viewportBucket as "xs" | "sm" | "md" | "lg" | "xl") ?? "md",
+        experiments: experiments ?? undefined,
+        authority: "host_confirmed",
+        sentAt: now.toISOString(),
+        events: [
+          {
+            eventId: sanitizeEventId(input.externalReference ?? input.clientId, ids.newId()),
+            occurredAt: submittedAt.toISOString(),
+            type: "conversion_confirmed",
+            path: conversionPath ?? entryPath ?? "/_unattributed",
+            kind: conversionKind,
+            reference: input.externalReference ?? null,
+            authority: "host_confirmed",
+          },
+        ],
+      },
+      null,
+      { authority: "host_confirmed" },
+    );
+  }
+
+  return { recorded: true, id };
+}
+
+/**
+ * Unlinks personal CRM/subject identity from stored attribution rows upon erasure
+ * while preserving anonymous aggregate acquisition counts.
+ */
+export async function anonymiseSubjectAttribution(
+  deps: OcpHostDeps,
+  scope: OcpTenantScope,
+  subjectId: string,
+): Promise<void> {
+  const clock = deps.clock ?? defaultOcpClock;
+  await deps.storage.anonymiseSubjectAttributions(scope, subjectId, clock.now());
+}

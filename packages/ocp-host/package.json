@@ -1,0 +1,48 @@
+{
+  "name": "@hyperlynx/ocp-host",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Storage- and framework-independent host runtime for HyperLynx OCP: handshake, replay defense, event authority, ingestion, generic metrics, attribution, and publishing dispatch.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters.d.ts",
+      "default": "./dist/adapters.js"
+    },
+    "./memory": {
+      "types": "./dist/memory-storage.d.ts",
+      "default": "./dist/memory-storage.js"
+    },
+    "./crypto": {
+      "types": "./dist/crypto.d.ts",
+      "default": "./dist/crypto.js"
+    },
+    "./classify": {
+      "types": "./dist/classify.d.ts",
+      "default": "./dist/classify.js"
+    },
+    "./publishing": {
+      "types": "./dist/publishing.d.ts",
+      "default": "./dist/publishing.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "echo \"lint: deferred\""
+  },
+  "dependencies": {
+    "@hyperlynx/ocp-contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.4"
+  }
+}
