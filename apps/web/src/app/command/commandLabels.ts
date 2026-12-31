@@ -1,16 +1,27 @@
 import type {
   CommandCentreBusinessStatus,
   OcpAggregationKind,
+  OcpCausalStrength,
+  OcpDecisionStatus,
+  OcpEvaluationMethodology,
+  OcpEvaluationVerdict,
   OcpEvidenceKind,
+  OcpExecutionMode,
+  OcpExperimentStatus,
+  OcpGovernedActionType,
   OcpInvestigationStatus,
+  OcpKnowledgeEpistemicStatus,
+  OcpKnowledgeScope,
   OcpMonitoringCadence,
   OcpMonitoringJobStatus,
+  OcpProviderMode,
   OcpSignalCategory,
   OcpSignalDirection,
   OcpSignalLifecycleStatus,
   OcpSignalSeverity,
   OcpSystem1Assessment,
   OcpSystem1Classification,
+  OcpSystem2OutcomeKind,
 } from "../../lib/api";
 
 export const BUSINESS_STATUS_LABELS: Record<CommandCentreBusinessStatus, string> = {
@@ -112,6 +123,133 @@ export const JOB_STATUS_LABELS: Record<OcpMonitoringJobStatus, string> = {
   retrying: "Retrying",
   skipped_duplicate: "Skipped (deduped)",
 };
+
+export const SYSTEM2_OUTCOME_LABELS: Record<OcpSystem2OutcomeKind, string> = {
+  recommend_improvement: "Recommend improvement",
+  recommend_experiment: "Recommend experiment",
+  request_more_evidence: "Request more evidence",
+  continue_monitoring: "Continue monitoring",
+  escalate_operational: "Escalate operational",
+  no_action_required: "No action required",
+};
+
+export const DECISION_STATUS_LABELS: Record<OcpDecisionStatus, string> = {
+  draft: "Draft",
+  awaiting_review: "Awaiting review",
+  approved: "Approved",
+  dismissed: "Dismissed",
+  deferred: "Deferred",
+  superseded: "Superseded",
+  scheduled: "Scheduled",
+  executing: "Executing",
+  completed: "Completed",
+  failed: "Failed",
+  rolled_back: "Rolled back",
+  under_evaluation: "Under evaluation",
+};
+
+export const ALL_DECISION_STATUSES: readonly OcpDecisionStatus[] = [
+  "awaiting_review",
+  "draft",
+  "approved",
+  "scheduled",
+  "executing",
+  "completed",
+  "under_evaluation",
+  "deferred",
+  "dismissed",
+  "superseded",
+  "failed",
+  "rolled_back",
+];
+
+export const ACTION_TYPE_LABELS: Record<OcpGovernedActionType, string> = {
+  content_change_proposal: "Content change",
+  cta_update: "CTA update",
+  website_config_change: "Website config",
+  feature_flag_adjustment: "Feature flag",
+  experiment_variation: "Experiment variation",
+  repo_change_request: "Repo change request",
+  custom_adapter: "Custom adapter",
+};
+
+export const EXECUTION_MODE_LABELS: Record<OcpExecutionMode, string> = {
+  dry_run: "Dry-run",
+  simulated: "Simulated",
+  live_disabled: "Live (disabled)",
+};
+
+export const EXPERIMENT_STATUS_LABELS: Record<OcpExperimentStatus, string> = {
+  draft: "Draft",
+  running: "Running",
+  paused: "Paused",
+  completed: "Completed",
+  invalid_srm: "Invalid (SRM)",
+  cancelled: "Cancelled",
+};
+
+export const EVALUATION_VERDICT_LABELS: Record<OcpEvaluationVerdict, string> = {
+  successful: "Successful",
+  unsuccessful: "Unsuccessful",
+  inconclusive: "Inconclusive",
+  insufficient_evidence: "Insufficient evidence",
+  srm_invalid: "SRM invalid",
+};
+
+export const CAUSAL_STRENGTH_LABELS: Record<OcpCausalStrength, string> = {
+  causal_randomized: "Causal (Randomized)",
+  quasi_experimental: "Quasi-experimental",
+  observational_correlational: "Observational (Before/After)",
+};
+
+export const METHODOLOGY_LABELS: Record<OcpEvaluationMethodology, string> = {
+  controlled_experiment: "Controlled experiment",
+  observational_before_after: "Observational before/after",
+  difference_in_differences: "Difference-in-differences",
+};
+
+export const KNOWLEDGE_STATUS_LABELS: Record<OcpKnowledgeEpistemicStatus, string> = {
+  verified_learning: "Verified learning",
+  tentative_learning: "Tentative learning",
+  failed_assumption: "Failed assumption",
+  superseded: "Superseded",
+};
+
+export const KNOWLEDGE_SCOPE_LABELS: Record<OcpKnowledgeScope, string> = {
+  business: "Business",
+  portfolio_anonymized: "Portfolio (anonymized)",
+};
+
+export const PROVIDER_MODE_LABELS: Record<OcpProviderMode, string> = {
+  mock: "Mock / deterministic",
+  live: "Live API",
+  disabled: "Disabled",
+};
+
+export function shortHash(hash: string | null | undefined, length = 8): string {
+  if (!hash) return "—";
+  return hash.slice(0, length);
+}
+
+export function fmtPValue(p: number | null | undefined): string {
+  if (p === null || p === undefined || !Number.isFinite(p)) return "—";
+  if (p < 0.001) return "< 0.001";
+  return p.toFixed(3);
+}
+
+export function fmtSignedPct(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return "—";
+  const sign = val > 0 ? "+" : "";
+  return `${sign}${val.toFixed(2).replace(/\.00$/, "")}%`;
+}
+
+export function extractDomain(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
 
 export function fmtUsdFromMicro(microUsd: number | null | undefined): string {
   if (microUsd === null || microUsd === undefined || !Number.isFinite(microUsd)) return "$0.00";

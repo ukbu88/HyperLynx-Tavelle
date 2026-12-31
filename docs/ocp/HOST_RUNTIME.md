@@ -4,7 +4,7 @@
 
 ## Dependencies
 
-- Runtime: `@hyperlynx/ocp-contracts` (`0.5.0`) only.
+- Runtime: `@hyperlynx/ocp-contracts` (`0.6.0`) only.
 - Platform APIs: standard Web Crypto (`crypto.subtle`) and `fetch`.
 - Forbidden dependencies: zero `@tavelle/*`, `drizzle-orm`, `hono`, Cloudflare Workers bindings, or vertical/repair-shop assumptions.
 

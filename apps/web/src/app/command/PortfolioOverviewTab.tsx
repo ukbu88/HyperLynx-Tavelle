@@ -14,15 +14,19 @@ import {
 export function PortfolioOverviewTab({
   data,
   businessNameMap,
+  pendingDecisionsCount,
+  runningExperimentsCount,
   onOpenSignal,
   onOpenBusiness,
   onSwitchTab,
 }: {
   data: CommandCentreSnapshot;
   businessNameMap: Map<string, string>;
+  pendingDecisionsCount?: number;
+  runningExperimentsCount?: number;
   onOpenSignal: (signal: OcpSignalRecord) => void;
   onOpenBusiness: (businessId: string) => void;
-  onSwitchTab: (tab: "findings" | "investigations") => void;
+  onSwitchTab: (tab: "findings" | "investigations" | "decisions" | "experiments") => void;
 }) {
   const { summary, businesses, urgentFindings, groupedIssues, emergingTrends } = data;
   const attentionCount = businesses.filter((b) => b.status === "attention").length;
@@ -56,6 +60,31 @@ export function PortfolioOverviewTab({
           <dd className="num">{summary.queuedInvestigationsCount}</dd>
         </div>
       </dl>
+
+      {(pendingDecisionsCount !== undefined || runningExperimentsCount !== undefined) && (
+        <div className="cmd-lifecycle-strip" aria-label="Lifecycle summary">
+          {pendingDecisionsCount !== undefined && (
+            <button
+              type="button"
+              className="cmd-lifecycle-chip"
+              onClick={() => onSwitchTab("decisions")}
+            >
+              <span>Pending decisions</span>
+              <strong className="num">{pendingDecisionsCount}</strong>
+            </button>
+          )}
+          {runningExperimentsCount !== undefined && (
+            <button
+              type="button"
+              className="cmd-lifecycle-chip"
+              onClick={() => onSwitchTab("experiments")}
+            >
+              <span>Running experiments</span>
+              <strong className="num">{runningExperimentsCount}</strong>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Urgent findings + Grouped issues */}
       <div className="ocp-two-col">

@@ -3,6 +3,7 @@ import {
   getMonitoringDigest,
   getMonitoringJobs,
   getMonitoringUsage,
+  type CommandCentreBusinessRow,
   type MonitoringUsageResponse,
   type OcpAttentionDigest,
   type OcpMonitoringJob,
@@ -15,6 +16,8 @@ import {
   SEVERITY_LABELS,
   fmtUsdFromMicro,
 } from "./commandLabels";
+import { MonitoringConfigTab } from "./MonitoringConfigTab";
+import { ProvidersConfigSection } from "./ProvidersConfigSection";
 
 function BudgetMeter({
   label,
@@ -48,9 +51,19 @@ function BudgetMeter({
 export function JobsAndBudgetsTab({
   initialDigest,
   refreshKey,
+  orgId,
+  canManage,
+  businesses,
+  onNotify,
+  onConfigChanged,
 }: {
   initialDigest: OcpAttentionDigest | null;
   refreshKey: number;
+  orgId: string;
+  canManage: boolean;
+  businesses: CommandCentreBusinessRow[];
+  onNotify: (message: string, tone?: "ok" | "error") => void;
+  onConfigChanged: () => void;
 }) {
   const [digestKind, setDigestKind] = useState<"daily" | "weekly">("daily");
   const [digest, setDigest] = useState<OcpAttentionDigest | null>(initialDigest);
@@ -60,6 +73,7 @@ export function JobsAndBudgetsTab({
   const [jobs, setJobs] = useState<OcpMonitoringJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showMonitoringConfig, setShowMonitoringConfig] = useState(false);
 
   const loadJobsAndUsage = useCallback(async () => {
     setLoading(true);
@@ -101,6 +115,13 @@ export function JobsAndBudgetsTab({
 
   return (
     <div className="ocp-stack">
+      {/* AI & Research Providers (non-secret policy) */}
+      <ProvidersConfigSection
+        canManage={canManage}
+        refreshKey={refreshKey}
+        onNotify={onNotify}
+      />
+
       {/* Daily / Weekly Attention Digest */}
       <section className="frame" aria-labelledby="cmd-digest-heading">
         <div className="frame__head">
@@ -304,6 +325,38 @@ export function JobsAndBudgetsTab({
               ))}
             </tbody>
           </table>
+        )}
+      </section>
+
+      {/* Monitoring Cadences & Clusters Configuration (collapsible) */}
+      <section className="frame" aria-labelledby="cmd-mon-cfg-heading">
+        <div className="frame__head">
+          <div>
+            <h2 id="cmd-mon-cfg-heading" className="frame__title">
+              Monitoring cadences &amp; business clusters
+            </h2>
+            <p className="cmd-muted" style={{ margin: "2px 0 0" }}>
+              Configure sweep schedules, inference budget caps, and cluster groupings.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => setShowMonitoringConfig((v) => !v)}
+          >
+            {showMonitoringConfig ? "Hide configuration" : "Configure monitoring"}
+          </button>
+        </div>
+        {showMonitoringConfig && (
+          <div style={{ padding: "0 16px 16px" }}>
+            <MonitoringConfigTab
+              orgId={orgId}
+              canManage={canManage}
+              businesses={businesses}
+              onNotify={onNotify}
+              onConfigChanged={onConfigChanged}
+            />
+          </div>
         )}
       </section>
     </div>

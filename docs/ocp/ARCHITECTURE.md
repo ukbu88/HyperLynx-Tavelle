@@ -13,9 +13,9 @@ flowchart TB
     SYN["Synthetic SaaS / Future 4th Site"]
   end
 
-  WEB["@hyperlynx/ocp-web (0.5.0)\nZero-dep browser SDK · Phase 04 telemetry · attribution · leads · React hooks · Next proxy · Node blueprint generator & HMAC handshake"]
-  CON["@hyperlynx/ocp-contracts (0.5.0)\nCanonical Zod schemas · versioning (2026-03/04/05) · blueprints · events · context · analytics · signals · system1"]
-  HOST["@hyperlynx/ocp-host (0.5.0)\nHandshake · blueprints · ingestion · funnels · analytics · 12 detectors · portfolio · Jev System 1 · attention · scheduler"]
+  WEB["@hyperlynx/ocp-web (0.6.0)\nZero-dep browser SDK · Phase 04 telemetry · attribution · leads · React hooks · Next proxy · Node blueprint generator & HMAC handshake"]
+  CON["@hyperlynx/ocp-contracts (0.6.0)\nCanonical Zod schemas · protocol 2026-03/04/05/06 · blueprints · events · context · analytics · signals · research · decisions · experiments"]
+  HOST["@hyperlynx/ocp-host (0.6.0)\nHandshake · blueprints · ingestion · analytics · 12 detectors · Jev System 1 · Tavily quarantine · Gemini System 2 · 12-state decisions · mSPRT/SRM · knowledge · simulation"]
 
   subgraph Hosts["OCP Host Applications"]
     TAV["Tavelle (D1 + CRM Outcomes Adapters)"]

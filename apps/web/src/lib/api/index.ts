@@ -12,4 +12,5 @@ export * from "./publishing";
 export * from "./analytics";
 export * from "./ocp";
 export * from "./command";
+export * from "./lifecycle";
 export * from "./outreach";

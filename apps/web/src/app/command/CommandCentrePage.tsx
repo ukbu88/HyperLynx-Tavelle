@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   getCommandCentre,
+  getDecisions,
+  getExperiments,
   runMonitoringSweep,
   type CommandCentreSnapshot,
   type OcpSignalRecord,
@@ -11,15 +13,24 @@ import { useOrgWorkspace } from "../AppLayout";
 import { fmtDateTime } from "../ocp/formatters";
 import { PageGate } from "../PageGate";
 import { PageHeader, SegmentedControl } from "../ui";
+import { DecisionsTab } from "./DecisionsTab";
+import { ExperimentsAndOutcomesTab } from "./ExperimentsAndOutcomesTab";
 import { FindingsAndGroupsTab } from "./FindingsAndGroupsTab";
 import { InvestigationQueueTab } from "./InvestigationQueueTab";
 import { JobsAndBudgetsTab } from "./JobsAndBudgetsTab";
-import { MonitoringConfigTab } from "./MonitoringConfigTab";
+import { KnowledgeTab } from "./KnowledgeTab";
 import { PortfolioOverviewTab } from "./PortfolioOverviewTab";
 import { SignalEvidenceDrawer } from "./SignalEvidenceDrawer";
 import "../ocp.css";
 
-type CommandTab = "portfolio" | "findings" | "investigations" | "jobs" | "config";
+type CommandTab =
+  | "portfolio"
+  | "findings"
+  | "investigations"
+  | "decisions"
+  | "experiments"
+  | "knowledge"
+  | "jobs";
 
 export function CommandCentrePage() {
   const { activeOrg, canManage, openBusiness, notify } = useOrgWorkspace();
@@ -29,6 +40,8 @@ export function CommandCentrePage() {
   const [data, setData] = useState<CommandCentreSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [pendingDecisionsCount, setPendingDecisionsCount] = useState<number>(0);
+  const [runningExperimentsCount, setRunningExperimentsCount] = useState<number>(0);
 
   const [selectedSignal, setSelectedSignal] = useState<OcpSignalRecord | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -39,12 +52,22 @@ export function CommandCentrePage() {
 
   const loadSnapshot = useCallback(async () => {
     setError(null);
-    const res = await getCommandCentre();
-    if (!res.ok) {
-      setError(res.error);
+    const [snapRes, decRes, expRes] = await Promise.all([
+      getCommandCentre(),
+      getDecisions({ status: "awaiting_review", limit: 200 }),
+      getExperiments({ status: "running", limit: 200 }),
+    ]);
+    if (!snapRes.ok) {
+      setError(snapRes.error);
       return;
     }
-    setData(res.data);
+    setData(snapRes.data);
+    if (decRes.ok) {
+      setPendingDecisionsCount(decRes.data.decisions.length);
+    }
+    if (expRes.ok) {
+      setRunningExperimentsCount(expRes.data.experiments.length);
+    }
   }, []);
 
   useEffect(() => {
@@ -108,7 +131,7 @@ export function CommandCentrePage() {
       <div className="ocp-page cmd-page">
         <PageHeader
           title="Command Centre"
-          description="Management-by-exception monitoring across your portfolio."
+          description="Management-by-exception monitoring, governed decisions, and continuous learning across your portfolio."
           meta={
             data ? (
               <span className="cmd-muted">
@@ -182,11 +205,21 @@ export function CommandCentrePage() {
               },
               {
                 value: "investigations",
-                label: "Investigation Queue",
+                label: "Investigations",
                 count: data ? data.summary.queuedInvestigationsCount : undefined,
               },
-              { value: "jobs", label: "Jobs & Budgets" },
-              { value: "config", label: "Configuration" },
+              {
+                value: "decisions",
+                label: "Decisions",
+                count: pendingDecisionsCount || undefined,
+              },
+              {
+                value: "experiments",
+                label: "Experiments",
+                count: runningExperimentsCount || undefined,
+              },
+              { value: "knowledge", label: "Knowledge" },
+              { value: "jobs", label: "Jobs & Providers" },
             ]}
             onChange={(v) => setTab(v)}
           />
@@ -213,6 +246,8 @@ export function CommandCentrePage() {
           <PortfolioOverviewTab
             data={data}
             businessNameMap={businessNameMap}
+            pendingDecisionsCount={pendingDecisionsCount}
+            runningExperimentsCount={runningExperimentsCount}
             onOpenSignal={handleOpenSignal}
             onOpenBusiness={(id) => void handleOpenBusiness(id)}
             onSwitchTab={(next) => setTab(next)}
@@ -235,6 +270,42 @@ export function CommandCentrePage() {
             refreshKey={refreshKey}
             onOpenSignal={handleOpenSignal}
             onNotify={notify}
+            onDecisionCreated={() => {
+              setRefreshKey((k) => k + 1);
+              void loadSnapshot();
+            }}
+          />
+        )}
+
+        {!error && data && tab === "decisions" && (
+          <DecisionsTab
+            canManage={canManage}
+            businesses={data.businesses}
+            businessNameMap={businessNameMap}
+            refreshKey={refreshKey}
+            onNotify={notify}
+            onCountChange={setPendingDecisionsCount}
+          />
+        )}
+
+        {!error && data && tab === "experiments" && (
+          <ExperimentsAndOutcomesTab
+            canManage={canManage}
+            businesses={data.businesses}
+            businessNameMap={businessNameMap}
+            refreshKey={refreshKey}
+            onNotify={notify}
+            onCountChange={setRunningExperimentsCount}
+          />
+        )}
+
+        {!error && data && tab === "knowledge" && (
+          <KnowledgeTab
+            canManage={canManage}
+            businesses={data.businesses}
+            businessNameMap={businessNameMap}
+            refreshKey={refreshKey}
+            onNotify={notify}
           />
         )}
 
@@ -242,11 +313,6 @@ export function CommandCentrePage() {
           <JobsAndBudgetsTab
             initialDigest={data.digestPreview.daily}
             refreshKey={refreshKey}
-          />
-        )}
-
-        {!error && data && tab === "config" && (
-          <MonitoringConfigTab
             orgId={activeOrg.orgId}
             canManage={canManage}
             businesses={data.businesses}

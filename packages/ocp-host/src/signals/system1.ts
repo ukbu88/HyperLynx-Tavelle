@@ -400,6 +400,10 @@ function buildJevSystemOneRequestBody(
       commercial_relevance: {
         type: "score",
         instructions: "Rate commercial relevance from 0 (none) to 1 (critical).",
+        criteria: [
+          "No commercial relevance or negligible noise",
+          "Critical commercial relevance requiring urgent business attention",
+        ],
       },
       escalate_to_system2: {
         type: "noul",

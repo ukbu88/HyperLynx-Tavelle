@@ -1630,3 +1630,439 @@
   flex-wrap: wrap;
   gap: 10px 16px;
 }
+
+/* ——— Phases 06–08: Research, System 2, Decisions, Experiments, Knowledge & Providers ——— */
+
+.cmd-lifecycle-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cmd-lifecycle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-line);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.cmd-lifecycle-chip:hover {
+  border-color: rgb(20 22 26 / 0.22);
+  background: rgb(255 255 255 / 0.72);
+}
+
+.cmd-lifecycle-chip strong {
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.cmd-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cmd-group-heading {
+  padding: 2px 2px 0;
+}
+
+.cmd-research-bar {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgb(217 119 6 / 0.28);
+  background: rgb(217 119 6 / 0.05);
+  display: grid;
+  gap: 8px;
+}
+
+.cmd-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.cmd-inline-form input[type="text"] {
+  flex: 1 1 260px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-ctrl-line);
+  background: var(--glass-ctrl);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cmd-inline-form select {
+  height: 36px;
+  padding: 0 26px 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-ctrl-line);
+  background: var(--glass-ctrl);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cmd-research-list,
+.cmd-s2-list,
+.cmd-rec-list,
+.cmd-receipt-list {
+  display: grid;
+  gap: 10px;
+}
+
+.cmd-untrusted-card {
+  border-color: rgb(217 119 6 / 0.3);
+  background: rgb(217 119 6 / 0.04);
+}
+
+.cmd-badge--untrusted {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.12);
+  border-color: rgb(217 119 6 / 0.32);
+}
+
+.cmd-badge--injection {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.32);
+  font-weight: 600;
+}
+
+.cmd-badge--approval {
+  color: #5b21b6;
+  background: rgb(109 40 217 / 0.1);
+  border-color: rgb(109 40 217 / 0.28);
+}
+
+.cmd-badge--stale {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.32);
+  font-weight: 600;
+}
+
+.cmd-badge--safe {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.26);
+}
+
+.cmd-badge--live-on {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.12);
+  border-color: rgb(217 119 6 / 0.3);
+}
+
+.cmd-source-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cmd-source-item {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgb(20 22 26 / 0.08);
+  background: rgb(255 255 255 / 0.6);
+  display: grid;
+  gap: 4px;
+}
+
+.cmd-source-item__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.cmd-source-link {
+  color: #1d4ed8;
+  font-weight: 500;
+  text-decoration: none;
+  font-size: 13px;
+}
+
+.cmd-source-link:hover {
+  text-decoration: underline;
+}
+
+.cmd-source-snippet {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.cmd-s2-run-card {
+  border-color: rgb(109 40 217 / 0.22);
+  background: rgb(109 40 217 / 0.03);
+}
+
+.cmd-rec-card {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid rgb(20 22 26 / 0.1);
+  background: rgb(255 255 255 / 0.68);
+  display: grid;
+  gap: 6px;
+}
+
+.cmd-rec-title {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+/* Decisions & revision badges */
+.cmd-dec-card--stale {
+  border-color: rgb(180 35 24 / 0.36);
+}
+
+.cmd-rev-badge--stale {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.32);
+}
+
+.cmd-dec-status--awaiting_review {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.11);
+  border-color: rgb(217 119 6 / 0.3);
+}
+
+.cmd-dec-status--approved,
+.cmd-dec-status--completed {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.28);
+}
+
+.cmd-dec-status--scheduled,
+.cmd-dec-status--executing,
+.cmd-dec-status--under_evaluation {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 0.09);
+  border-color: rgb(37 99 235 / 0.24);
+}
+
+.cmd-dec-status--failed,
+.cmd-dec-status--rolled_back,
+.cmd-dec-status--dismissed {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.25);
+}
+
+.cmd-dec-status--deferred,
+.cmd-dec-status--superseded {
+  color: var(--ink-3);
+}
+
+.cmd-exec-mode--dry_run {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 0.08);
+  border-color: rgb(37 99 235 / 0.24);
+}
+
+.cmd-exec-mode--simulated {
+  color: #5b21b6;
+  background: rgb(109 40 217 / 0.09);
+  border-color: rgb(109 40 217 / 0.24);
+}
+
+.cmd-exec-mode--live_disabled {
+  color: var(--ink-3);
+}
+
+.cmd-tag--ok {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.24);
+}
+
+.cmd-tag--warn {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.09);
+  border-color: rgb(217 119 6 / 0.25);
+}
+
+.cmd-tag--err {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.25);
+}
+
+/* Experiments & evaluations */
+.cmd-exp-status--running {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 0.09);
+  border-color: rgb(37 99 235 / 0.24);
+}
+
+.cmd-exp-status--completed {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.26);
+}
+
+.cmd-exp-status--invalid_srm {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.3);
+}
+
+.cmd-srm--pass {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.26);
+}
+
+.cmd-srm--invalid {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.32);
+  font-weight: 600;
+}
+
+.cmd-verdict--successful {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.26);
+}
+
+.cmd-verdict--unsuccessful,
+.cmd-verdict--srm_invalid {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.28);
+}
+
+.cmd-verdict--inconclusive,
+.cmd-verdict--insufficient_evidence {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.1);
+  border-color: rgb(217 119 6 / 0.26);
+}
+
+.cmd-causal--randomized {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.3);
+  font-weight: 600;
+}
+
+.cmd-causal--observational {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.11);
+  border-color: rgb(217 119 6 / 0.3);
+}
+
+.cmd-eval-card {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+
+/* Knowledge library */
+.cmd-know-card--superseded {
+  opacity: 0.72;
+}
+
+.cmd-know--verified_learning {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.28);
+}
+
+.cmd-know--tentative_learning {
+  color: #1d4ed8;
+  background: rgb(37 99 235 / 0.09);
+  border-color: rgb(37 99 235 / 0.24);
+}
+
+.cmd-know--failed_assumption {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: rgb(180 35 24 / 0.26);
+}
+
+.cmd-know--superseded {
+  color: var(--ink-3);
+}
+
+.cmd-scope--portfolio_anonymized {
+  color: #5b21b6;
+  background: rgb(109 40 217 / 0.09);
+  border-color: rgb(109 40 217 / 0.24);
+}
+
+/* Providers config */
+.cmd-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  padding: 0 16px 16px;
+}
+
+.cmd-provider-card {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+
+.cmd-provider-name {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+
+.cmd-prov--ok {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+  border-color: rgb(31 122 77 / 0.28);
+}
+
+.cmd-prov--missing {
+  color: #92400e;
+  background: rgb(217 119 6 / 0.1);
+  border-color: rgb(217 119 6 / 0.28);
+}
+
+.cmd-provider-card .ocp-field input,
+.cmd-provider-card .ocp-field select,
+.cmd-form-pad .ocp-field select,
+.cmd-form-pad .ocp-field input[type="text"],
+.cmd-form-pad .ocp-field input[type="number"],
+.cmd-form-pad .ocp-field textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-ctrl-line);
+  background: var(--glass-ctrl);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.cmd-form-pad .ocp-field select,
+.cmd-provider-card .ocp-field select {
+  height: 36px;
+}
+
+@media (max-width: 720px) {
+  .cmd-provider-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 12px 12px;
+  }
+}
