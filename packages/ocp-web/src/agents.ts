@@ -92,13 +92,27 @@ function readHeader(
 
 function sanitizeSignatureAgent(raw: string | null): string | null {
   if (!raw) return null;
-  const trimmed = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  const trimmed = raw.trim();
   if (!trimmed) return null;
+  const urlMatch = trimmed.match(/https?:\/\/[^\s"',;)]+/i);
+  if (urlMatch) {
+    try {
+      const parsed = new URL(urlMatch[0]);
+      return parsed.hostname.toLowerCase().slice(0, 120) || null;
+    } catch {
+      // fall through
+    }
+  }
+  const firstMember = trimmed.split(",")[0] ?? "";
+  const withoutParams = firstMember.split(";")[0]?.trim() ?? "";
+  const withoutKey = withoutParams.replace(/^[a-z*][a-z0-9_.*-]*=\s*/i, "");
+  const candidate = withoutKey.replace(/^["']+|["']+$/g, "").trim();
+  if (!candidate) return null;
   try {
-    const parsed = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+    const parsed = new URL(`https://${candidate}`);
     return parsed.hostname.toLowerCase().slice(0, 120) || null;
   } catch {
-    return sanitizeErrorText(trimmed).slice(0, 120) || null;
+    return sanitizeErrorText(candidate).slice(0, 120) || null;
   }
 }
 
@@ -106,7 +120,15 @@ function inferOperatorFromHost(host: string): string | null {
   if (host.includes("openai.com") || host.includes("chatgpt.com")) return "OpenAI";
   if (host.includes("anthropic.com") || host.includes("claude.ai")) return "Anthropic";
   if (host.includes("perplexity.ai")) return "Perplexity";
-  if (host.includes("google.com") || host.includes("gemini.google.com")) return "Google";
+  if (
+    host.includes("google.com") ||
+    host.includes("gemini.google.com") ||
+    host === "bot.goog" ||
+    host.endsWith(".bot.goog") ||
+    host.endsWith(".goog")
+  ) {
+    return "Google";
+  }
   if (host.includes("mistral.ai")) return "Mistral";
   if (host.includes("meta.com")) return "Meta";
   if (host.includes("apple.com")) return "Apple";

@@ -85,6 +85,7 @@ export const OcpHandshakeInputSchema = z.object({
   origin: z.string().url().max(300),
   appVersion: z.string().min(1).max(40).default("0.1.0"),
   sdkVersion: z.string().min(1).max(40).default("0.1.0"),
+  gitSha: z.string().trim().max(64).optional(),
   capabilities: z.array(CapabilityKeySchema).default([]),
   privacy: OcpPrivacyConfigSchema.optional(),
   manifest: HyperlynxAppManifestSchema.optional(),
@@ -98,6 +99,7 @@ export const OcpHandshakeResponseSchema = z.object({
   protocolVersion: z.string(),
   acknowledgedCapabilities: z.array(CapabilityKeySchema),
   ingestEnabled: z.boolean(),
+  deploymentRecorded: z.boolean().optional(),
   serverTime: z.string(),
 });
 export type OcpHandshakeResponse = z.infer<typeof OcpHandshakeResponseSchema>;
@@ -115,6 +117,9 @@ export const OcpEnvironmentSchema = z.object({
   siteKey: z.string(),
   ingestEnabled: z.boolean(),
   ingestKeyPrefix: z.string().nullable(),
+  handshakeConfigured: z.boolean().default(false),
+  handshakeSecretPrefix: z.string().nullable().default(null),
+  strictOrigin: z.boolean().default(true),
   connectionId: z.string().nullable(),
   appVersion: z.string(),
   sdkVersion: z.string(),
@@ -151,8 +156,17 @@ export const OcpEnvironmentCreateInputSchema = z.object({
     .array(CapabilityKeySchema)
     .default(["observability.traffic", "observability.engagement"]),
   privacy: OcpPrivacyConfigSchema.optional(),
+  strictOrigin: z.boolean().optional(),
 });
 export type OcpEnvironmentCreateInput = z.infer<typeof OcpEnvironmentCreateInputSchema>;
+
+export const OcpEnvironmentUpdateInputSchema = z.object({
+  origin: z.string().trim().url().max(300).optional(),
+  strictOrigin: z.boolean().optional(),
+  retentionDays: z.number().int().min(7).max(365).optional(),
+  status: z.enum(["active", "disabled"]).optional(),
+});
+export type OcpEnvironmentUpdateInput = z.infer<typeof OcpEnvironmentUpdateInputSchema>;
 
 export const OcpRegistrySnapshotSchema = z.object({
   protocolVersion: z.string(),

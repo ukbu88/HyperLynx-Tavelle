@@ -22,6 +22,7 @@ export {
   OcpHandshakeResponseSchema,
   OcpEnvironmentSchema,
   OcpEnvironmentCreateInputSchema,
+  OcpEnvironmentUpdateInputSchema,
   OcpRegistrySnapshotSchema,
   OcpGraphNodeSchema,
   OcpGraphEdgeSchema,
@@ -33,6 +34,7 @@ export {
   type OcpHandshakeResponse,
   type OcpEnvironment,
   type OcpEnvironmentCreateInput,
+  type OcpEnvironmentUpdateInput,
   type OcpRegistrySnapshot,
   type OcpArchitectureGraph,
 } from "./manifest.js";

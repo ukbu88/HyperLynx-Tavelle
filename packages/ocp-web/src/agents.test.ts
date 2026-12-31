@@ -65,6 +65,39 @@ describe("@hyperlynx/ocp-web AI agent detection & reporting", () => {
 
     expect(
       detectAiAgentFromHeaders({
+        "signature-agent": 'g="https://agent.bot.goog"',
+        "user-agent": "Mozilla/5.0 Chrome/159.0",
+      }),
+    ).toMatchObject({
+      agentName: "agent.bot.goog",
+      agentOperator: "Google",
+      detectionMethod: "signature_agent_header",
+      signatureAgent: "agent.bot.goog",
+    });
+
+    expect(
+      detectAiAgentFromHeaders({
+        "signature-agent": 'sig1="https://chatgpt.com";keyid="k1"',
+        "user-agent": "Mozilla/5.0 CustomFetch/1.0",
+      }),
+    ).toMatchObject({
+      agentName: "chatgpt.com",
+      agentOperator: "OpenAI",
+      signatureAgent: "chatgpt.com",
+    });
+
+    expect(
+      detectAiAgentFromHeaders({
+        "signature-agent": 'agent1="https://bot.duckduckgo.com", agent2="https://example.test"',
+        "user-agent": "Mozilla/5.0 CustomFetch/1.0",
+      }),
+    ).toMatchObject({
+      agentName: "bot.duckduckgo.com",
+      agentOperator: "DuckDuckGo",
+    });
+
+    expect(
+      detectAiAgentFromHeaders({
         "user-agent":
           "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1",
       }),

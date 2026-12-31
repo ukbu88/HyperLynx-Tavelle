@@ -9,6 +9,9 @@ export type OcpEnvSummary = {
   siteKey: string;
   ingestEnabled?: boolean;
   ingestKeyPrefix?: string | null;
+  handshakeConfigured?: boolean;
+  handshakeSecretPrefix?: string | null;
+  strictOrigin?: boolean;
   platform?: string;
   kind?: string;
   healthStatus: string;
@@ -376,6 +379,42 @@ export function disableOcpIngestKey(environmentId: string) {
   return api<{ environment: OcpEnvSummary }>(
     `/api/ocp/v1/environments/${environmentId}/ingest-key`,
     { method: "DELETE" },
+  );
+}
+
+export function rotateOcpHandshakeSecret(environmentId: string) {
+  return api<{ environment: OcpEnvSummary; handshakeSecret: string }>(
+    `/api/ocp/v1/environments/${environmentId}/handshake-secret/rotate`,
+    { method: "POST", body: "{}" },
+  );
+}
+
+export function disableOcpHandshakeSecret(environmentId: string) {
+  return api<{ environment: OcpEnvSummary }>(
+    `/api/ocp/v1/environments/${environmentId}/handshake-secret`,
+    { method: "DELETE" },
+  );
+}
+
+export function updateOcpEnvironment(
+  environmentId: string,
+  input: {
+    origin?: string;
+    strictOrigin?: boolean;
+    retentionDays?: number;
+    status?: "active" | "disabled";
+  },
+) {
+  return api<{ environment: OcpEnvSummary }>(`/api/ocp/v1/environments/${environmentId}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function purgeOcpEnvironmentData(environmentId: string, scope: "all" | "raw" = "all") {
+  return api<{ ok: true; environment: OcpEnvSummary; deletedScope: "all" | "raw" }>(
+    `/api/ocp/v1/environments/${environmentId}/data`,
+    { method: "DELETE", body: JSON.stringify({ confirm: true, scope }) },
   );
 }
 

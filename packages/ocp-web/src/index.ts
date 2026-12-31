@@ -7,6 +7,7 @@ export {
   type AiAgentSignature,
   type ReportAiAgentHitOptions,
 } from "./agents.js";
+export { sanitizeOcpAttribution, sanitizeOcpReferrer } from "./attribution.js";
 export { createOcpClient, getActiveOcpClient, setActiveOcpClient } from "./client.js";
 export {
   DEFAULT_EXCLUDE_PATHS,
@@ -35,6 +36,8 @@ export {
   type OcpDeviceCategory,
   type OcpEventBatch,
   type OcpEventItem,
+  type OcpEventPropValue,
+  type OcpIntentKind,
   type OcpUtm,
   type OcpViewportBucket,
 } from "./types.js";

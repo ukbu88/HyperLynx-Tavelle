@@ -18,6 +18,7 @@ export const CapabilityKeySchema = z.enum([
   "observability.heatmaps",
   "observability.health",
   "observability.ai_agents",
+  "observability.events",
   "publishing.repair_cases",
   "publishing.articles",
   "leads.inbound",
@@ -90,6 +91,16 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     schemaVersion: OCP_PROTOCOL_VERSION,
     description:
       "Server-side and browser AI agent & crawler activity (live user fetchers, search crawlers, training crawlers, and browser agents) kept strictly separate from human traffic.",
+  },
+  {
+    key: "observability.events",
+    plane: "telemetry",
+    access: "write",
+    requiredAuth: "ingest_key (ocp_pub_*, write-only)",
+    privacyClass: "pseudonymous",
+    schemaVersion: OCP_PROTOCOL_VERSION,
+    description:
+      "Structured custom events, media engagement milestones, declarative CTA intents, experiment variant tags, and deployment version markers.",
   },
   {
     key: "publishing.repair_cases",

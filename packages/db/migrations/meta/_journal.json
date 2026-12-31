@@ -267,6 +267,13 @@
       "when": 1797960000000,
       "tag": "0037_ocp_ai_agents",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798625000000,
+      "tag": "0038_ocp_structured_platform",
+      "breakpoints": true
     }
   ]
 }

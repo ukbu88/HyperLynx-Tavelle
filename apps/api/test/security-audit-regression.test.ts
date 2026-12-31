@@ -1336,7 +1336,7 @@ describe("14 & 15. Retention pruning & sensitive info exclusion", () => {
     expect(cleaned).not.toContain("ocp_pub_abcdef123456");
   });
 
-  it.fails("FINDING HLX-PRIV-006: sanitizeErrorMessage must redact tvl_conn_* secrets and Bearer tokens", () => {
+  it("FIXED HLX-PRIV-006: sanitizeErrorMessage must redact tvl_conn_* secrets and Bearer tokens", () => {
     const cleaned = sanitizeErrorMessage(
       "Auth failed: Authorization: Bearer tvl_conn_AbCdEfGhIjKlMnOpQrStUvWxYz",
     );

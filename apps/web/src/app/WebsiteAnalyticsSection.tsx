@@ -4,7 +4,9 @@ import {
   disableOcpIngestKey,
   getAnalyticsKey,
   listOcpEnvironments,
+  purgeOcpEnvironmentData,
   rotateAnalyticsKey,
+  rotateOcpHandshakeSecret,
   rotateOcpIngestKey,
   type OcpEnvSummary,
 } from "../lib/api";
@@ -29,6 +31,7 @@ export function WebsiteAnalyticsSection({
   const [analyticsKey, setAnalyticsKey] = useState<string | null | undefined>(undefined);
   const [ocpEnvs, setOcpEnvs] = useState<OcpEnvSummary[]>([]);
   const [freshKeys, setFreshKeys] = useState<Record<string, string>>({});
+  const [freshSecrets, setFreshSecrets] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -93,6 +96,29 @@ export function WebsiteAnalyticsSection({
     notify("OCP ingest key disabled");
   }
 
+  async function onRotateHandshake(envId: string) {
+    setBusy(`hs:${envId}`);
+    const res = await rotateOcpHandshakeSecret(envId);
+    setBusy(null);
+    if (!res.ok) return notify(`Couldn’t rotate handshake secret. ${res.error}`, "error");
+    setOcpEnvs((prev) => prev.map((e) => (e.id === envId ? res.data.environment : e)));
+    setFreshSecrets((prev) => ({ ...prev, [envId]: res.data.handshakeSecret }));
+    notify("Handshake secret generated — copy it now");
+  }
+
+  async function onClearData(env: OcpEnvSummary) {
+    const ok = window.confirm(
+      `Clear all analytics data (sessions, raw events, rollups, heatmaps, AI hits, and custom events) for "${env.name} (${env.environment})"? This cannot be undone.`,
+    );
+    if (!ok) return;
+    setBusy(`purge:${env.id}`);
+    const res = await purgeOcpEnvironmentData(env.id, "all");
+    setBusy(null);
+    if (!res.ok) return notify(`Couldn’t clear data. ${res.error}`, "error");
+    setOcpEnvs((prev) => prev.map((e) => (e.id === env.id ? res.data.environment : e)));
+    notify("Environment analytics data cleared");
+  }
+
   return (
     <section id="website-analytics" className="frame" aria-labelledby="website-analytics-settings-heading">
       <div className="frame__head">
@@ -110,6 +136,7 @@ export function WebsiteAnalyticsSection({
           <div className="stack">
             {ocpEnvs.map((env) => {
               const fresh = freshKeys[env.id];
+              const freshSecret = freshSecrets[env.id];
               const ingestUrl = fresh
                 ? `${window.location.origin}/api/ocp/v1/events/${fresh}`
                 : null;
@@ -120,7 +147,11 @@ export function WebsiteAnalyticsSection({
                     <div>
                       <strong>{env.name}</strong>{" "}
                       <span className="pill">{env.environment}</span>{" "}
-                      <span className="pill">{env.healthStatus}</span>
+                      <span className="pill">{env.healthStatus}</span>{" "}
+                      <span className="pill">{env.strictOrigin ? "Origin locked" : "Open origin"}</span>{" "}
+                      <span className="pill">
+                        {env.lastHandshakeAt ? "Handshake verified" : "No handshake yet"}
+                      </span>
                     </div>
                     <span className="field__hint" style={{ margin: 0 }}>
                       Site key: <code>{env.siteKey}</code>
@@ -150,6 +181,30 @@ export function WebsiteAnalyticsSection({
                       Active write-only key: <code>{env.ingestKeyPrefix ?? "ocp_pub_…"}</code> — rotate to reveal a new URL.
                     </p>
                   ) : null}
+                  {freshSecret ? (
+                    <div className="form__actions">
+                      <input
+                        type="text"
+                        readOnly
+                        value={freshSecret}
+                        aria-label={`${env.name} OCP handshake secret`}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(freshSecret);
+                          notify("Handshake secret copied");
+                        }}
+                      >
+                        Copy handshake secret
+                      </button>
+                    </div>
+                  ) : env.handshakeConfigured ? (
+                    <p className="field__hint" style={{ margin: 0 }}>
+                      Handshake secret: <code>{env.handshakeSecretPrefix ?? "ocp_hs_…"}</code> (server-side only).
+                    </p>
+                  ) : null}
                   <div className="form__actions">
                     <button
                       type="button"
@@ -158,6 +213,18 @@ export function WebsiteAnalyticsSection({
                       onClick={() => void onRotateOcp(env.id)}
                     >
                       {busy === env.id ? "Working…" : isEnabled ? "Rotate key" : "Generate ingest key"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      disabled={busy === `hs:${env.id}`}
+                      onClick={() => void onRotateHandshake(env.id)}
+                    >
+                      {busy === `hs:${env.id}`
+                        ? "Working…"
+                        : env.handshakeConfigured
+                          ? "Rotate handshake secret"
+                          : "Generate handshake secret"}
                     </button>
                     {isEnabled && (
                       <button
@@ -169,6 +236,14 @@ export function WebsiteAnalyticsSection({
                         Disable ingest
                       </button>
                     )}
+                    <button
+                      type="button"
+                      className="btn btn--danger-ghost btn--sm"
+                      disabled={busy === `purge:${env.id}`}
+                      onClick={() => void onClearData(env)}
+                    >
+                      {busy === `purge:${env.id}` ? "Clearing…" : "Clear data"}
+                    </button>
                   </div>
                 </div>
               );

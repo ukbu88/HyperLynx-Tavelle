@@ -57,6 +57,11 @@ export const ocpEnvironments = sqliteTable(
     siteKey: text("site_key").notNull(),
     /** Write-only public telemetry ingestion key (ocp_pub_*). Zero read/admin access. */
     ingestKey: text("ingest_key"),
+    /** Encrypted per-environment server-to-server handshake secret (ocp_hs_*). */
+    handshakeSecretCiphertext: text("handshake_secret_ciphertext"),
+    handshakeSecretPrefix: text("handshake_secret_prefix"),
+    /** When true on production environments, drop events from mismatched or localhost origins. */
+    strictOrigin: integer("strict_origin", { mode: "boolean" }).notNull().default(true),
     connectionId: text("connection_id").references(() => websiteConnections.id, {
       onDelete: "set null",
     }),
@@ -124,6 +129,9 @@ export const ocpSessions = sqliteTable(
     maxScrollPct: integer("max_scroll_pct").notNull().default(0),
     lastSectionId: text("last_section_id"),
     intentCount: integer("intent_count").notNull().default(0),
+    activeTimeMs: integer("active_time_ms").notNull().default(0),
+    appVersion: text("app_version"),
+    experimentsJson: text("experiments_json"),
     converted: integer("converted", { mode: "boolean" }).notNull().default(false),
     startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
     lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
@@ -398,6 +406,82 @@ export const ocpDailyAiAgentMetrics = sqliteTable(
       table.orgId,
       table.businessId,
       table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily rollups of structured custom events and media progress milestones.
+ * Distinct event names per (environment, day) are capped at ingest to guard D1 cardinality.
+ */
+export const ocpDailyCustomEvents = sqliteTable(
+  "ocp_daily_custom_events",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(), // YYYY-MM-DD
+    eventName: text("event_name").notNull(),
+    category: text("category").notNull().default("general"),
+    path: text("path").notNull(),
+    deviceCategory: text("device_category").notNull().default("unknown"),
+    count: integer("count").notNull().default(0),
+    valueSum: integer("value_sum").notNull().default(0),
+    propsSampleJson: text("props_sample_json"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_custom_events_uidx").on(
+      table.environmentId,
+      table.day,
+      table.eventName,
+      table.path,
+      table.deviceCategory,
+    ),
+    index("ocp_daily_custom_events_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Deployment / release timeline markers recorded from authenticated OCP handshakes.
+ */
+export const ocpDeployments = sqliteTable(
+  "ocp_deployments",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    appVersion: text("app_version").notNull(),
+    sdkVersion: text("sdk_version").notNull(),
+    gitSha: text("git_sha"),
+    manifestHash: text("manifest_hash"),
+    source: text("source").notNull().default("handshake"),
+    deployedAt: integer("deployed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_deployments_biz_env_idx").on(
+      table.orgId,
+      table.businessId,
+      table.environmentId,
+      table.deployedAt,
     ),
   ],
 );

@@ -26,9 +26,16 @@ import {
   getContentPerformance,
   getHeatmapReport,
   getObservabilityOverview,
+  getStructuredEventsAndReleases,
   getVisitorJourneys,
   getWebsiteHealth,
 } from "../src/ocp/observability/service.js";
+import {
+  processOcpHandshake,
+  purgeEnvironmentData,
+  rotateEnvironmentHandshakeSecret,
+} from "../src/ocp/registry/service.js";
+import { signConnectorPayload } from "../src/modules/publishing/crypto.js";
 import { INTELLIGENCE_TOOLS, isToolAuthorised } from "../src/modules/intelligence/tools.js";
 import { createMigratedTestDb } from "./sqlite-d1.js";
 
@@ -529,6 +536,226 @@ describe("OCP observability, attribution, revenue gating & PII-free Intelligence
       expect(aiTool).toBeDefined();
       expect(isToolAuthorised(aiTool, { enabledModules: ["crm"], role: "member" })).toBe(true);
       expect(isToolAuthorised(aiTool, { enabledModules: [], role: "owner" })).toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("ignores orphan web_vital and session_end events when no session exists", async () => {
+    const { sqlite, d1 } = createMigratedTestDb();
+    try {
+      const tenant = await seedTenant(d1, "orphan", "or1");
+      const nowIso = new Date().toISOString();
+
+      const res = await ingestOcpEventBatch(tenant.db, tenant.envRow, {
+        schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+        siteKey: tenant.envRow.siteKey,
+        environment: "production",
+        sessionId: "sess_orphan_001",
+        deviceCategory: "desktop",
+        viewportBucket: "lg",
+        sentAt: nowIso,
+        events: [
+          { eventId: "evt_orphan_lcp", type: "web_vital", path: "/", metric: "LCP", value: 9500 },
+          { eventId: "evt_orphan_end", type: "session_end", path: "/", maxScrollPct: 0, lastSectionId: null },
+        ],
+      });
+
+      expect(res.accepted).toBe(2);
+      const sessions = await tenant.db
+        .select()
+        .from(ocpSessions)
+        .where(eq(ocpSessions.businessId, tenant.bizId))
+        .all();
+      expect(sessions).toHaveLength(0);
+
+      const scope = { orgId: tenant.orgId, businessId: tenant.bizId };
+      const overview = await getObservabilityOverview(tenant.db, scope, { days: 30 });
+      expect(overview.estimated.sessions).toBe(0);
+
+      const health = await getWebsiteHealth(tenant.db, scope, { days: 30 });
+      expect(health.vitals.lcp.samples).toBe(0);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("enforces strict production origin guard, scrubs custom event PII, caps cardinality, records handshake deployments, and purges data", async () => {
+    const { sqlite, d1 } = createMigratedTestDb();
+    try {
+      const tenant = await seedTenant(d1, "gov", "gv1");
+      const env = makeEnv(d1);
+      const scope = { orgId: tenant.orgId, businessId: tenant.bizId };
+
+      // 1. Strict production origin guard drops localhost and mismatched hosts cleanly.
+      const blockedLocal = await ingestOcpEventBatch(
+        tenant.db,
+        tenant.envRow,
+        {
+          schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+          siteKey: tenant.envRow.siteKey,
+          environment: "development",
+          sessionId: "sess_local_block_1",
+          deviceCategory: "desktop",
+          viewportBucket: "lg",
+          events: [{ eventId: "evt_local_pv1", type: "pageview", path: "/" }],
+        },
+        "localhost",
+      );
+      expect(blockedLocal).toEqual({
+        ok: true,
+        accepted: 0,
+        deduplicated: 0,
+        dropped: 1,
+        dropReason: "origin_mismatch",
+      });
+
+      const allowedProd = await ingestOcpEventBatch(
+        tenant.db,
+        tenant.envRow,
+        {
+          schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+          siteKey: tenant.envRow.siteKey,
+          siteVersion: "1.2.0",
+          environment: "production",
+          experiments: { hero: "b" },
+          sessionId: "sess_prod_ok_001",
+          deviceCategory: "desktop",
+          viewportBucket: "lg",
+          events: [
+            { eventId: "evt_prod_pv1", type: "pageview", path: "/" },
+            {
+              eventId: "evt_prod_ce1",
+              type: "custom_event",
+              path: "/",
+              name: "pilot_cta_clicked",
+              category: "conversion",
+              value: 5,
+              props: { note: "contact alice@example.com or ocp_hs_secret123" },
+            },
+            {
+              eventId: "evt_prod_mp1",
+              type: "media_progress",
+              path: "/",
+              mediaId: "nexrail-demo",
+              milestone: 50,
+            },
+            {
+              eventId: "evt_prod_end",
+              type: "session_end",
+              path: "/",
+              maxScrollPct: 80,
+              activeTimeMs: 4200,
+            },
+          ],
+        },
+        new URL(tenant.envRow.origin).hostname,
+      );
+      expect(allowedProd.accepted).toBe(4);
+
+      const sessionRow = await tenant.db
+        .select()
+        .from(ocpSessions)
+        .where(eq(ocpSessions.businessId, tenant.bizId))
+        .get();
+      expect(sessionRow?.activeTimeMs).toBe(4200);
+      expect(sessionRow?.appVersion).toBe("1.2.0");
+      expect(JSON.parse(sessionRow?.experimentsJson ?? "{}")).toEqual({ hero: "b" });
+
+      // 2. Per-environment handshake secret records release markers on version/gitSha change.
+      const rotated = await rotateEnvironmentHandshakeSecret(env, tenant.db, scope, tenant.envRow.id);
+      expect(rotated?.handshakeSecret.startsWith("ocp_hs_")).toBe(true);
+      const hsPayload = {
+        protocolVersion: OCP_EVENT_SCHEMA_VERSION,
+        appId: tenant.envRow.appId,
+        name: tenant.envRow.name,
+        kind: "website" as const,
+        platform: "ocp" as const,
+        environment: "production" as const,
+        origin: tenant.envRow.origin,
+        appVersion: "1.2.1",
+        sdkVersion: "0.2.0",
+        gitSha: "abc1234",
+        capabilities: ["observability.traffic" as const, "observability.events" as const],
+      };
+      const rawBody = JSON.stringify(hsPayload);
+      const ts = new Date().toISOString();
+      const sig = await signConnectorPayload(ts, rawBody, rotated!.handshakeSecret);
+      const headers = new Headers({
+        Authorization: `Bearer ${rotated!.handshakeSecret}`,
+        "x-tavelle-timestamp": ts,
+        "x-tavelle-signature": sig,
+      });
+      const hsRes1 = await processOcpHandshake(env, tenant.db, headers, rawBody, hsPayload);
+      expect(hsRes1.ok).toBe(true);
+      if (hsRes1.ok) expect(hsRes1.response.deploymentRecorded).toBe(true);
+
+      const hsRes2 = await processOcpHandshake(env, tenant.db, headers, rawBody, hsPayload);
+      expect(hsRes2.ok).toBe(true);
+      if (hsRes2.ok) expect(hsRes2.response.deploymentRecorded).toBe(false);
+
+      const report = await getStructuredEventsAndReleases(tenant.db, scope, { days: 30 });
+      const ce = report.customEvents.find((e) => e.eventName === "pilot_cta_clicked");
+      expect(ce?.count).toBe(1);
+      expect(ce?.valueSum).toBe(5);
+      expect(ce?.sampleProps).toEqual({
+        note: "contact [redacted-email] or [redacted-key]",
+      });
+      expect(report.customEvents.find((e) => e.eventName === "media:nexrail-demo:50")?.count).toBe(1);
+      expect(report.deployments).toHaveLength(1);
+      expect(report.deployments[0]?.gitSha).toBe("abc1234");
+
+      // 3. Cardinality cap drops event #101 per (env, day).
+      const envNow = await tenant.db
+        .select()
+        .from(ocpEnvironments)
+        .where(eq(ocpEnvironments.id, tenant.envRow.id))
+        .get();
+      const flood = Array.from({ length: 100 }, (_, i) => ({
+        eventId: `evt_cap_${String(i).padStart(4, "0")}`,
+        type: "custom_event" as const,
+        name: `cap_ev_${i}`,
+        path: "/",
+      }));
+      const flood1 = await ingestOcpEventBatch(
+        tenant.db,
+        envNow!,
+        {
+          schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+          environment: "production",
+          sessionId: "sess_prod_ok_001",
+          deviceCategory: "desktop",
+          viewportBucket: "lg",
+          events: flood.slice(0, 50),
+        },
+        new URL(tenant.envRow.origin).hostname,
+      );
+      const flood2 = await ingestOcpEventBatch(
+        tenant.db,
+        envNow!,
+        {
+          schemaVersion: OCP_EVENT_SCHEMA_VERSION,
+          environment: "production",
+          sessionId: "sess_prod_ok_001",
+          deviceCategory: "desktop",
+          viewportBucket: "lg",
+          events: flood.slice(50, 100),
+        },
+        new URL(tenant.envRow.origin).hostname,
+      );
+      expect((flood1.dropped ?? 0) + (flood2.dropped ?? 0)).toBe(2);
+
+      // 4. Purge clears all telemetry and resets healthStatus to pending.
+      const purged = await purgeEnvironmentData(tenant.db, scope, tenant.envRow.id, { scope: "all" });
+      expect(purged?.environment.healthStatus).toBe("pending");
+      const afterPurge = await getStructuredEventsAndReleases(tenant.db, scope, { days: 30 });
+      expect(afterPurge.customEvents).toHaveLength(0);
+
+      // 5. Intelligence tool registered & permission-gated.
+      const evTool = INTELLIGENCE_TOOLS.find((t) => t.name === "get_website_events_and_releases");
+      expect(evTool).toBeDefined();
+      expect(isToolAuthorised(evTool!, { enabledModules: ["crm"], role: "member" })).toBe(true);
+      expect(isToolAuthorised(evTool!, { enabledModules: [], role: "owner" })).toBe(false);
     } finally {
       sqlite.close();
     }

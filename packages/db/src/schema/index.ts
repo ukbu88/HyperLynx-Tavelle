@@ -76,4 +76,6 @@ export {
   ocpHeatmapBuckets,
   ocpLeadAttributions,
   ocpDailyAiAgentMetrics,
+  ocpDailyCustomEvents,
+  ocpDeployments,
 } from "./ocp.js";

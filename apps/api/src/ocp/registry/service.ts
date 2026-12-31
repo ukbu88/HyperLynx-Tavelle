@@ -1,8 +1,16 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import {
   businesses,
+  ocpDailyAiAgentMetrics,
+  ocpDailyCustomEvents,
+  ocpDailyPageMetrics,
+  ocpDailySectionMetrics,
+  ocpDeployments,
   ocpEnvironments,
+  ocpEventsRaw,
+  ocpHeatmapBuckets,
   ocpPackages,
+  ocpSessions,
   websiteConnections,
   type TavelleDb,
 } from "@tavelle/db";
@@ -15,15 +23,22 @@ import {
   type OcpArchitectureGraph,
   type OcpEnvironment,
   type OcpEnvironmentCreateInput,
+  type OcpEnvironmentUpdateInput,
   type OcpHandshakeInput,
   type OcpHandshakeResponse,
   type OcpPrivacyConfig,
   type OcpRegistrySnapshot,
 } from "@hyperlynx/ocp-contracts";
 import type { Env } from "../../env.js";
+import { sha256Hex } from "../../lib/hash.js";
 import { newId, newToken } from "../../lib/ids.js";
 import { connectorEncryptionKey } from "../../modules/publishing/service.js";
-import { decryptSecret, verifyConnectorSignature, constantTimeEqual } from "../../modules/publishing/crypto.js";
+import {
+  constantTimeEqual,
+  decryptSecret,
+  encryptSecret,
+  verifyConnectorSignature,
+} from "../../modules/publishing/crypto.js";
 
 type Scope = { orgId: string; businessId: string };
 
@@ -40,7 +55,7 @@ const BUILTIN_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-contracts",
     platform: "ocp",
-    version: "0.1.0",
+    version: "0.2.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
       "Versioned HyperLynx OCP protocol contracts: canonical capability registry, app manifests, handshake, and observability event schemas.",
@@ -50,6 +65,7 @@ const BUILTIN_PACKAGES: readonly HyperlynxPackageManifest[] = [
       "observability.heatmaps",
       "observability.health",
       "observability.ai_agents",
+      "observability.events",
       "publishing.repair_cases",
       "publishing.articles",
       "leads.inbound",
@@ -61,16 +77,17 @@ const BUILTIN_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-web",
     platform: "ocp",
-    version: "0.1.0",
+    version: "0.2.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Lightweight, cookieless, framework-agnostic browser observability SDK and Node HMAC handshake client.",
+      "Lightweight, cookieless, framework-agnostic browser observability SDK, attribution sanitizer, Next.js proxy helper, and Node HMAC handshake client.",
     capabilities: [
       "observability.traffic",
       "observability.engagement",
       "observability.heatmaps",
       "observability.health",
       "observability.ai_agents",
+      "observability.events",
     ],
     compatibility: { react: ">=18 (optional)", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "packages/ocp-web/README.md",
@@ -111,6 +128,9 @@ export function serializeEnvironment(
     siteKey: row.siteKey,
     ingestEnabled: Boolean(row.ingestKey),
     ingestKeyPrefix: row.ingestKey ? `${row.ingestKey.slice(0, 14)}…` : null,
+    handshakeConfigured: Boolean(row.handshakeSecretCiphertext),
+    handshakeSecretPrefix: row.handshakeSecretPrefix ?? null,
+    strictOrigin: row.strictOrigin !== false,
     connectionId: row.connectionId ?? null,
     appVersion: row.appVersion,
     sdkVersion: row.sdkVersion,
@@ -232,6 +252,7 @@ export async function createEnvironment(
   const id = newId();
   const siteKey = `ocp_site_${newToken(12)}`;
   const ingestKey = `ocp_pub_${newToken(20)}`;
+  const strictOrigin = input.strictOrigin ?? input.environment === "production";
   await db.insert(ocpEnvironments).values({
     id,
     orgId: scope.orgId,
@@ -244,6 +265,7 @@ export async function createEnvironment(
     origin: input.origin,
     siteKey,
     ingestKey,
+    strictOrigin,
     connectionId: input.connectionId ?? null,
     appVersion: input.appVersion,
     sdkVersion: input.sdkVersion,
@@ -329,9 +351,179 @@ export async function disableEnvironmentIngestKey(
   return serializeEnvironment(updated!);
 }
 
+export async function rotateEnvironmentHandshakeSecret(
+  env: Env,
+  db: TavelleDb,
+  scope: Scope,
+  envId: string,
+): Promise<{ environment: OcpEnvironment; handshakeSecret: string } | null> {
+  const existing = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.id, envId),
+        eq(ocpEnvironments.orgId, scope.orgId),
+        eq(ocpEnvironments.businessId, scope.businessId),
+      ),
+    )
+    .get();
+  if (!existing) return null;
+
+  const handshakeSecret = `ocp_hs_${newToken(24)}`;
+  const ciphertext = await encryptSecret(handshakeSecret, connectorEncryptionKey(env));
+  const prefix = `${handshakeSecret.slice(0, 14)}…`;
+  await db
+    .update(ocpEnvironments)
+    .set({
+      handshakeSecretCiphertext: ciphertext,
+      handshakeSecretPrefix: prefix,
+      updatedAt: new Date(),
+    })
+    .where(eq(ocpEnvironments.id, existing.id));
+
+  const updated = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(eq(ocpEnvironments.id, existing.id))
+    .get();
+  return { environment: serializeEnvironment(updated!), handshakeSecret };
+}
+
+export async function disableEnvironmentHandshakeSecret(
+  db: TavelleDb,
+  scope: Scope,
+  envId: string,
+): Promise<OcpEnvironment | null> {
+  const existing = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.id, envId),
+        eq(ocpEnvironments.orgId, scope.orgId),
+        eq(ocpEnvironments.businessId, scope.businessId),
+      ),
+    )
+    .get();
+  if (!existing) return null;
+
+  await db
+    .update(ocpEnvironments)
+    .set({
+      handshakeSecretCiphertext: null,
+      handshakeSecretPrefix: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(ocpEnvironments.id, existing.id));
+
+  const updated = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(eq(ocpEnvironments.id, existing.id))
+    .get();
+  return serializeEnvironment(updated!);
+}
+
+export async function updateEnvironmentSettings(
+  db: TavelleDb,
+  scope: Scope,
+  envId: string,
+  patch: OcpEnvironmentUpdateInput,
+): Promise<OcpEnvironment | null> {
+  const existing = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.id, envId),
+        eq(ocpEnvironments.orgId, scope.orgId),
+        eq(ocpEnvironments.businessId, scope.businessId),
+      ),
+    )
+    .get();
+  if (!existing) return null;
+
+  const currentPrivacy = {
+    ...DEFAULT_PRIVACY,
+    ...parseJson<Partial<OcpPrivacyConfig>>(existing.privacyConfigJson, {}),
+  };
+  const nextRetention = patch.retentionDays ?? existing.retentionDays;
+  const nextPrivacy = { ...currentPrivacy, retentionDays: nextRetention };
+
+  await db
+    .update(ocpEnvironments)
+    .set({
+      ...(patch.origin !== undefined ? { origin: patch.origin } : {}),
+      ...(patch.strictOrigin !== undefined ? { strictOrigin: patch.strictOrigin } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      retentionDays: nextRetention,
+      privacyConfigJson: JSON.stringify(nextPrivacy),
+      updatedAt: new Date(),
+    })
+    .where(eq(ocpEnvironments.id, existing.id));
+
+  const updated = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(eq(ocpEnvironments.id, existing.id))
+    .get();
+  return serializeEnvironment(updated!);
+}
+
+export async function purgeEnvironmentData(
+  db: TavelleDb,
+  scope: Scope,
+  envId: string,
+  opts: { scope: "all" | "raw" },
+): Promise<{ ok: true; environment: OcpEnvironment; deletedScope: "all" | "raw" } | null> {
+  const existing = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(
+      and(
+        eq(ocpEnvironments.id, envId),
+        eq(ocpEnvironments.orgId, scope.orgId),
+        eq(ocpEnvironments.businessId, scope.businessId),
+      ),
+    )
+    .get();
+  if (!existing) return null;
+
+  await db.delete(ocpEventsRaw).where(eq(ocpEventsRaw.environmentId, existing.id));
+
+  if (opts.scope === "all") {
+    await Promise.all([
+      db.delete(ocpSessions).where(eq(ocpSessions.environmentId, existing.id)),
+      db.delete(ocpDailyPageMetrics).where(eq(ocpDailyPageMetrics.environmentId, existing.id)),
+      db.delete(ocpDailySectionMetrics).where(eq(ocpDailySectionMetrics.environmentId, existing.id)),
+      db.delete(ocpHeatmapBuckets).where(eq(ocpHeatmapBuckets.environmentId, existing.id)),
+      db.delete(ocpDailyAiAgentMetrics).where(eq(ocpDailyAiAgentMetrics.environmentId, existing.id)),
+      db.delete(ocpDailyCustomEvents).where(eq(ocpDailyCustomEvents.environmentId, existing.id)),
+    ]);
+    await db
+      .update(ocpEnvironments)
+      .set({
+        lastEventAt: null,
+        healthStatus: "pending",
+        lastError: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(ocpEnvironments.id, existing.id));
+  }
+
+  const updated = await db
+    .select()
+    .from(ocpEnvironments)
+    .where(eq(ocpEnvironments.id, existing.id))
+    .get();
+  return { ok: true, environment: serializeEnvironment(updated!), deletedScope: opts.scope };
+}
+
 /**
  * Authenticates an inbound control-plane handshake using Bearer token + HMAC-SHA256
- * against the active website_connections secret (never using a public ingest key).
+ * against either a per-environment `ocp_hs_*` secret OR an active `website_connections`
+ * secret (never using a public ingest key). Also records release markers in `ocp_deployments`.
  */
 export async function processOcpHandshake(
   env: Env,
@@ -353,48 +545,92 @@ export async function processOcpHandshake(
     return { ok: false, status: 401, error: "Missing handshake authentication headers." };
   }
 
-  const activeConns = await db
-    .select()
-    .from(websiteConnections)
-    .where(eq(websiteConnections.status, "active"))
-    .all();
-
   const keyMaterial = connectorEncryptionKey(env);
-  let matchedConn: (typeof websiteConnections.$inferSelect) | null = null;
-  for (const conn of activeConns) {
-    let secret = "";
-    try {
-      secret = await decryptSecret(conn.credentialCiphertext, keyMaterial);
-    } catch {
-      continue;
+  let matchedScope: {
+    orgId: string;
+    businessId: string;
+    connectionId: string | null;
+    envRow?: typeof ocpEnvironments.$inferSelect;
+  } | null = null;
+
+  // 1. Try per-environment OCP handshake secret (`ocp_hs_*`).
+  if (bearerToken.startsWith("ocp_hs_")) {
+    const candidateEnvs = await db
+      .select()
+      .from(ocpEnvironments)
+      .where(eq(ocpEnvironments.status, "active"))
+      .all();
+    for (const candidate of candidateEnvs) {
+      if (!candidate.handshakeSecretCiphertext) continue;
+      let secret = "";
+      try {
+        secret = await decryptSecret(candidate.handshakeSecretCiphertext, keyMaterial);
+      } catch {
+        continue;
+      }
+      if (!constantTimeEqual(bearerToken, secret)) continue;
+      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret);
+      if (!sigOk) {
+        return { ok: false, status: 401, error: "Invalid handshake signature or stale timestamp." };
+      }
+      matchedScope = {
+        orgId: candidate.orgId,
+        businessId: candidate.businessId,
+        connectionId: candidate.connectionId ?? null,
+        envRow: candidate,
+      };
+      break;
     }
-    if (!constantTimeEqual(bearerToken, secret)) continue;
-    const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret);
-    if (!sigOk) {
-      return { ok: false, status: 401, error: "Invalid handshake signature or stale timestamp." };
-    }
-    matchedConn = conn;
-    break;
   }
 
-  if (!matchedConn) {
+  // 2. Fallback to existing website_connections HMAC secret (backwards compatible with Husky Tech).
+  if (!matchedScope) {
+    const activeConns = await db
+      .select()
+      .from(websiteConnections)
+      .where(eq(websiteConnections.status, "active"))
+      .all();
+    for (const conn of activeConns) {
+      let secret = "";
+      try {
+        secret = await decryptSecret(conn.credentialCiphertext, keyMaterial);
+      } catch {
+        continue;
+      }
+      if (!constantTimeEqual(bearerToken, secret)) continue;
+      const sigOk = await verifyConnectorSignature(timestamp, rawBody, signature, secret);
+      if (!sigOk) {
+        return { ok: false, status: 401, error: "Invalid handshake signature or stale timestamp." };
+      }
+      matchedScope = {
+        orgId: conn.orgId,
+        businessId: conn.businessId,
+        connectionId: conn.id,
+      };
+      break;
+    }
+  }
+
+  if (!matchedScope) {
     return { ok: false, status: 401, error: "Unrecognised or revoked connector credential." };
   }
 
   const now = new Date();
   const privacy = { ...DEFAULT_PRIVACY, ...(payload.privacy ?? payload.manifest?.privacy ?? {}) };
-  const existing = await db
-    .select()
-    .from(ocpEnvironments)
-    .where(
-      and(
-        eq(ocpEnvironments.orgId, matchedConn.orgId),
-        eq(ocpEnvironments.businessId, matchedConn.businessId),
-        eq(ocpEnvironments.appId, payload.appId),
-        eq(ocpEnvironments.environment, payload.environment),
-      ),
-    )
-    .get();
+  const existing =
+    matchedScope.envRow ??
+    (await db
+      .select()
+      .from(ocpEnvironments)
+      .where(
+        and(
+          eq(ocpEnvironments.orgId, matchedScope.orgId),
+          eq(ocpEnvironments.businessId, matchedScope.businessId),
+          eq(ocpEnvironments.appId, payload.appId),
+          eq(ocpEnvironments.environment, payload.environment),
+        ),
+      )
+      .get());
 
   let envId: string;
   let siteKey: string;
@@ -411,7 +647,7 @@ export async function processOcpHandshake(
         kind: payload.kind,
         platform: payload.platform,
         origin: payload.origin,
-        connectionId: matchedConn.id,
+        connectionId: matchedScope.connectionId ?? existing.connectionId,
         appVersion: payload.appVersion,
         sdkVersion: payload.sdkVersion,
         protocolVersion: payload.protocolVersion,
@@ -432,8 +668,8 @@ export async function processOcpHandshake(
     ingestEnabled = true;
     await db.insert(ocpEnvironments).values({
       id: envId,
-      orgId: matchedConn.orgId,
-      businessId: matchedConn.businessId,
+      orgId: matchedScope.orgId,
+      businessId: matchedScope.businessId,
       appId: payload.appId,
       name: payload.name,
       kind: payload.kind,
@@ -442,7 +678,8 @@ export async function processOcpHandshake(
       origin: payload.origin,
       siteKey,
       ingestKey,
-      connectionId: matchedConn.id,
+      strictOrigin: payload.environment === "production",
+      connectionId: matchedScope.connectionId,
       appVersion: payload.appVersion,
       sdkVersion: payload.sdkVersion,
       protocolVersion: payload.protocolVersion,
@@ -459,6 +696,36 @@ export async function processOcpHandshake(
     });
   }
 
+  // Record a release/deploy timeline marker when version, gitSha, or manifest changes.
+  const manifestHash = await sha256Hex(JSON.stringify(payload.manifest ?? payload));
+  const latestDeploy = await db
+    .select()
+    .from(ocpDeployments)
+    .where(eq(ocpDeployments.environmentId, envId))
+    .orderBy(desc(ocpDeployments.deployedAt))
+    .limit(1)
+    .get();
+  const gitSha = payload.gitSha?.trim() || null;
+  const deploymentRecorded =
+    !latestDeploy ||
+    latestDeploy.appVersion !== payload.appVersion ||
+    (latestDeploy.gitSha ?? null) !== gitSha ||
+    (latestDeploy.manifestHash ?? null) !== manifestHash;
+  if (deploymentRecorded) {
+    await db.insert(ocpDeployments).values({
+      id: newId(),
+      orgId: matchedScope.orgId,
+      businessId: matchedScope.businessId,
+      environmentId: envId,
+      appVersion: payload.appVersion,
+      sdkVersion: payload.sdkVersion,
+      gitSha,
+      manifestHash,
+      source: "handshake",
+      deployedAt: now,
+    });
+  }
+
   return {
     ok: true,
     response: {
@@ -468,6 +735,7 @@ export async function processOcpHandshake(
       protocolVersion: OCP_PROTOCOL_VERSION,
       acknowledgedCapabilities: payload.capabilities,
       ingestEnabled,
+      deploymentRecorded,
       serverTime: now.toISOString(),
     },
   };

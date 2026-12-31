@@ -64,9 +64,47 @@ export function sanitizeErrorMessage(raw: string | undefined | null): string {
     .replace(/https?:\/\/[^\s?#]+(\?[^\s#]*)?(#[^\s]*)?/gi, (match) => match.split(/[?#]/)[0] ?? match)
     .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, "[redacted-email]")
     .replace(/\+?\d[\d\s-]{6,}\d/g, "[redacted-number]")
-    .replace(/\b(ocp_pub_|tvl_an_|sk_|re_|AQ\.)[A-Za-z0-9._-]+/g, "[redacted-key]")
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted-key]")
+    .replace(/\b(ocp_pub_|ocp_hs_|tvl_conn_|tvl_an_|sk_|re_|AQ\.)[A-Za-z0-9._-]+/g, "[redacted-key]")
     .trim()
     .slice(0, 240);
+}
+
+function isLocalhostHost(host: string): boolean {
+  const lower = host.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local")
+  );
+}
+
+/**
+ * Guards production OCP environments from accidental localhost / mismatched-origin traffic.
+ * Fails cleanly (caller drops events with HTTP 202) so production D1 stays unpolluted.
+ */
+export function isOriginAllowedForEnvironment(
+  envRow: { environment: string; origin: string; strictOrigin?: boolean | number | null },
+  originHost: string | null | undefined,
+  opts: { allEventsAreAiAgents?: boolean; batchEnvironment?: string } = {},
+): boolean {
+  const strict = envRow.strictOrigin !== false && envRow.strictOrigin !== 0;
+  if (envRow.environment !== "production" || !strict) return true;
+  if (opts.allEventsAreAiAgents && !originHost) return true;
+  if (!originHost) return opts.batchEnvironment !== "development";
+
+  const normalizedOrigin = stripWww(originHost);
+  if (isLocalhostHost(normalizedOrigin)) return false;
+
+  try {
+    const allowedHost = stripWww(new URL(envRow.origin).hostname);
+    return normalizedOrigin === allowedHost;
+  } catch {
+    return false;
+  }
 }
 
 /**

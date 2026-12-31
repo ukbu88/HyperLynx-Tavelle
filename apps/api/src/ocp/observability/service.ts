@@ -3,8 +3,10 @@ import {
   clientNotes,
   contentItems,
   ocpDailyAiAgentMetrics,
+  ocpDailyCustomEvents,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
+  ocpDeployments,
   ocpEnvironments,
   ocpEventsRaw,
   ocpHeatmapBuckets,
@@ -1359,5 +1361,131 @@ export async function getAiAgentsReport(
     dailySeries: [...dayMap.values()].sort((a, b) => a.day.localeCompare(b.day)),
     honestyNote:
       "AI agent hits are tracked separately from human pageviews and sessions. User-Agent matches are self-declared and can be spoofed; Signature-Agent indicates a Web Bot Auth header was present. AI-referred human sessions are visits where a person clicked a link from an AI assistant.",
+  };
+}
+
+export async function getStructuredEventsAndReleases(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  const sinceDay = startDayIso(filters.days);
+  const [envRows, eventRows, deployRows] = await Promise.all([
+    db
+      .select()
+      .from(ocpEnvironments)
+      .where(and(eq(ocpEnvironments.orgId, scope.orgId), eq(ocpEnvironments.businessId, scope.businessId)))
+      .all(),
+    db
+      .select()
+      .from(ocpDailyCustomEvents)
+      .where(
+        and(
+          eq(ocpDailyCustomEvents.orgId, scope.orgId),
+          eq(ocpDailyCustomEvents.businessId, scope.businessId),
+          gte(ocpDailyCustomEvents.day, sinceDay),
+        ),
+      )
+      .all(),
+    db
+      .select()
+      .from(ocpDeployments)
+      .where(and(eq(ocpDeployments.orgId, scope.orgId), eq(ocpDeployments.businessId, scope.businessId)))
+      .orderBy(desc(ocpDeployments.deployedAt))
+      .limit(30)
+      .all(),
+  ]);
+
+  const envMap = new Map(envRows.map((e) => [e.id, e]));
+  const filteredEvents = eventRows.filter((r) => {
+    if (filters.environmentId && r.environmentId !== filters.environmentId) return false;
+    if (filters.device && filters.device !== "all" && r.deviceCategory !== filters.device) return false;
+    if (filters.path && r.path !== sanitizeEventPath(filters.path)) return false;
+    return true;
+  });
+
+  const eventMap = new Map<
+    string,
+    {
+      eventName: string;
+      category: string;
+      count: number;
+      valueSum: number;
+      paths: Map<string, number>;
+      sampleProps: Record<string, unknown> | null;
+    }
+  >();
+
+  for (const r of filteredEvents) {
+    let agg = eventMap.get(r.eventName);
+    if (!agg) {
+      let sample: Record<string, unknown> | null = null;
+      if (r.propsSampleJson) {
+        try {
+          const parsed = JSON.parse(r.propsSampleJson);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            sample = parsed as Record<string, unknown>;
+          }
+        } catch {
+          sample = null;
+        }
+      }
+      agg = {
+        eventName: r.eventName,
+        category: r.category,
+        count: 0,
+        valueSum: 0,
+        paths: new Map(),
+        sampleProps: sample,
+      };
+      eventMap.set(r.eventName, agg);
+    }
+    agg.count += r.count;
+    agg.valueSum += r.valueSum;
+    agg.paths.set(r.path, (agg.paths.get(r.path) ?? 0) + r.count);
+  }
+
+  const filteredDeploys = deployRows.filter((d) =>
+    filters.environmentId ? d.environmentId === filters.environmentId : true,
+  );
+
+  return {
+    rangeDays: filters.days,
+    customEvents: [...eventMap.values()]
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 60)
+      .map((e) => ({
+        eventName: e.eventName,
+        category: e.category,
+        count: e.count,
+        valueSum: e.valueSum,
+        topPaths: [...e.paths.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([path, count]) => ({ path, count })),
+        sampleProps: e.sampleProps,
+      })),
+    deployments: filteredDeploys.map((d) => ({
+      id: d.id,
+      environmentId: d.environmentId,
+      environmentName: envMap.get(d.environmentId)?.name ?? d.environmentId,
+      appVersion: d.appVersion,
+      sdkVersion: d.sdkVersion,
+      gitSha: d.gitSha ?? null,
+      source: d.source,
+      deployedAt: d.deployedAt.toISOString(),
+    })),
+    governance: envRows.map((e) => ({
+      id: e.id,
+      name: e.name,
+      environment: e.environment,
+      origin: e.origin,
+      strictOrigin: e.strictOrigin !== false,
+      retentionDays: e.retentionDays,
+      handshakeConfigured: Boolean(e.handshakeSecretCiphertext),
+      lastHandshakeAt: e.lastHandshakeAt ? e.lastHandshakeAt.toISOString() : null,
+      lastEventAt: e.lastEventAt ? e.lastEventAt.toISOString() : null,
+      healthStatus: e.healthStatus,
+    })),
   };
 }

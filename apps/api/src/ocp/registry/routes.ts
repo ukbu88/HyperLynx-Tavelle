@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import {
   OcpEnvironmentCreateInputSchema,
+  OcpEnvironmentUpdateInputSchema,
   OcpHandshakeInputSchema,
 } from "@hyperlynx/ocp-contracts";
+import { z } from "zod";
 import type { AppVariables, Env } from "../../env.js";
 import { getDb } from "../../lib/db.js";
 import { guardBusiness } from "../../middleware/guards.js";
@@ -14,10 +16,14 @@ import {
   buildArchitectureGraph,
   buildRegistrySnapshot,
   createEnvironment,
+  disableEnvironmentHandshakeSecret,
   disableEnvironmentIngestKey,
   listBusinessEnvironments,
   processOcpHandshake,
+  purgeEnvironmentData,
+  rotateEnvironmentHandshakeSecret,
   rotateEnvironmentIngestKey,
+  updateEnvironmentSettings,
 } from "./service.js";
 
 export const ocpRegistryRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -114,4 +120,68 @@ ocpRegistryRoutes.delete("/ocp/v1/environments/:id/ingest-key", async (c) => {
   const environment = await disableEnvironmentIngestKey(getDb(c.env), g.tenant, c.req.param("id"));
   if (!environment) return c.json({ error: "not_found" }, 404);
   return c.json({ environment });
+});
+
+ocpRegistryRoutes.patch("/ocp/v1/environments/:id", async (c) => {
+  const g = guardBusiness(c, { permission: "org:manage" });
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = OcpEnvironmentUpdateInputSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json(
+      { error: "invalid_body", message: parsed.error.issues[0]?.message ?? "Check environment fields." },
+      400,
+    );
+  }
+  const environment = await updateEnvironmentSettings(
+    getDb(c.env),
+    g.tenant,
+    c.req.param("id"),
+    parsed.data,
+  );
+  if (!environment) return c.json({ error: "not_found" }, 404);
+  return c.json({ environment });
+});
+
+ocpRegistryRoutes.post("/ocp/v1/environments/:id/handshake-secret/rotate", async (c) => {
+  const g = guardBusiness(c, { permission: "org:manage" });
+  if ("status" in g) return c.json(g.body, g.status);
+  const result = await rotateEnvironmentHandshakeSecret(
+    c.env,
+    getDb(c.env),
+    g.tenant,
+    c.req.param("id"),
+  );
+  if (!result) return c.json({ error: "not_found" }, 404);
+  return c.json(result);
+});
+
+ocpRegistryRoutes.delete("/ocp/v1/environments/:id/handshake-secret", async (c) => {
+  const g = guardBusiness(c, { permission: "org:manage" });
+  if ("status" in g) return c.json(g.body, g.status);
+  const environment = await disableEnvironmentHandshakeSecret(
+    getDb(c.env),
+    g.tenant,
+    c.req.param("id"),
+  );
+  if (!environment) return c.json({ error: "not_found" }, 404);
+  return c.json({ environment });
+});
+
+const PurgeBodySchema = z.object({
+  confirm: z.literal(true),
+  scope: z.enum(["all", "raw"]).default("all"),
+});
+
+ocpRegistryRoutes.delete("/ocp/v1/environments/:id/data", async (c) => {
+  const g = guardBusiness(c, { permission: "org:manage" });
+  if ("status" in g) return c.json(g.body, g.status);
+  const parsed = PurgeBodySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ error: "invalid_body", message: "Pass { confirm: true, scope?: 'all' | 'raw' }." }, 400);
+  }
+  const result = await purgeEnvironmentData(getDb(c.env), g.tenant, c.req.param("id"), {
+    scope: parsed.data.scope,
+  });
+  if (!result) return c.json({ error: "not_found" }, 404);
+  return c.json(result);
 });

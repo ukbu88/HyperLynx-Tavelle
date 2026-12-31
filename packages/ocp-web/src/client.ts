@@ -21,28 +21,94 @@ import {
   type OcpClient,
   type OcpClientConfig,
   type OcpEventItem,
+  type OcpEventPropValue,
+  type OcpIntentKind,
 } from "./types.js";
 
-function classifyIntentHref(
-  href: string | null | undefined,
-): "call_click" | "whatsapp_click" | "booking_click" | null {
+const VALID_INTENTS = new Set<string>([
+  "call_click",
+  "whatsapp_click",
+  "booking_click",
+  "contact_visit",
+  "form_start",
+  "email_click",
+  "cta_click",
+  "demo_view",
+  "outbound_click",
+  "form_error",
+]);
+
+function normalizeHost(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function classifyIntentHref(href: string | null | undefined): OcpIntentKind | null {
   if (!href) return null;
-  const trimmed = href.trim().toLowerCase();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("tel:")) return "call_click";
-  if (trimmed.includes("wa.me/") || trimmed.includes("api.whatsapp.com/")) {
+  const trimmed = href.trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower) return null;
+  if (lower.startsWith("tel:")) return "call_click";
+  if (lower.startsWith("mailto:")) return "email_click";
+  if (lower.includes("wa.me/") || lower.includes("api.whatsapp.com/")) {
     return "whatsapp_click";
   }
-  if (trimmed === "/book" || trimmed.startsWith("/book?") || trimmed.startsWith("/book#")) {
+  if (lower === "/book" || lower.startsWith("/book?") || lower.startsWith("/book#")) {
     return "booking_click";
   }
+  if (lower === "/contact" || lower.startsWith("/contact?") || lower.startsWith("/contact#")) {
+    return "contact_visit";
+  }
   try {
-    const u = new URL(href.trim(), "https://ocp.invalid");
+    const u = new URL(trimmed, "https://ocp.invalid");
     if (u.pathname === "/book") return "booking_click";
+    if (u.pathname === "/contact") return "contact_visit";
+    if (
+      typeof window !== "undefined" &&
+      (u.protocol === "https:" || u.protocol === "http:") &&
+      u.hostname !== "ocp.invalid" &&
+      normalizeHost(u.hostname) !== normalizeHost(window.location.hostname)
+    ) {
+      return "outbound_click";
+    }
   } catch {
     return null;
   }
   return null;
+}
+
+function sanitizeEventName(raw: string): string | null {
+  const clean = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .replace(/^[_.-]+|[_.-]+$/g, "")
+    .slice(0, 64);
+  if (clean.length < 2 || !/^[a-z0-9]/.test(clean)) return null;
+  return clean;
+}
+
+function sanitizeEventProps(
+  props: Record<string, OcpEventPropValue> | undefined,
+): Record<string, OcpEventPropValue> | undefined {
+  if (!props) return undefined;
+  const out: Record<string, OcpEventPropValue> = {};
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(props)) {
+    if (count >= 12) break;
+    const key = rawKey.trim().replace(/[^a-zA-Z0-9_.-]/g, "").slice(0, 40);
+    if (!key) continue;
+    if (typeof rawVal === "string") {
+      out[key] = sanitizeErrorText(rawVal).slice(0, 80);
+      count += 1;
+    } else if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+      out[key] = rawVal;
+      count += 1;
+    } else if (typeof rawVal === "boolean") {
+      out[key] = rawVal;
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
 }
 
 function vitalRating(
@@ -99,9 +165,13 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
 
   let session: StoredSessionState | null = null;
   let started = false;
+  let isAutomatedBrowser = false;
+  let pageviewTracked = false;
+  let lastLabelControlClick: { control: Element; at: number } | null = null;
   let currentPath = "/";
   let maxScrollPct = 0;
   let lastSectionId: string | null = null;
+  let sessionActiveMs = 0;
   const seenMilestones = new Set<number>();
 
   // Active-time section engagement state
@@ -154,6 +224,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
         deviceCategory,
         browserFamily,
         viewportBucket,
+        ...(config.experiments && Object.keys(config.experiments).length > 0
+          ? { experiments: config.experiments }
+          : {}),
         sentAt: new Date().toISOString(),
         events,
       };
@@ -332,6 +405,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   }
 
   function flushVitals(path: string) {
+    if (isAutomatedBrowser) return;
     if (!collectHealth || !enabled() || isExcludedPath(path, excludePaths)) return;
     if (!ttfbSent && typeof performance !== "undefined" && typeof performance.getEntriesByType === "function") {
       try {
@@ -479,6 +553,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
 
     const browserAgent = detectBrowserAiAgent();
     if (browserAgent) {
+      isAutomatedBrowser = true;
       emit({
         eventId: makeId("aevt"),
         occurredAt: new Date().toISOString(),
@@ -498,6 +573,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       return;
     }
 
+    pageviewTracked = true;
     emit({
       eventId: makeId("evt"),
       occurredAt: new Date().toISOString(),
@@ -524,7 +600,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   }
 
   function trackIntent(
-    intent: "call_click" | "whatsapp_click" | "booking_click" | "contact_visit" | "form_start",
+    intent: OcpIntentKind,
     opts?: { path?: string; label?: string | null; sectionId?: string | null },
   ) {
     const cleanPath = sanitizePath(opts?.path ?? currentPath);
@@ -535,7 +611,47 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       path: cleanPath,
       pageVersion: config.siteVersion,
       intent,
-      label: opts?.label?.slice(0, 120) ?? null,
+      label: opts?.label ? sanitizeErrorText(opts.label).slice(0, 120) : null,
+      sectionId: opts?.sectionId?.slice(0, 80) ?? null,
+    });
+  }
+
+  function trackEvent(
+    name: string,
+    props?: Record<string, OcpEventPropValue>,
+    opts?: { path?: string; category?: string; sectionId?: string | null; value?: number },
+  ) {
+    const cleanName = sanitizeEventName(name);
+    if (!cleanName) return;
+    emit({
+      eventId: makeId("evt"),
+      occurredAt: new Date().toISOString(),
+      type: "custom_event",
+      path: sanitizePath(opts?.path ?? currentPath),
+      pageVersion: config.siteVersion,
+      name: cleanName,
+      category: opts?.category ? sanitizeErrorText(opts.category).slice(0, 40) : undefined,
+      sectionId: opts?.sectionId?.slice(0, 80) ?? null,
+      value: opts?.value !== undefined && Number.isFinite(opts.value) ? opts.value : undefined,
+      props: sanitizeEventProps(props),
+    });
+  }
+
+  function trackMedia(
+    mediaId: string,
+    milestone: "play" | 25 | 50 | 75 | 100,
+    opts?: { path?: string; sectionId?: string | null },
+  ) {
+    const cleanMediaId = mediaId.trim().slice(0, 80);
+    if (!cleanMediaId) return;
+    emit({
+      eventId: makeId("evt"),
+      occurredAt: new Date().toISOString(),
+      type: "media_progress",
+      path: sanitizePath(opts?.path ?? currentPath),
+      pageVersion: config.siteVersion,
+      mediaId: cleanMediaId,
+      milestone,
       sectionId: opts?.sectionId?.slice(0, 80) ?? null,
     });
   }
@@ -547,6 +663,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   ) {
     const clean = sectionId.trim().slice(0, 80);
     if (!clean) return;
+    const clampedMs = Math.max(0, Math.min(3_600_000, Math.round(activeViewMs)));
+    sessionActiveMs = Math.min(86_400_000, sessionActiveMs + clampedMs);
     lastSectionId = clean;
     emit({
       eventId: makeId("evt"),
@@ -555,7 +673,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       path: sanitizePath(opts?.path ?? currentPath),
       pageVersion: config.siteVersion,
       sectionId: clean,
-      activeViewMs: Math.max(0, Math.min(3_600_000, Math.round(activeViewMs))),
+      activeViewMs: clampedMs,
       exitedAfter: opts?.exitedAfter,
     });
   }
@@ -618,18 +736,22 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   }
 
   function emitSessionEnd() {
+    if (isAutomatedBrowser) return;
     if (!enabled() || isExcludedPath(currentPath, excludePaths)) return;
     flushAllSections({ path: currentPath, markLastExit: true });
-    flushVitals(currentPath);
-    emit({
-      eventId: makeId("evt"),
-      occurredAt: new Date().toISOString(),
-      type: "session_end",
-      path: currentPath,
-      pageVersion: config.siteVersion,
-      maxScrollPct,
-      lastSectionId,
-    });
+    if (pageviewTracked) {
+      flushVitals(currentPath);
+      emit({
+        eventId: makeId("evt"),
+        occurredAt: new Date().toISOString(),
+        type: "session_end",
+        path: currentPath,
+        pageVersion: config.siteVersion,
+        maxScrollPct,
+        lastSectionId,
+        activeTimeMs: sessionActiveMs,
+      });
+    }
     transport.flush();
   }
 
@@ -639,6 +761,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     windowFocused = typeof document.hasFocus !== "function" || document.hasFocus();
     lastInteractionAt = Date.now();
     if (clientApi) setActiveOcpClient(clientApi);
+    isAutomatedBrowser = Boolean(detectBrowserAiAgent());
+    if (isAutomatedBrowser) return;
 
     onVisibility = () => {
       if (document.visibilityState === "hidden") {
@@ -673,13 +797,49 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       if (!(target instanceof Element)) return;
       if (target.closest("[data-ocp-ignore]")) return;
 
+      const nowMs = Date.now();
+      if (
+        lastLabelControlClick &&
+        target === lastLabelControlClick.control &&
+        nowMs - lastLabelControlClick.at < 50
+      ) {
+        lastLabelControlClick = null;
+        return;
+      }
+      const labelEl = target.closest("label");
+      if (
+        typeof HTMLLabelElement !== "undefined" &&
+        labelEl instanceof HTMLLabelElement &&
+        labelEl.control &&
+        target !== labelEl.control
+      ) {
+        lastLabelControlClick = { control: labelEl.control, at: nowMs };
+      }
+
       const sectionEl = target.closest("[data-ocp-section]");
       const sectionId = sectionEl?.getAttribute("data-ocp-section") ?? null;
       const anchor = target.closest("a[href]");
       const intentTarget = target.closest("[data-ocp-intent]");
-      const interactiveEl = target.closest("a, button, [role='button'], summary, [data-ocp-track]");
+      const eventTarget = target.closest("[data-ocp-event]");
+      const interactiveEl = target.closest(
+        "a, button, input, select, textarea, label, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], summary, [data-ocp-track]",
+      );
 
-      if (anchor instanceof HTMLAnchorElement) {
+      let emittedIntent = false;
+      if (intentTarget) {
+        const rawIntent = intentTarget.getAttribute("data-ocp-intent")?.trim() ?? "";
+        if (VALID_INTENTS.has(rawIntent)) {
+          emittedIntent = true;
+          trackIntent(rawIntent as OcpIntentKind, {
+            path: window.location.pathname,
+            label:
+              intentTarget.getAttribute("data-ocp-track") ??
+              ((intentTarget.textContent || "").trim().slice(0, 80) || null),
+            sectionId,
+          });
+        }
+      }
+      if (!emittedIntent && anchor instanceof HTMLAnchorElement) {
         const intent = classifyIntentHref(anchor.getAttribute("href"));
         if (intent) {
           trackIntent(intent, {
@@ -688,16 +848,19 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
             sectionId,
           });
         }
-      } else if (intentTarget) {
-        const rawIntent = intentTarget.getAttribute("data-ocp-intent");
-        if (
-          rawIntent === "call_click" ||
-          rawIntent === "whatsapp_click" ||
-          rawIntent === "booking_click" ||
-          rawIntent === "contact_visit" ||
-          rawIntent === "form_start"
-        ) {
-          trackIntent(rawIntent, { sectionId });
+      }
+      if (eventTarget) {
+        const rawEvent = eventTarget.getAttribute("data-ocp-event");
+        if (rawEvent) {
+          trackEvent(
+            rawEvent,
+            undefined,
+            {
+              path: window.location.pathname,
+              category: eventTarget.getAttribute("data-ocp-category") ?? undefined,
+              sectionId,
+            },
+          );
         }
       }
 
@@ -717,12 +880,16 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
         const semanticTarget =
           target.closest("[data-ocp-track]")?.getAttribute("data-ocp-track") ??
           (interactiveEl instanceof HTMLElement ? interactiveEl.tagName.toLowerCase() : "non-interactive");
+        const isFormField =
+          (typeof HTMLInputElement !== "undefined" && interactiveEl instanceof HTMLInputElement) ||
+          (typeof HTMLTextAreaElement !== "undefined" && interactiveEl instanceof HTMLTextAreaElement) ||
+          (typeof HTMLSelectElement !== "undefined" && interactiveEl instanceof HTMLSelectElement);
         trackClick({
           path: window.location.pathname,
           sectionId,
           semanticTarget,
           label:
-            interactiveEl && !(interactiveEl instanceof HTMLInputElement)
+            interactiveEl && !isFormField
               ? (interactiveEl.textContent || "").trim().slice(0, 80) || null
               : null,
           gridX,
@@ -825,6 +992,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       conversionPath: sanitizePath(conversionPath ?? currentPath),
       referrerHost: s.referrerHost,
       utm: s.utm,
+      ...(config.experiments && Object.keys(config.experiments).length > 0
+        ? { experiments: config.experiments }
+        : {}),
       touchedContentSlugs: s.touchedContentSlugs,
     };
   }
@@ -854,6 +1024,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     flush: () => transport.flush(),
     trackPageview,
     trackIntent,
+    trackEvent,
+    trackMedia,
     trackSectionEngagement,
     trackClick,
     trackWebVital,

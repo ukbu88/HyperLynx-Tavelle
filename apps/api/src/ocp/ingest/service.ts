@@ -1,6 +1,7 @@
 import { and, eq, lt, sql } from "drizzle-orm";
 import {
   ocpDailyAiAgentMetrics,
+  ocpDailyCustomEvents,
   ocpDailyPageMetrics,
   ocpDailySectionMetrics,
   ocpEnvironments,
@@ -11,7 +12,14 @@ import {
 } from "@tavelle/db";
 import type { OcpEventBatchInput, OcpEventItem } from "@hyperlynx/ocp-contracts";
 import { newId } from "../../lib/ids.js";
-import { classifyAcquisition, sanitizeErrorMessage, sanitizeEventPath } from "./classify.js";
+import {
+  classifyAcquisition,
+  isOriginAllowedForEnvironment,
+  sanitizeErrorMessage,
+  sanitizeEventPath,
+} from "./classify.js";
+
+const MAX_DISTINCT_CUSTOM_EVENTS_PER_DAY = 100;
 
 function dayKey(date: Date): string {
   return date.toISOString().slice(0, 10);
@@ -34,13 +42,16 @@ export type IngestBatchResult = {
   ok: true;
   accepted: number;
   deduplicated: number;
+  dropped?: number;
+  dropReason?: string;
 };
 
 /**
  * Ingests a validated OCP event batch idempotently:
- * 1. Deduplicates each event against `ocp_events_raw(environment_id, event_id)`.
- * 2. Incrementally updates pseudonymous `ocp_sessions`, daily page/section rollups,
- *    and monthly aggregated heatmap grid buckets.
+ * 1. Guards production environments against localhost / mismatched origins.
+ * 2. Deduplicates each event against `ocp_events_raw(environment_id, event_id)`.
+ * 3. Scrubs PII and incrementally updates pseudonymous `ocp_sessions`, daily page/section/
+ *    custom-event rollups, and monthly aggregated heatmap grid buckets.
  */
 export async function ingestOcpEventBatch(
   db: TavelleDb,
@@ -48,9 +59,27 @@ export async function ingestOcpEventBatch(
   batch: OcpEventBatchInput,
   originHost?: string | null,
 ): Promise<IngestBatchResult> {
+  const allEventsAreAiAgents =
+    batch.events.length > 0 && batch.events.every((e) => e.type === "ai_agent_hit");
+  if (
+    !isOriginAllowedForEnvironment(envRow, originHost, {
+      allEventsAreAiAgents,
+      batchEnvironment: batch.environment,
+    })
+  ) {
+    return {
+      ok: true,
+      accepted: 0,
+      deduplicated: 0,
+      dropped: batch.events.length,
+      dropReason: "origin_mismatch",
+    };
+  }
+
   const now = new Date();
   let accepted = 0;
   let deduplicated = 0;
+  let dropped = 0;
 
   // Load or initialize session lazily only when a human/non-agent event is processed.
   let sessionRow: typeof ocpSessions.$inferSelect | undefined;
@@ -107,6 +136,10 @@ export async function ingestOcpEventBatch(
         .get();
     }
 
+    if (!sessionRow && (ev.type === "web_vital" || ev.type === "session_end")) {
+      continue;
+    }
+
     const acq =
       ev.type === "pageview"
         ? classifyAcquisition({ referrer: ev.referrer, originHost, utm: ev.utm })
@@ -147,6 +180,9 @@ export async function ingestOcpEventBatch(
         maxScrollPct: 0,
         lastSectionId: null,
         intentCount: 0,
+        activeTimeMs: 0,
+        appVersion: batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : null,
+        experimentsJson: batch.experiments ? JSON.stringify(batch.experiments) : null,
         converted: false,
         startedAt: occurredAt,
         lastSeenAt: occurredAt,
@@ -179,6 +215,17 @@ export async function ingestOcpEventBatch(
             : sessionRow.lastSectionId;
       const nextIntentCount =
         ev.type === "conversion_intent" ? sessionRow.intentCount + 1 : sessionRow.intentCount;
+      const nextActiveTimeMs =
+        ev.type === "session_end" && ev.activeTimeMs !== undefined
+          ? Math.max(sessionRow.activeTimeMs ?? 0, ev.activeTimeMs)
+          : ev.type === "section_engagement"
+            ? Math.max(sessionRow.activeTimeMs ?? 0, (sessionRow.activeTimeMs ?? 0) + ev.activeViewMs)
+            : (sessionRow.activeTimeMs ?? 0);
+      const nextAppVersion =
+        sessionRow.appVersion ??
+        (batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : null);
+      const nextExperimentsJson =
+        sessionRow.experimentsJson ?? (batch.experiments ? JSON.stringify(batch.experiments) : null);
       const nextConverted = sessionRow.converted || ev.type === "conversion_confirmed";
 
       await db
@@ -190,6 +237,9 @@ export async function ingestOcpEventBatch(
           maxScrollPct: nextMaxScroll,
           lastSectionId: nextLastSection,
           intentCount: nextIntentCount,
+          activeTimeMs: nextActiveTimeMs,
+          appVersion: nextAppVersion,
+          experimentsJson: nextExperimentsJson,
           converted: nextConverted,
           lastSeenAt: occurredAt,
         })
@@ -203,6 +253,9 @@ export async function ingestOcpEventBatch(
         maxScrollPct: nextMaxScroll,
         lastSectionId: nextLastSection,
         intentCount: nextIntentCount,
+        activeTimeMs: nextActiveTimeMs,
+        appVersion: nextAppVersion,
+        experimentsJson: nextExperimentsJson,
         converted: nextConverted,
         lastSeenAt: occurredAt,
       };
@@ -212,50 +265,120 @@ export async function ingestOcpEventBatch(
     const channel = sessionRow?.sourceChannel ?? acq.sourceChannel;
     const device = batch.deviceCategory;
 
-    await upsertDailyPageMetric(db, envRow, day, path, device, channel, ev, isNewSession, now);
+    await upsertDailyPageMetric(db, envRow, day, path, device, channel, sanitizedEvent, isNewSession, now);
 
-    if (ev.type === "section_engagement") {
-      await upsertDailySectionMetric(db, envRow, day, path, ev.sectionId, device, {
+    if (sanitizedEvent.type === "section_engagement") {
+      await upsertDailySectionMetric(db, envRow, day, path, sanitizedEvent.sectionId, device, {
         impressions: 1,
-        activeViewMsSum: ev.activeViewMs,
-        exitsAfter: ev.exitedAfter ? 1 : 0,
+        activeViewMsSum: sanitizedEvent.activeViewMs,
+        exitsAfter: sanitizedEvent.exitedAfter ? 1 : 0,
         ctaClicks: 0,
       }, now);
     }
 
-    if (ev.type === "interaction_click") {
-      if (ev.sectionId) {
-        await upsertDailySectionMetric(db, envRow, day, path, ev.sectionId, device, {
+    if (sanitizedEvent.type === "interaction_click") {
+      if (sanitizedEvent.sectionId) {
+        await upsertDailySectionMetric(db, envRow, day, path, sanitizedEvent.sectionId, device, {
           impressions: 0,
           activeViewMsSum: 0,
           exitsAfter: 0,
-          ctaClicks: ev.isInteractive ? 1 : 0,
+          ctaClicks: sanitizedEvent.isInteractive ? 1 : 0,
         }, now);
       }
-      if (ev.gridX !== undefined && ev.gridY !== undefined) {
-        await upsertHeatmapBucket(db, envRow, monthKey(occurredAt), path, ev, batch, now);
+      if (sanitizedEvent.gridX !== undefined && sanitizedEvent.gridY !== undefined) {
+        await upsertHeatmapBucket(db, envRow, monthKey(occurredAt), path, sanitizedEvent, batch, now);
       }
+    }
+
+    if (sanitizedEvent.type === "custom_event") {
+      const ok = await upsertDailyCustomEvent(
+        db,
+        envRow,
+        day,
+        sanitizedEvent.name,
+        sanitizedEvent.category ?? "general",
+        path,
+        device,
+        sanitizedEvent.value !== undefined ? Math.round(sanitizedEvent.value) : 0,
+        sanitizedEvent.props ?? null,
+        now,
+      );
+      if (!ok) dropped += 1;
+    }
+
+    if (sanitizedEvent.type === "media_progress") {
+      const ok = await upsertDailyCustomEvent(
+        db,
+        envRow,
+        day,
+        `media:${sanitizedEvent.mediaId.slice(0, 48)}:${sanitizedEvent.milestone}`,
+        "media",
+        path,
+        device,
+        0,
+        { mediaId: sanitizedEvent.mediaId, milestone: String(sanitizedEvent.milestone) },
+        now,
+      );
+      if (!ok) dropped += 1;
     }
   }
 
   if (accepted > 0) {
+    const cleanVersion =
+      batch.siteVersion && batch.siteVersion !== "local" ? batch.siteVersion : undefined;
     await db
       .update(ocpEnvironments)
       .set({
         lastEventAt: now,
         healthStatus: "healthy",
-        ...(batch.siteVersion ? { appVersion: batch.siteVersion } : {}),
+        ...(cleanVersion ? { appVersion: cleanVersion } : {}),
         updatedAt: now,
       })
       .where(eq(ocpEnvironments.id, envRow.id));
   }
 
-  return { ok: true, accepted, deduplicated };
+  return { ok: true, accepted, deduplicated, ...(dropped > 0 ? { dropped } : {}) };
+}
+
+function sanitizeProps(
+  props: Record<string, string | number | boolean> | undefined,
+): Record<string, string | number | boolean> | undefined {
+  if (!props) return undefined;
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(props).slice(0, 12)) {
+    out[k] = typeof v === "string" ? sanitizeErrorMessage(v).slice(0, 80) : v;
+  }
+  return out;
 }
 
 function sanitizeEventForStorage(ev: OcpEventItem, cleanPath: string): OcpEventItem {
   if (ev.type === "client_error") {
     return { ...ev, path: cleanPath, message: sanitizeErrorMessage(ev.message) };
+  }
+  if (ev.type === "interaction_click") {
+    return {
+      ...ev,
+      path: cleanPath,
+      label: ev.label ? sanitizeErrorMessage(ev.label).slice(0, 120) : ev.label,
+      semanticTarget: ev.semanticTarget
+        ? sanitizeErrorMessage(ev.semanticTarget).slice(0, 120)
+        : ev.semanticTarget,
+    };
+  }
+  if (ev.type === "conversion_intent") {
+    return {
+      ...ev,
+      path: cleanPath,
+      label: ev.label ? sanitizeErrorMessage(ev.label).slice(0, 120) : ev.label,
+    };
+  }
+  if (ev.type === "custom_event") {
+    return {
+      ...ev,
+      path: cleanPath,
+      category: ev.category ? sanitizeErrorMessage(ev.category).slice(0, 40) : undefined,
+      props: sanitizeProps(ev.props),
+    };
   }
   if (ev.type === "ai_agent_hit") {
     return {
@@ -268,6 +391,108 @@ function sanitizeEventForStorage(ev: OcpEventItem, cleanPath: string): OcpEventI
     };
   }
   return { ...ev, path: cleanPath };
+}
+
+async function upsertDailyCustomEvent(
+  db: TavelleDb,
+  envRow: typeof ocpEnvironments.$inferSelect,
+  day: string,
+  eventName: string,
+  category: string,
+  path: string,
+  deviceCategory: string,
+  valueInt: number,
+  propsSample: Record<string, string | number | boolean> | null,
+  now: Date,
+): Promise<boolean> {
+  const existing = await db
+    .select({ id: ocpDailyCustomEvents.id })
+    .from(ocpDailyCustomEvents)
+    .where(
+      and(
+        eq(ocpDailyCustomEvents.environmentId, envRow.id),
+        eq(ocpDailyCustomEvents.day, day),
+        eq(ocpDailyCustomEvents.eventName, eventName),
+        eq(ocpDailyCustomEvents.path, path),
+        eq(ocpDailyCustomEvents.deviceCategory, deviceCategory),
+      ),
+    )
+    .get();
+
+  if (existing) {
+    await db
+      .update(ocpDailyCustomEvents)
+      .set({
+        count: sql`${ocpDailyCustomEvents.count} + 1`,
+        valueSum: sql`${ocpDailyCustomEvents.valueSum} + ${valueInt}`,
+        updatedAt: now,
+      })
+      .where(eq(ocpDailyCustomEvents.id, existing.id));
+    return true;
+  }
+
+  // Enforce per-(environment, day) distinct event_name cardinality cap.
+  const nameExists = await db
+    .select({ id: ocpDailyCustomEvents.id })
+    .from(ocpDailyCustomEvents)
+    .where(
+      and(
+        eq(ocpDailyCustomEvents.environmentId, envRow.id),
+        eq(ocpDailyCustomEvents.day, day),
+        eq(ocpDailyCustomEvents.eventName, eventName),
+      ),
+    )
+    .limit(1)
+    .get();
+
+  if (!nameExists) {
+    const countRow = await db
+      .select({ cnt: sql<number>`count(distinct ${ocpDailyCustomEvents.eventName})` })
+      .from(ocpDailyCustomEvents)
+      .where(
+        and(
+          eq(ocpDailyCustomEvents.environmentId, envRow.id),
+          eq(ocpDailyCustomEvents.day, day),
+        ),
+      )
+      .get();
+    if (Number(countRow?.cnt ?? 0) >= MAX_DISTINCT_CUSTOM_EVENTS_PER_DAY) {
+      return false;
+    }
+  }
+
+  await db
+    .insert(ocpDailyCustomEvents)
+    .values({
+      id: newId(),
+      orgId: envRow.orgId,
+      businessId: envRow.businessId,
+      environmentId: envRow.id,
+      day,
+      eventName: eventName.slice(0, 64),
+      category: category.slice(0, 40),
+      path,
+      deviceCategory,
+      count: 1,
+      valueSum: valueInt,
+      propsSampleJson: propsSample ? JSON.stringify(propsSample) : null,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [
+        ocpDailyCustomEvents.environmentId,
+        ocpDailyCustomEvents.day,
+        ocpDailyCustomEvents.eventName,
+        ocpDailyCustomEvents.path,
+        ocpDailyCustomEvents.deviceCategory,
+      ],
+      set: {
+        count: sql`${ocpDailyCustomEvents.count} + 1`,
+        valueSum: sql`${ocpDailyCustomEvents.valueSum} + ${valueInt}`,
+        updatedAt: now,
+      },
+    });
+  return true;
 }
 
 async function upsertDailyAiAgentMetric(

@@ -1,4 +1,4 @@
-export const OCP_SDK_VERSION = "0.1.0";
+export const OCP_SDK_VERSION = "0.2.0";
 export const OCP_EVENT_SCHEMA_VERSION = "2026-03";
 
 export type OcpDeploymentEnv = "development" | "staging" | "production";
@@ -40,6 +40,20 @@ export interface OcpUtm {
   term?: string;
 }
 
+export type OcpIntentKind =
+  | "call_click"
+  | "whatsapp_click"
+  | "booking_click"
+  | "contact_visit"
+  | "form_start"
+  | "email_click"
+  | "cta_click"
+  | "demo_view"
+  | "outbound_click"
+  | "form_error";
+
+export type OcpEventPropValue = string | number | boolean;
+
 export interface OcpAttributionSnapshot {
   websiteKey?: string;
   sessionId: string;
@@ -47,6 +61,7 @@ export interface OcpAttributionSnapshot {
   conversionPath?: string;
   referrerHost?: string;
   utm?: OcpUtm;
+  experiments?: Record<string, string>;
   touchedContentSlugs: string[];
 }
 
@@ -68,6 +83,7 @@ export type OcpEventItem =
       type: "session_end";
       maxScrollPct: number;
       lastSectionId?: string | null;
+      activeTimeMs?: number;
     })
   | (OcpBaseEvent & {
       type: "scroll_milestone";
@@ -91,8 +107,22 @@ export type OcpEventItem =
     })
   | (OcpBaseEvent & {
       type: "conversion_intent";
-      intent: "call_click" | "whatsapp_click" | "booking_click" | "contact_visit" | "form_start";
+      intent: OcpIntentKind;
       label?: string | null;
+      sectionId?: string | null;
+    })
+  | (OcpBaseEvent & {
+      type: "custom_event";
+      name: string;
+      category?: string;
+      sectionId?: string | null;
+      value?: number;
+      props?: Record<string, OcpEventPropValue>;
+    })
+  | (OcpBaseEvent & {
+      type: "media_progress";
+      mediaId: string;
+      milestone: "play" | 25 | 50 | 75 | 100;
       sectionId?: string | null;
     })
   | (OcpBaseEvent & {
@@ -134,6 +164,7 @@ export interface OcpEventBatch {
   deviceCategory: OcpDeviceCategory;
   browserFamily?: string;
   viewportBucket: OcpViewportBucket;
+  experiments?: Record<string, string>;
   sentAt: string;
   events: OcpEventItem[];
 }
@@ -144,6 +175,7 @@ export interface OcpClientConfig {
   siteKey?: string;
   siteVersion?: string;
   environment?: OcpDeploymentEnv;
+  experiments?: Record<string, string>;
   consentMode?: OcpConsentMode;
   respectGpc?: boolean;
   excludePaths?: string[];
@@ -167,8 +199,18 @@ export interface OcpClient {
   flush(): void;
   trackPageview(path?: string, opts?: { referrer?: string | null; title?: string; search?: string }): void;
   trackIntent(
-    intent: "call_click" | "whatsapp_click" | "booking_click" | "contact_visit" | "form_start",
+    intent: OcpIntentKind,
     opts?: { path?: string; label?: string | null; sectionId?: string | null },
+  ): void;
+  trackEvent(
+    name: string,
+    props?: Record<string, OcpEventPropValue>,
+    opts?: { path?: string; category?: string; sectionId?: string | null; value?: number },
+  ): void;
+  trackMedia(
+    mediaId: string,
+    milestone: "play" | 25 | 50 | 75 | 100,
+    opts?: { path?: string; sectionId?: string | null },
   ): void;
   trackSectionEngagement(
     sectionId: string,

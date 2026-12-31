@@ -46,6 +46,7 @@ import {
   getContentPerformance,
   getHeatmapReport,
   getObservabilityOverview,
+  getStructuredEventsAndReleases,
   getVisitorJourneys,
   getWebsiteHealth,
 } from "../../ocp/observability/service.js";
@@ -2400,6 +2401,33 @@ export const INTELLIGENCE_TOOLS: readonly IntelligenceTool[] = [
     execute: async (args, { db, ctx }) => {
       const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
       return getAiAgentsReport(
+        db,
+        { orgId: ctx.orgId, businessId: ctx.businessId },
+        { days, path: typeof args.path === "string" ? args.path : undefined },
+      );
+    },
+  },
+
+  {
+    name: "get_website_events_and_releases",
+    description:
+      "Read-only report of structured custom events, media engagement milestones, recent deployment/handshake releases, and environment data-governance settings (origin locking, retention, handshake status).",
+    requiredModule: "crm",
+    requiredPermission: "client:read",
+    parameters: {
+      type: "object",
+      properties: {
+        days: { type: "integer", description: "Lookback window in days (7, 30, or 90; default 30)." },
+        path: { type: "string", description: "Optional exact page path filter, e.g. /contact." },
+      },
+    },
+    argsSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      path: z.string().trim().max(200).optional(),
+    }),
+    execute: async (args, { db, ctx }) => {
+      const days: 7 | 30 | 90 = args.days === 7 ? 7 : args.days === 90 ? 90 : 30;
+      return getStructuredEventsAndReleases(
         db,
         { orgId: ctx.orgId, businessId: ctx.businessId },
         { days, path: typeof args.path === "string" ? args.path : undefined },
