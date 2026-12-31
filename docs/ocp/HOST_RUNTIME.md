@@ -4,7 +4,7 @@
 
 ## Dependencies
 
-- Runtime: `@hyperlynx/ocp-contracts` (`0.3.0`) only.
+- Runtime: `@hyperlynx/ocp-contracts` (`0.4.0`) only.
 - Platform APIs: standard Web Crypto (`crypto.subtle`) and `fetch`.
 - Forbidden dependencies: zero `@tavelle/*`, `drizzle-orm`, `hono`, Cloudflare Workers bindings, or vertical/repair-shop assumptions.
 
@@ -12,14 +12,17 @@
 
 | Namespace / Method | Responsibility |
 | --- | --- |
-| `host.handshake(headers, rawBody, payload)` | Protocol negotiation, ±5m timestamp check, optional body-signed nonce, `ocp_hs_*` scope binding, atomic replay ledger, deployment idempotency. |
+| `host.handshake(headers, rawBody, payload)` | Protocol negotiation (`2026-03`/`2026-04`), ±5m timestamp check, optional body-signed nonce, `ocp_hs_*` scope binding, atomic replay ledger, deployment idempotency, hash-first Site Blueprint exchange. |
+| `host.blueprints.*` | `list`, `get` (with `diffFromPrevious`), `latest`, `diff`, `store` (SHA-256 verified, deduplicated per environment). |
+| `host.context.*` | `get` (env override with business-wide fallback), `upsert` (`OcpBusinessContextInputSchema`). |
 | `host.validatePublicEventBatch(body)` | Enforces `OcpPublicEventBatchInputSchema`, rejects unsupported schema versions & forged conversions (`HLX-SEC-010`). |
-| `host.ingestEvents(env, batch, originHost, opts)` | Origin guard, authority defense-in-depth, deduplication, PII redaction, session tracking, page/section/intent/custom/AI-agent/heatmap rollups. |
+| `host.ingestEvents(env, batch, originHost, opts)` | Origin guard, authority defense-in-depth, deduplication, `isLate` tracking (`>5m`), PII redaction, session `deploymentId` & `eventsSummaryJson`, page/section/intent/custom/AI-agent/heatmap/form/CTA/media/navigation rollups. |
 | `host.recordAttribution(input)` | Idempotent on `(orgId, businessId, externalReference)` — safe to call on duplicate lead webhook retries to heal interrupted partial failures without duplicating CRM records. |
 | `host.anonymiseSubjectAttribution(scope, subjectId)` | Unlinks personal subject IDs on erasure while preserving anonymous aggregate metrics. |
 | `host.environments.*` | `list`, `create`, `rotateIngestKey`, `disableIngestKey`, `rotateHandshakeSecret`, `disableHandshakeSecret`, `update`, `purgeData`. |
 | `host.registry.snapshot(opts)` / `.graph(opts)` | Machine-readable registry and architecture graph scoped by `orgId` and optional `allowedBusinessIds` (`HLX-SEC-006`). |
-| `host.analytics.*` | `overview`, `journeys` (uses configured `journeyRoutes`), `heatmaps`, `attribution` (uses `OcpCommercialOutcomesAdapter`), `health`, `aiAgents`, `eventsAndReleases`. |
+| `host.analytics.*` | Legacy `overview`, `journeys`, `heatmaps`, `attribution`, `health`, `aiAgents`, `eventsAndReleases` plus Phase 04 `funnels`, `formFriction`, `interactions`, `media`, `pagesAndSections`, `deployments`, `experiments`, `commercial`. |
+| `host.intelligence.bundle(scope, filters, policy)` | Compact, deterministic Phase 05-ready retrieval payload (period deltas, data quality, funnels, Blueprint summary, business context, finance-gated outcomes; zero raw events). |
 | `host.publishing.dispatch(opts)` | Signed HMAC-SHA256 content publish/update/unpublish dispatcher with bounded retry/backoff and HTTP `413` fast-fail. |
 | `host.maintenance.*` | `pruneExpiredRawEvents(now?)`, `pruneExpiredHandshakeReplays(now?)`. |
 

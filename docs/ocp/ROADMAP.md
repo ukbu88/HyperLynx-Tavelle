@@ -6,9 +6,9 @@
 | 01 | Canonical contracts, protocol versioning, `HLX-SEC-010`, `HLX-SEC-011`, unified attribution, generic intents, reproducible packaging | Complete (local) |
 | 02A | Extract `@hyperlynx/ocp-host`, refactor Tavelle behind adapters, attribution retry recovery, `HLX-SEC-006` registry scoping | Complete (local) |
 | 02B | Standardise `@hyperlynx/ocp-web@0.3.0` (`HLX-PRIV-002`/`006`, `./leads`, `useOcpConsent`), 3-package pack/verify, migrate HyperLynx, Husky Tech (worktree), and Dispatch Sites | Complete (local) |
-| 03 | Extend handshake with versioned, content-hashed Site Blueprints | Next (not started) |
-| 04 | Unified cross-site analytics & commercial attribution funnels | Planned |
-| 05 | System 1 signal detection & deterministic statistical triage | Planned |
+| 03 | Extend handshake with versioned, content-hashed Site Blueprints | Complete (local — `27e8e37`) |
+| 04 | Unified cross-site analytics, commercial attribution funnels, business context, Tavelle 12-view workspace & Phase 05 retrieval bundle | Complete (local) |
+| 05 | System 1 signal detection & deterministic statistical triage | Next (not started) |
 | 06 | External research (e.g. Tavily) with caching & System 2 contextual reasoning | Planned |
 | 07 | Structured decision proposals, human approvals & controlled experiments | Planned |
 | 08 | Outcome measurement & persistent business learning memory | Planned |

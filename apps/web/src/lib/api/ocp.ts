@@ -1,3 +1,24 @@
+import type {
+  OcpBlueprintDiff,
+  OcpBlueprintSummary,
+  OcpBusinessContext,
+  OcpBusinessContextInput,
+  OcpCommercialStageSummary,
+  OcpCtaPerformanceItem,
+  OcpDataQuality,
+  OcpDataQualityStatus,
+  OcpDeploymentComparisonItem,
+  OcpExperimentComparisonItem,
+  OcpExperimentVariantMetrics,
+  OcpFieldCountItem,
+  OcpFormFrictionItem,
+  OcpFunnelReport,
+  OcpIntelligenceContextBundle,
+  OcpMediaItemReport,
+  OcpMetricDefinition,
+  OcpNavigationFlowItem,
+  OcpSiteBlueprint,
+} from "@hyperlynx/ocp-contracts";
 import { api } from "./core";
 
 export type OcpEnvSummary = {
@@ -424,4 +445,354 @@ export function getOcpRegistry() {
 
 export function getOcpArchitectureGraph() {
   return api<OcpArchitectureGraph>(`/api/ocp/v1/registry/graph`);
+}
+
+/* ——— Phase 03 + Phase 04 Blueprint, Funnels, Analytics v2, Context & Intelligence Bundle ——— */
+
+export type {
+  OcpBlueprintDiff,
+  OcpBlueprintSummary,
+  OcpBusinessContext,
+  OcpBusinessContextInput,
+  OcpCommercialStageSummary,
+  OcpCtaPerformanceItem,
+  OcpDataQuality,
+  OcpDataQualityStatus,
+  OcpFieldCountItem,
+  OcpFunnelReport,
+  OcpIntelligenceContextBundle,
+  OcpMetricDefinition,
+  OcpSiteBlueprint,
+};
+
+export type OcpBlueprintListItem = {
+  id: string;
+  environmentId: string;
+  appId: string;
+  appVersion: string;
+  gitSha: string | null;
+  schemaVersion: string;
+  contentHash: string;
+  pageCount: number;
+  sectionCount: number;
+  interactionCount: number;
+  funnelCount: number;
+  createdAt: string;
+  summary: OcpBlueprintSummary;
+};
+
+export type OcpBlueprintDetail = {
+  id: string;
+  environmentId: string;
+  appId: string;
+  appVersion: string;
+  gitSha: string | null;
+  schemaVersion: string;
+  contentHash: string;
+  createdAt: string;
+  summary: OcpBlueprintSummary;
+  blueprint: OcpSiteBlueprint;
+  diffFromPrevious: OcpBlueprintDiff;
+};
+
+export type OcpConfigurableFunnelsData = {
+  rangeDays: number;
+  environments: Array<{
+    id: string;
+    name: string;
+    appId: string;
+    environment: string;
+    siteKey: string;
+  }>;
+  funnels: OcpFunnelReport[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpFormFrictionItemExtended = OcpFormFrictionItem & {
+  completionAttemptRatePct: number | null;
+  validationErrorRatePct: number | null;
+  lastFocusedFields: OcpFieldCountItem[];
+  errorFields: OcpFieldCountItem[];
+};
+
+export type OcpFormFrictionReportData = {
+  rangeDays: number;
+  windowDays: number;
+  items: OcpFormFrictionItemExtended[];
+  totals: {
+    starts: number;
+    submitAttempts: number;
+    validationErrors: number;
+    abandons: number;
+    confirmedConversions: number;
+    completionAttemptRatePct: number | null;
+    validationErrorRatePct: number | null;
+    abandonRatePct: number | null;
+  };
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpNavigationFlowExtended = OcpNavigationFlowItem & {
+  toPath?: string;
+};
+
+export type OcpInteractionsData = {
+  rangeDays: number;
+  windowDays: number;
+  ctas: OcpCtaPerformanceItem[];
+  navigationFlows: OcpNavigationFlowExtended[];
+  formFriction: OcpFormFrictionReportData;
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpMediaItemExtended = OcpMediaItemReport & {
+  progress25: number;
+  progress50: number;
+  progress75: number;
+  progress100: number;
+};
+
+export type OcpMediaData = {
+  rangeDays: number;
+  windowDays: number;
+  items: OcpMediaItemExtended[];
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpPageReportRow = {
+  path: string;
+  title: string | null;
+  kind: string | null;
+  inBlueprint: boolean;
+  status: OcpDataQualityStatus;
+  pageviews: number;
+  sessions: number;
+  entries: number;
+  exits: number;
+  avgScrollPct: number | null;
+  exitRatePct: number | null;
+  intentClicks: number;
+  confirmedLeads: number;
+  ctaImpressions: number;
+  ctaClicks: number;
+  jsErrors: number;
+  failedRequests: number;
+  avgLcpMs: number | null;
+  avgInpMs: number | null;
+  avgCls: number | null;
+  sectionCount: number;
+};
+
+export type OcpSectionReportRow = {
+  path: string;
+  sectionId: string;
+  label: string | null;
+  heading: string | null;
+  order: number | null;
+  inBlueprint: boolean;
+  status: OcpDataQualityStatus;
+  impressions: number;
+  views: number;
+  avgActiveViewMs: number | null;
+  exitsAfter: number;
+  exitAfterCount: number;
+  ctaImpressions: number;
+  ctaClicks: number;
+};
+
+export type OcpPagesAndSectionsData = {
+  rangeDays: number;
+  windowDays: number;
+  blueprintHash: string | null;
+  pages: OcpPageReportRow[];
+  sections: OcpSectionReportRow[];
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpDeploymentComparisonItemExtended = OcpDeploymentComparisonItem & {
+  environmentId: string;
+  source: string;
+  sdkVersion?: string | null;
+  sampleSize: number;
+  jsErrors: number;
+  failedRequests: number;
+  avgLcpMs: number | null;
+  avgInpMs: number | null;
+  avgCls: number | null;
+  blueprintSummary: OcpBlueprintSummary | null;
+  diffFromPrevious: OcpBlueprintDiff | null;
+  metricsAttribution: "deployment_id_and_version" | "date_window_estimate";
+};
+
+export type OcpDeploymentsData = {
+  rangeDays: number;
+  windowDays: number;
+  deployments: OcpDeploymentComparisonItemExtended[];
+  delta?: Record<string, number | null>;
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpExperimentSampleStatus = "insufficient" | "low_sample" | "sufficient";
+
+export type OcpExperimentVariantMetricsExtended = OcpExperimentVariantMetrics & {
+  confirmedLeads: number;
+  wonDeals: number;
+  attributedRevenueCents: number | null;
+  sampleStatus: OcpExperimentSampleStatus;
+};
+
+export type OcpExperimentComparisonItemExtended = Omit<OcpExperimentComparisonItem, "variants"> & {
+  experimentKey: string;
+  variants: OcpExperimentVariantMetricsExtended[];
+};
+
+export type OcpExperimentsData = {
+  rangeDays: number;
+  windowDays: number;
+  revenueVisible: boolean;
+  experiments: OcpExperimentComparisonItemExtended[];
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpCommercialFunnelData = {
+  rangeDays: number;
+  windowDays: number;
+  stages: OcpCommercialStageSummary[];
+  attributedLeads: number;
+  wonCount: number;
+  wonRevenueCents: number | null;
+  totalRevenueCents: number | null;
+  revenueVisible: boolean;
+  enquiries: number;
+  qualified: number;
+  opportunities: number;
+  confirmedBookings: number;
+  wonCustomers: number;
+  unknownAttributionCount: number;
+  medianResponseMinutes: number | null;
+  pipelineStages: Array<{ pipelineName: string; stageName: string; count: number }>;
+  byChannel: Array<{
+    channel: string;
+    enquiries: number;
+    wonCustomers: number;
+    revenueCents: number | null;
+  }>;
+  byCampaign: Array<{
+    campaign: string;
+    utmSource: string | null;
+    utmMedium: string | null;
+    enquiries: number;
+    wonCustomers: number;
+    revenueCents: number | null;
+  }>;
+  byEntryPath: Array<{
+    path: string;
+    enquiries: number;
+    wonCustomers: number;
+  }>;
+  recentAttributions: Array<{
+    id: string;
+    sourceChannel: string;
+    entryPath: string | null;
+    conversionPath: string | null;
+    utmCampaign: string | null;
+    sessionKey: string | null;
+    submittedAt: string;
+    opportunityId: string | null;
+    pipelineName: string | null;
+    stageName: string | null;
+    qualified: boolean;
+    confirmedBooking: boolean;
+    wonCustomer: boolean;
+    status: "open" | "won" | "lost" | null;
+    responseMinutes: number | null;
+    valueCents: number | null;
+  }>;
+  metricDefinitions: OcpMetricDefinition[];
+  dataQuality: OcpDataQuality;
+};
+
+export type OcpBusinessContextResponse = {
+  environmentId: string | null;
+  context: OcpBusinessContext | null;
+};
+
+export type OcpBusinessContextSaveResponse = {
+  ok: true;
+  environmentId: string | null;
+  context: OcpBusinessContext;
+};
+
+export function getOcpBlueprints(params: { environmentId?: string; limit?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (params.environmentId) qs.set("environmentId", params.environmentId);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const s = qs.toString();
+  return api<{ blueprints: OcpBlueprintListItem[] }>(`/api/ocp/v1/blueprints${s ? `?${s}` : ""}`);
+}
+
+export function getOcpBlueprintDetail(id: string) {
+  return api<OcpBlueprintDetail>(`/api/ocp/v1/blueprints/${encodeURIComponent(id)}`);
+}
+
+export function getOcpFunnels(params: OcpFilterParams = {}) {
+  return api<OcpConfigurableFunnelsData>(`/api/ocp/v1/observability/funnels${toQs(params)}`);
+}
+
+export function getOcpInteractions(params: OcpFilterParams = {}) {
+  return api<OcpInteractionsData>(`/api/ocp/v1/observability/interactions${toQs(params)}`);
+}
+
+export function getOcpMedia(params: OcpFilterParams = {}) {
+  return api<OcpMediaData>(`/api/ocp/v1/observability/media${toQs(params)}`);
+}
+
+export function getOcpPagesAndSections(params: OcpFilterParams = {}) {
+  return api<OcpPagesAndSectionsData>(`/api/ocp/v1/observability/pages${toQs(params)}`);
+}
+
+export function getOcpDeployments(params: OcpFilterParams = {}) {
+  return api<OcpDeploymentsData>(`/api/ocp/v1/observability/deployments${toQs(params)}`);
+}
+
+export function getOcpExperiments(params: OcpFilterParams = {}) {
+  return api<OcpExperimentsData>(`/api/ocp/v1/observability/experiments${toQs(params)}`);
+}
+
+export function getOcpCommercialFunnel(params: OcpFilterParams = {}) {
+  return api<OcpCommercialFunnelData>(`/api/ocp/v1/observability/commercial${toQs(params)}`);
+}
+
+export function getOcpBusinessContext(params: { environmentId?: string | null } = {}) {
+  const qs = new URLSearchParams();
+  if (params.environmentId) qs.set("environmentId", params.environmentId);
+  const s = qs.toString();
+  return api<OcpBusinessContextResponse>(`/api/ocp/v1/context${s ? `?${s}` : ""}`);
+}
+
+export function saveOcpBusinessContext(input: {
+  environmentId?: string | null;
+  context: OcpBusinessContextInput;
+}) {
+  return api<OcpBusinessContextSaveResponse>(`/api/ocp/v1/context`, {
+    method: "PUT",
+    body: JSON.stringify({
+      environmentId: input.environmentId ?? null,
+      context: input.context,
+    }),
+  });
+}
+
+export function getOcpIntelligenceBundle(params: { days?: 7 | 30 | 90; environmentId?: string } = {}) {
+  const qs = new URLSearchParams();
+  if (params.days) qs.set("days", String(params.days));
+  if (params.environmentId) qs.set("environmentId", params.environmentId);
+  const s = qs.toString();
+  return api<OcpIntelligenceContextBundle>(`/api/ocp/v1/intelligence/bundle${s ? `?${s}` : ""}`);
 }

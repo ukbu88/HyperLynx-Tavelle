@@ -27,6 +27,17 @@ const FORBIDDEN_PATTERNS = [
   "husky-tech-repairs",
 ];
 
+const OCP_WEB_BROWSER_BUNDLES = [
+  "dist/index.js",
+  "dist/client.js",
+  "dist/react.js",
+  "dist/attribution.js",
+  "dist/privacy.js",
+  "dist/transport.js",
+  "dist/agents.js",
+  "dist/leads.js",
+];
+
 const pnpmBin = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
 const tarBin = process.platform === "win32" ? "tar.exe" : "tar";
@@ -123,6 +134,28 @@ async function main() {
           }
         }
       }
+    }
+
+    // Explicit browser-bundle audit for @hyperlynx/ocp-web: zero node:* and zero ./blueprint imports.
+    if (pkg.name === "@hyperlynx/ocp-web") {
+      for (const rel of OCP_WEB_BROWSER_BUNDLES) {
+        if (!listedSet.has(rel)) {
+          throw new Error(`@hyperlynx/ocp-web tarball is missing browser bundle "${rel}".`);
+        }
+        const content = run(tarBin, ["-xOzf", tarballPath, `package/${rel}`], outDir);
+        if (/from\s+["']node:/.test(content) || /require\(\s*["']node:/.test(content) || /import\(\s*["']node:/.test(content)) {
+          throw new Error(`@hyperlynx/ocp-web browser bundle "${rel}" must not import node:* modules.`);
+        }
+        if (/from\s+["']\.\/blueprint(?:\.js)?["']/.test(content) || /require\(\s*["']\.\/blueprint(?:\.js)?["']\)/.test(content) || /import\(\s*["']\.\/blueprint(?:\.js)?["']\)/.test(content)) {
+          throw new Error(`@hyperlynx/ocp-web browser bundle "${rel}" must not import ./blueprint.`);
+        }
+      }
+      console.log(`[ocp:pack] Browser-bundle audit passed for ${OCP_WEB_BROWSER_BUNDLES.length} @hyperlynx/ocp-web modules`);
+    }
+
+    // Also assert expected 0.4.0 release version.
+    if (packedPkg.version !== "0.4.0") {
+      throw new Error(`${pkg.name} expected version 0.4.0, got ${packedPkg.version}.`);
     }
 
     artifacts.push({

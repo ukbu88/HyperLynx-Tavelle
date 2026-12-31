@@ -7,7 +7,8 @@ import {
   repairRecords,
   type TavelleDb,
 } from "@tavelle/db";
-import type { ObservabilityFilters } from "@hyperlynx/ocp-host";
+import type { OcpBusinessContextInput } from "@hyperlynx/ocp-contracts";
+import type { IntelligenceBundleOptions, ObservabilityFilters } from "@hyperlynx/ocp-host";
 import { sanitizeEventPath } from "../ingest/classify.js";
 import { createTavelleOcpHost } from "../adapter/d1-storage.js";
 
@@ -118,6 +119,112 @@ export async function getStructuredEventsAndReleases(
   filters: ObservabilityFilters,
 ) {
   return createTavelleOcpHost(db).analytics.eventsAndReleases(scope, filters);
+}
+
+export async function listBlueprints(
+  db: TavelleDb,
+  scope: OcpScope,
+  opts?: { environmentId?: string; limit?: number },
+) {
+  return createTavelleOcpHost(db).blueprints.list(scope, opts);
+}
+
+export async function getBlueprintById(
+  db: TavelleDb,
+  scope: OcpScope,
+  blueprintId: string,
+) {
+  return createTavelleOcpHost(db).blueprints.get(scope, blueprintId);
+}
+
+export async function getConfigurableFunnels(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  return createTavelleOcpHost(db).analytics.funnels(scope, filters);
+}
+
+export async function getInteractionsReport(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  return createTavelleOcpHost(db).analytics.interactions(scope, filters);
+}
+
+export async function getMediaReport(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  return createTavelleOcpHost(db).analytics.media(scope, filters);
+}
+
+export async function getPageAndSectionReport(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  return createTavelleOcpHost(db).analytics.pagesAndSections(scope, filters);
+}
+
+export async function getDeploymentComparisons(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  return createTavelleOcpHost(db).analytics.deployments(scope, filters);
+}
+
+export async function getExperimentComparisons(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+  opts: { canSeeFinance: boolean },
+) {
+  return createTavelleOcpHost(db).analytics.experiments(scope, filters, {
+    canReadFinance: opts.canSeeFinance,
+  });
+}
+
+export async function getCommercialFunnelReport(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+  opts: { canSeeFinance: boolean },
+) {
+  return createTavelleOcpHost(db).analytics.commercial(scope, filters, {
+    canReadFinance: opts.canSeeFinance,
+  });
+}
+
+export async function getBusinessContext(
+  db: TavelleDb,
+  scope: OcpScope,
+  environmentId?: string | null,
+) {
+  return createTavelleOcpHost(db).context.get(scope, environmentId);
+}
+
+export async function upsertBusinessContext(
+  db: TavelleDb,
+  scope: OcpScope,
+  input: OcpBusinessContextInput,
+  opts?: { environmentId?: string | null; updatedBy?: string | null },
+) {
+  return createTavelleOcpHost(db).context.upsert(scope, input, opts);
+}
+
+export async function getIntelligenceContextBundle(
+  db: TavelleDb,
+  scope: OcpScope,
+  opts: IntelligenceBundleOptions,
+  policy: { canSeeFinance: boolean },
+) {
+  return createTavelleOcpHost(db).intelligence.bundle(scope, opts, {
+    canReadFinance: policy.canSeeFinance,
+  });
 }
 
 /**

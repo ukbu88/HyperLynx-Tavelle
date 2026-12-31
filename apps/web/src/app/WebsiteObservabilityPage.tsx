@@ -1,37 +1,70 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatAud } from "@tavelle/contracts";
 import {
   getOcpAiAgents,
   getOcpAttribution,
+  getOcpBlueprints,
+  getOcpBusinessContext,
+  getOcpCommercialFunnel,
   getOcpContentPerformance,
+  getOcpDeployments,
+  getOcpExperiments,
+  getOcpFunnels,
   getOcpHealth,
   getOcpHeatmaps,
+  getOcpIntelligenceBundle,
+  getOcpInteractions,
   getOcpJourneys,
+  getOcpMedia,
   getOcpOverview,
+  getOcpPagesAndSections,
   type OcpAiAgentsData,
   type OcpAttributionData,
+  type OcpBlueprintListItem,
+  type OcpBusinessContext,
+  type OcpCommercialFunnelData,
+  type OcpConfigurableFunnelsData,
   type OcpContentPerformanceData,
+  type OcpDeploymentsData,
+  type OcpExperimentsData,
   type OcpHealthData,
   type OcpHeatmapsData,
+  type OcpIntelligenceContextBundle,
+  type OcpInteractionsData,
   type OcpJourneysData,
+  type OcpMediaData,
   type OcpOverviewData,
+  type OcpPagesAndSectionsData,
 } from "../lib/api";
 import { useWorkspace } from "./AppLayout";
-import { fetchApiCached, getViewCache, setViewCache } from "../lib/view-cache";
+import { fetchApiCached, getViewCache, invalidateViewCache, setViewCache } from "../lib/view-cache";
 import { PageHeader, SegmentedControl } from "./ui";
 import { PageGate } from "./PageGate";
+import { DataQualityBadge, DeltaPill } from "./ocp/DataQualityBadge";
+import { FunnelsView } from "./ocp/FunnelsView";
+import { PagesSectionsView } from "./ocp/PagesSectionsView";
+import { InteractionsView } from "./ocp/InteractionsView";
+import { MediaView } from "./ocp/MediaView";
+import { CommercialAttributionView } from "./ocp/CommercialAttributionView";
+import { DeploymentsView } from "./ocp/DeploymentsView";
+import { BlueprintInspectorView } from "./ocp/BlueprintInspectorView";
+import { BusinessContextView } from "./ocp/BusinessContextView";
+import { CHANNEL_LABELS, fmtMs, fmtShortDate } from "./ocp/formatters";
 import "./ocp.css";
 
 type TabId =
   | "overview"
-  | "traffic"
+  | "funnels"
   | "journeys"
-  | "heatmaps"
-  | "conversions"
-  | "content"
+  | "pages"
+  | "interactions"
+  | "content_media"
+  | "attribution"
+  | "deployments"
+  | "blueprint"
+  | "health"
   | "ai_agents"
-  | "health";
+  | "context";
 
 const AGENT_CLASS_LABELS: Record<string, string> = {
   ai_user_fetch: "Live fetch",
@@ -46,40 +79,8 @@ const AGENT_SIGNAL_LABELS: Record<string, string> = {
   heuristic_browser: "Browser signal",
 };
 
-const CHANNEL_LABELS: Record<string, string> = {
-  organic: "Organic search",
-  ai_assistant: "AI assistants",
-  direct: "Direct",
-  social: "Social",
-  paid: "Paid",
-  referral: "Referral",
-  unknown: "Unknown",
-};
-
-function fmtMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "—";
-  if (ms < 1000) return `${ms} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
-}
-
-function fmtMins(mins: number | null | undefined): string {
-  if (mins === null || mins === undefined) return "—";
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.round((mins / 60) * 10) / 10;
-  return `${hrs}h`;
-}
-
-function fmtShortDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString("en-AU", { month: "short", day: "numeric" });
-  } catch {
-    return "—";
-  }
-}
-
 export function WebsiteObservabilityPage() {
-  const { activeBusiness } = useWorkspace();
+  const { activeBusiness, canManage } = useWorkspace();
   const [tab, setTab] = useState<TabId>("overview");
   const [days, setDays] = useState<7 | 30 | 90>(30);
   const [environmentId, setEnvironmentId] = useState("");
@@ -88,6 +89,8 @@ export function WebsiteObservabilityPage() {
   const [pathFilter, setPathFilter] = useState("");
   const [pageVersion, setPageVersion] = useState("all");
   const [viewportBucket, setViewportBucket] = useState("all");
+  const [interactionsSub, setInteractionsSub] = useState<"interactions" | "heatmaps">("interactions");
+  const [contentSub, setContentSub] = useState<"content" | "media">("content");
 
   const [overview, setOverview] = useState<OcpOverviewData | null>(
     () =>
@@ -95,8 +98,25 @@ export function WebsiteObservabilityPage() {
       getViewCache<OcpOverviewData>(activeBusiness.id, "ocp:overview:30:all:all:") ??
       null,
   );
+  const [bundle, setBundle] = useState<OcpIntelligenceContextBundle | null>(
+    () => getViewCache<OcpIntelligenceContextBundle>(activeBusiness.id, "ocp:bundle:30:all") ?? null,
+  );
+  const [funnels, setFunnels] = useState<OcpConfigurableFunnelsData | null>(
+    () =>
+      getViewCache<OcpConfigurableFunnelsData>(activeBusiness.id, "ocp:funnels:30:all:all:all:") ??
+      null,
+  );
   const [journeys, setJourneys] = useState<OcpJourneysData | null>(
     () => getViewCache<OcpJourneysData>(activeBusiness.id, "ocp:journeys:30:all:all:all:") ?? null,
+  );
+  const [pagesData, setPagesData] = useState<OcpPagesAndSectionsData | null>(
+    () =>
+      getViewCache<OcpPagesAndSectionsData>(activeBusiness.id, "ocp:pages:30:all:all:all:") ?? null,
+  );
+  const [interactions, setInteractions] = useState<OcpInteractionsData | null>(
+    () =>
+      getViewCache<OcpInteractionsData>(activeBusiness.id, "ocp:interactions:30:all:all:all:") ??
+      null,
   );
   const [heatmaps, setHeatmaps] = useState<OcpHeatmapsData | null>(
     () =>
@@ -105,23 +125,50 @@ export function WebsiteObservabilityPage() {
   );
   const [content, setContent] = useState<OcpContentPerformanceData | null>(
     () =>
-      getViewCache<OcpContentPerformanceData>(
-        activeBusiness.id,
-        "ocp:content:30:all:all:all:",
-      ) ?? null,
+      getViewCache<OcpContentPerformanceData>(activeBusiness.id, "ocp:content:30:all:all:all:") ??
+      null,
+  );
+  const [media, setMedia] = useState<OcpMediaData | null>(
+    () => getViewCache<OcpMediaData>(activeBusiness.id, "ocp:media:30:all:all:all:") ?? null,
+  );
+  const [commercial, setCommercial] = useState<OcpCommercialFunnelData | null>(
+    () =>
+      getViewCache<OcpCommercialFunnelData>(activeBusiness.id, "ocp:commercial:30:all:all:all:") ??
+      null,
+  );
+  const [experiments, setExperiments] = useState<OcpExperimentsData | null>(
+    () =>
+      getViewCache<OcpExperimentsData>(activeBusiness.id, "ocp:experiments:30:all:all:all:") ??
+      null,
+  );
+  const [attribution, setAttribution] = useState<OcpAttributionData | null>(
+    () =>
+      getViewCache<OcpAttributionData>(activeBusiness.id, "ocp:attribution:30:all:all:all:") ??
+      null,
+  );
+  const [deployments, setDeployments] = useState<OcpDeploymentsData | null>(
+    () =>
+      getViewCache<OcpDeploymentsData>(activeBusiness.id, "ocp:deployments:30:all:all:all:") ??
+      null,
+  );
+  const [blueprints, setBlueprints] = useState<OcpBlueprintListItem[] | null>(
+    () => getViewCache<OcpBlueprintListItem[]>(activeBusiness.id, "ocp:blueprints:all") ?? null,
   );
   const [aiAgents, setAiAgents] = useState<OcpAiAgentsData | null>(
     () =>
       getViewCache<OcpAiAgentsData>(activeBusiness.id, "ocp:ai_agents:30:all:all:all:") ?? null,
   );
-  const [attribution, setAttribution] = useState<OcpAttributionData | null>(
-    () =>
-      getViewCache<OcpAttributionData>(activeBusiness.id, "ocp:conversions:30:all:all:all:") ??
-      null,
-  );
   const [health, setHealth] = useState<OcpHealthData | null>(
     () => getViewCache<OcpHealthData>(activeBusiness.id, "ocp:health:30:all:all:all:") ?? null,
   );
+  const [businessContext, setBusinessContext] = useState<{
+    loaded: boolean;
+    value: OcpBusinessContext | null;
+  }>(() => {
+    const cached = getViewCache<OcpBusinessContext | null>(activeBusiness.id, "ocp:context:all");
+    return cached !== undefined ? { loaded: true, value: cached } : { loaded: false, value: null };
+  });
+
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -136,263 +183,601 @@ export function WebsiteObservabilityPage() {
     [days, environmentId, device, channel, pathFilter],
   );
 
-  const loadTab = useCallback(async () => {
-    const bid = activeBusiness.id;
-    const baseKey = `${days}:${environmentId || "all"}:${device}:${channel}:${pathFilter.trim()}`;
-    const ovKey = `ocp:overview:${baseKey}`;
-    const cacheId =
-      tab === "overview" || tab === "traffic"
-        ? ovKey
-        : tab === "heatmaps"
-          ? `ocp:heatmaps:${baseKey}:${pageVersion}:${viewportBucket}`
-          : `ocp:${tab}:${baseKey}`;
+  const loadTab = useCallback(
+    async (force = false) => {
+      const bid = activeBusiness.id;
+      const baseKey = `${days}:${environmentId || "all"}:${device}:${channel}:${pathFilter.trim()}`;
+      const envKey = environmentId || "all";
 
-    // Synchronously hydrate from cache if available so tab/filter switches paint on Frame 0.
-    let hasCached = false;
-    if (tab === "overview" || tab === "traffic") {
-      const c = getViewCache<OcpOverviewData>(bid, ovKey);
-      if (c) {
-        setOverview(c);
-        hasCached = true;
-      }
-    } else if (tab === "journeys") {
-      const c = getViewCache<OcpJourneysData>(bid, cacheId);
-      if (c) {
-        setJourneys(c);
-        hasCached = true;
-      }
-    } else if (tab === "heatmaps") {
-      const c = getViewCache<OcpHeatmapsData>(bid, cacheId);
-      if (c) {
-        setHeatmaps(c);
-        hasCached = true;
-      }
-    } else if (tab === "conversions") {
-      const c = getViewCache<OcpAttributionData>(bid, cacheId);
-      if (c) {
-        setAttribution(c);
-        hasCached = true;
-      }
-    } else if (tab === "content") {
-      const c = getViewCache<OcpContentPerformanceData>(bid, cacheId);
-      if (c) {
-        setContent(c);
-        hasCached = true;
-      }
-    } else if (tab === "ai_agents") {
-      const c = getViewCache<OcpAiAgentsData>(bid, cacheId);
-      if (c) {
-        setAiAgents(c);
-        hasCached = true;
-      }
-    } else if (tab === "health") {
-      const c = getViewCache<OcpHealthData>(bid, cacheId);
-      if (c) {
-        setHealth(c);
-        hasCached = true;
-      }
-    }
+      let hasCached = false;
+      setError(null);
 
-    setRefreshing(!hasCached);
-    setError(null);
+      if (tab === "overview") {
+        const ovKey = `ocp:overview:${baseKey}`;
+        const bundleKey = `ocp:bundle:${days}:${envKey}`;
+        const cOv = getViewCache<OcpOverviewData>(bid, ovKey);
+        const cBundle = getViewCache<OcpIntelligenceContextBundle>(bid, bundleKey);
+        if (cOv) {
+          setOverview(cOv);
+          hasCached = true;
+        }
+        if (cBundle) setBundle(cBundle);
+        setRefreshing(!hasCached);
 
-    if (tab === "overview" || tab === "traffic") {
-      const res = await fetchApiCached(bid, ovKey, () => getOcpOverview(filters));
-      if (res.ok) {
-        setOverview(res.data);
-        setViewCache(bid, ovKey, res.data);
-      } else setError(res.error ?? "Couldn’t load website overview.");
-    } else if (tab === "journeys") {
-      const res = await fetchApiCached(bid, cacheId, () => getOcpJourneys(filters));
-      if (res.ok) {
-        setJourneys(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load visitor journeys.");
-    } else if (tab === "heatmaps") {
-      const res = await fetchApiCached(bid, cacheId, () =>
-        getOcpHeatmaps({ ...filters, pageVersion, viewportBucket }),
-      );
-      if (res.ok) {
-        setHeatmaps(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load heatmaps.");
-    } else if (tab === "conversions") {
-      const res = await fetchApiCached(bid, cacheId, () => getOcpAttribution(filters));
-      if (res.ok) {
-        setAttribution(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load lead attribution.");
-    } else if (tab === "content") {
-      const res = await fetchApiCached(bid, cacheId, () => getOcpContentPerformance(filters));
-      if (res.ok) {
-        setContent(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load content performance.");
-    } else if (tab === "ai_agents") {
-      const res = await fetchApiCached(bid, cacheId, () => getOcpAiAgents(filters));
-      if (res.ok) {
-        setAiAgents(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load AI agent activity.");
-    } else if (tab === "health") {
-      const res = await fetchApiCached(bid, cacheId, () => getOcpHealth(filters));
-      if (res.ok) {
-        setHealth(res.data);
-        setViewCache(bid, cacheId, res.data);
-      } else setError(res.error ?? "Couldn’t load website health.");
-    }
-    setRefreshing(false);
-  }, [activeBusiness.id, tab, days, environmentId, device, channel, pathFilter, filters, pageVersion, viewportBucket]);
+        const [ovRes, bundleRes] = await Promise.all([
+          fetchApiCached(bid, ovKey, () => getOcpOverview(filters), { force }),
+          fetchApiCached(
+            bid,
+            bundleKey,
+            () =>
+              getOcpIntelligenceBundle({
+                days,
+                ...(environmentId ? { environmentId } : {}),
+              }),
+            { force },
+          ),
+        ]);
+        if (ovRes.ok) {
+          setOverview(ovRes.data);
+          setViewCache(bid, ovKey, ovRes.data);
+        } else {
+          setError(ovRes.error ?? "Couldn’t load website overview.");
+        }
+        if (bundleRes.ok) {
+          setBundle(bundleRes.data);
+          setViewCache(bid, bundleKey, bundleRes.data);
+        }
+      } else if (tab === "funnels") {
+        const key = `ocp:funnels:${baseKey}`;
+        const c = getViewCache<OcpConfigurableFunnelsData>(bid, key);
+        if (c) {
+          setFunnels(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpFunnels(filters), { force });
+        if (res.ok) {
+          setFunnels(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load conversion funnels.");
+      } else if (tab === "journeys") {
+        const key = `ocp:journeys:${baseKey}`;
+        const c = getViewCache<OcpJourneysData>(bid, key);
+        if (c) {
+          setJourneys(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpJourneys(filters), { force });
+        if (res.ok) {
+          setJourneys(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load visitor journeys.");
+      } else if (tab === "pages") {
+        const key = `ocp:pages:${baseKey}`;
+        const c = getViewCache<OcpPagesAndSectionsData>(bid, key);
+        if (c) {
+          setPagesData(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpPagesAndSections(filters), {
+          force,
+        });
+        if (res.ok) {
+          setPagesData(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load page and section report.");
+      } else if (tab === "interactions") {
+        const intKey = `ocp:interactions:${baseKey}`;
+        const heatKey = `ocp:heatmaps:${baseKey}:${pageVersion}:${viewportBucket}`;
+        if (interactionsSub === "interactions") {
+          const c = getViewCache<OcpInteractionsData>(bid, intKey);
+          if (c) {
+            setInteractions(c);
+            hasCached = true;
+          }
+          setRefreshing(!hasCached);
+          const res = await fetchApiCached(bid, intKey, () => getOcpInteractions(filters), {
+            force,
+          });
+          if (res.ok) {
+            setInteractions(res.data);
+            setViewCache(bid, intKey, res.data);
+          } else setError(res.error ?? "Couldn’t load interactions report.");
+        } else {
+          const c = getViewCache<OcpHeatmapsData>(bid, heatKey);
+          if (c) {
+            setHeatmaps(c);
+            hasCached = true;
+          }
+          setRefreshing(!hasCached);
+          const res = await fetchApiCached(
+            bid,
+            heatKey,
+            () => getOcpHeatmaps({ ...filters, pageVersion, viewportBucket }),
+            { force },
+          );
+          if (res.ok) {
+            setHeatmaps(res.data);
+            setViewCache(bid, heatKey, res.data);
+          } else setError(res.error ?? "Couldn’t load heatmaps.");
+        }
+      } else if (tab === "content_media") {
+        if (contentSub === "content") {
+          const key = `ocp:content:${baseKey}`;
+          const c = getViewCache<OcpContentPerformanceData>(bid, key);
+          if (c) {
+            setContent(c);
+            hasCached = true;
+          }
+          setRefreshing(!hasCached);
+          const res = await fetchApiCached(bid, key, () => getOcpContentPerformance(filters), {
+            force,
+          });
+          if (res.ok) {
+            setContent(res.data);
+            setViewCache(bid, key, res.data);
+          } else setError(res.error ?? "Couldn’t load content performance.");
+        } else {
+          const key = `ocp:media:${baseKey}`;
+          const c = getViewCache<OcpMediaData>(bid, key);
+          if (c) {
+            setMedia(c);
+            hasCached = true;
+          }
+          setRefreshing(!hasCached);
+          const res = await fetchApiCached(bid, key, () => getOcpMedia(filters), { force });
+          if (res.ok) {
+            setMedia(res.data);
+            setViewCache(bid, key, res.data);
+          } else setError(res.error ?? "Couldn’t load media engagement.");
+        }
+      } else if (tab === "attribution") {
+        const commKey = `ocp:commercial:${baseKey}`;
+        const expKey = `ocp:experiments:${baseKey}`;
+        const attrKey = `ocp:attribution:${baseKey}`;
+        const cComm = getViewCache<OcpCommercialFunnelData>(bid, commKey);
+        const cExp = getViewCache<OcpExperimentsData>(bid, expKey);
+        const cAttr = getViewCache<OcpAttributionData>(bid, attrKey);
+        if (cComm) {
+          setCommercial(cComm);
+          hasCached = true;
+        }
+        if (cExp) setExperiments(cExp);
+        if (cAttr) setAttribution(cAttr);
+        setRefreshing(!hasCached);
+        const [commRes, expRes, attrRes] = await Promise.all([
+          fetchApiCached(bid, commKey, () => getOcpCommercialFunnel(filters), { force }),
+          fetchApiCached(bid, expKey, () => getOcpExperiments(filters), { force }),
+          fetchApiCached(bid, attrKey, () => getOcpAttribution(filters), { force }),
+        ]);
+        if (commRes.ok) {
+          setCommercial(commRes.data);
+          setViewCache(bid, commKey, commRes.data);
+        } else setError(commRes.error ?? "Couldn’t load commercial attribution.");
+        if (expRes.ok) {
+          setExperiments(expRes.data);
+          setViewCache(bid, expKey, expRes.data);
+        }
+        if (attrRes.ok) {
+          setAttribution(attrRes.data);
+          setViewCache(bid, attrKey, attrRes.data);
+        }
+      } else if (tab === "deployments") {
+        const key = `ocp:deployments:${baseKey}`;
+        const c = getViewCache<OcpDeploymentsData>(bid, key);
+        if (c) {
+          setDeployments(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpDeployments(filters), { force });
+        if (res.ok) {
+          setDeployments(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load deployment comparisons.");
+      } else if (tab === "blueprint") {
+        const key = `ocp:blueprints:${envKey}`;
+        const c = getViewCache<OcpBlueprintListItem[]>(bid, key);
+        if (c) {
+          setBlueprints(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(
+          bid,
+          key,
+          () => getOcpBlueprints({ ...(environmentId ? { environmentId } : {}), limit: 50 }),
+          { force, map: (d) => d.blueprints },
+        );
+        if (res.ok) {
+          setBlueprints(res.data.blueprints);
+          setViewCache(bid, key, res.data.blueprints);
+        } else setError(res.error ?? "Couldn’t load Site Blueprints.");
+      } else if (tab === "health") {
+        const key = `ocp:health:${baseKey}`;
+        const c = getViewCache<OcpHealthData>(bid, key);
+        if (c) {
+          setHealth(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpHealth(filters), { force });
+        if (res.ok) {
+          setHealth(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load website health.");
+      } else if (tab === "ai_agents") {
+        const key = `ocp:ai_agents:${baseKey}`;
+        const c = getViewCache<OcpAiAgentsData>(bid, key);
+        if (c) {
+          setAiAgents(c);
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(bid, key, () => getOcpAiAgents(filters), { force });
+        if (res.ok) {
+          setAiAgents(res.data);
+          setViewCache(bid, key, res.data);
+        } else setError(res.error ?? "Couldn’t load AI agent activity.");
+      } else if (tab === "context") {
+        const key = `ocp:context:${envKey}`;
+        const c = getViewCache<OcpBusinessContext | null>(bid, key);
+        if (c !== undefined) {
+          setBusinessContext({ loaded: true, value: c });
+          hasCached = true;
+        }
+        setRefreshing(!hasCached);
+        const res = await fetchApiCached(
+          bid,
+          key,
+          () => getOcpBusinessContext({ environmentId: environmentId || null }),
+          { force, map: (d) => d.context },
+        );
+        if (res.ok) {
+          setBusinessContext({ loaded: true, value: res.data.context });
+          setViewCache(bid, key, res.data.context);
+        } else setError(res.error ?? "Couldn’t load business context.");
+      }
+
+      setRefreshing(false);
+    },
+    [
+      activeBusiness.id,
+      tab,
+      days,
+      environmentId,
+      device,
+      channel,
+      pathFilter,
+      filters,
+      pageVersion,
+      viewportBucket,
+      interactionsSub,
+      contentSub,
+    ],
+  );
 
   useEffect(() => {
     void loadTab();
   }, [activeBusiness.id, loadTab]);
 
+  // Ensure overview/environment list is available even if user jumps straight to another tab
+  useEffect(() => {
+    if (overview !== null) return;
+    const bid = activeBusiness.id;
+    const key = `ocp:overview:${days}:${environmentId || "all"}:${device}:${channel}:${pathFilter.trim()}`;
+    void fetchApiCached(bid, key, () => getOcpOverview(filters)).then((res) => {
+      if (res.ok) {
+        setOverview(res.data);
+        setViewCache(bid, key, res.data);
+      }
+    });
+  }, [activeBusiness.id, overview, days, environmentId, device, channel, pathFilter, filters]);
+
   const envOptions = overview?.environments ?? [];
+  const showHeatmapsFilters = tab === "interactions" && interactionsSub === "heatmaps";
+
   const activeTabReady =
-    tab === "overview" || tab === "traffic"
+    tab === "overview"
       ? overview !== null
-      : tab === "journeys"
-        ? journeys !== null
-        : tab === "heatmaps"
-          ? heatmaps !== null
-          : tab === "conversions"
-            ? attribution !== null
-            : tab === "content"
-              ? content !== null
-              : tab === "ai_agents"
-                ? aiAgents !== null
-                : health !== null;
+      : tab === "funnels"
+        ? funnels !== null
+        : tab === "journeys"
+          ? journeys !== null
+          : tab === "pages"
+            ? pagesData !== null
+            : tab === "interactions"
+              ? interactionsSub === "interactions"
+                ? interactions !== null
+                : heatmaps !== null
+              : tab === "content_media"
+                ? contentSub === "content"
+                  ? content !== null
+                  : media !== null
+                : tab === "attribution"
+                  ? commercial !== null
+                  : tab === "deployments"
+                    ? deployments !== null
+                    : tab === "blueprint"
+                      ? blueprints !== null
+                      : tab === "health"
+                        ? health !== null
+                        : tab === "ai_agents"
+                          ? aiAgents !== null
+                          : businessContext.loaded;
 
   return (
-    <PageGate ready={overview !== null || error !== null}>
+    <PageGate ready={overview !== null || activeTabReady || error !== null}>
       <div className="ocp-page">
-      <PageHeader
-        title="Website observability"
-        actions={
-          <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
-            Tracking settings
-          </Link>
-        }
-      />
-
-      <div className="frame ocp-filters">
-        <SegmentedControl
-          label="Date range"
-          value={String(days)}
-          options={[
-            { value: "7", label: "7d" },
-            { value: "30", label: "30d" },
-            { value: "90", label: "90d" },
-          ]}
-          onChange={(v) => setDays(v === "7" ? 7 : v === "90" ? 90 : 30)}
+        <PageHeader
+          title="Website observability"
+          actions={
+            <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
+              Tracking settings
+            </Link>
+          }
         />
-        {envOptions.length > 0 && (
-          <select
-            aria-label="Website environment"
-            value={environmentId}
-            onChange={(e) => setEnvironmentId(e.target.value)}
-          >
-            <option value="">All sites ({envOptions.length})</option>
-            {envOptions.map((env) => (
-              <option key={env.id} value={env.id}>
-                {env.name} ({env.environment})
-              </option>
-            ))}
-          </select>
-        )}
-        <select aria-label="Device category" value={device} onChange={(e) => setDevice(e.target.value)}>
-          <option value="all">All devices</option>
-          <option value="mobile">Mobile</option>
-          <option value="desktop">Desktop</option>
-          <option value="tablet">Tablet</option>
-        </select>
-        <select aria-label="Traffic source" value={channel} onChange={(e) => setChannel(e.target.value)}>
-          <option value="all">All sources</option>
-          {Object.entries(CHANNEL_LABELS).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </select>
-        {tab !== "heatmaps" && (
-          <input
-            type="search"
-            placeholder="Filter path (e.g. /work)"
-            value={pathFilter}
-            onChange={(e) => setPathFilter(e.target.value)}
-            aria-label="Filter by path"
+
+        <div className="frame ocp-filters">
+          <SegmentedControl
+            label="Date range"
+            value={String(days)}
+            options={[
+              { value: "7", label: "7d" },
+              { value: "30", label: "30d" },
+              { value: "90", label: "90d" },
+            ]}
+            onChange={(v) => setDays(v === "7" ? 7 : v === "90" ? 90 : 30)}
           />
-        )}
-      </div>
+          {envOptions.length > 0 && (
+            <select
+              aria-label="Website environment"
+              value={environmentId}
+              onChange={(e) => setEnvironmentId(e.target.value)}
+            >
+              <option value="">All sites ({envOptions.length})</option>
+              {envOptions.map((env) => (
+                <option key={env.id} value={env.id}>
+                  {env.name} ({env.environment})
+                </option>
+              ))}
+            </select>
+          )}
+          {tab !== "blueprint" && tab !== "context" && (
+            <>
+              <select
+                aria-label="Device category"
+                value={device}
+                onChange={(e) => setDevice(e.target.value)}
+              >
+                <option value="all">All devices</option>
+                <option value="mobile">Mobile</option>
+                <option value="desktop">Desktop</option>
+                <option value="tablet">Tablet</option>
+              </select>
+              <select
+                aria-label="Traffic source"
+                value={channel}
+                onChange={(e) => setChannel(e.target.value)}
+              >
+                <option value="all">All sources</option>
+                {Object.entries(CHANNEL_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              {!showHeatmapsFilters && (
+                <input
+                  type="search"
+                  placeholder="Filter path (e.g. /pricing)"
+                  value={pathFilter}
+                  onChange={(e) => setPathFilter(e.target.value)}
+                  aria-label="Filter by path"
+                />
+              )}
+            </>
+          )}
+        </div>
 
-      <div className="ocp-tabs-wrap">
-        <SegmentedControl
-          label="Observability section"
-          value={tab}
-          options={[
-            { value: "overview", label: "Overview" },
-            { value: "traffic", label: "Traffic" },
-            { value: "journeys", label: "Journeys" },
-            { value: "heatmaps", label: "Heatmaps" },
-            { value: "conversions", label: "Conversions" },
-            { value: "content", label: "Content" },
-            { value: "ai_agents", label: "AI Agents" },
-            { value: "health", label: "Health" },
-          ]}
-          onChange={(v) => setTab(v as TabId)}
-        />
-      </div>
+        <div className="ocp-tabs-wrap">
+          <SegmentedControl
+            label="Observability section"
+            value={tab}
+            options={[
+              { value: "overview", label: "Overview" },
+              { value: "funnels", label: "Funnels" },
+              { value: "journeys", label: "Journeys" },
+              { value: "pages", label: "Pages" },
+              { value: "interactions", label: "Interactions" },
+              { value: "content_media", label: "Content & Media" },
+              { value: "attribution", label: "Attribution" },
+              { value: "deployments", label: "Deployments" },
+              { value: "blueprint", label: "Blueprint" },
+              { value: "health", label: "Health" },
+              { value: "ai_agents", label: "AI Discovery" },
+              { value: "context", label: "Context" },
+            ]}
+            onChange={(v) => setTab(v as TabId)}
+          />
+        </div>
 
-      {error && (
-        <div className="frame">
-          <div className="frame__state">
-            <p className="form__error" role="alert">
-              {error}
-            </p>
+        {error && (
+          <div className="frame">
+            <div className="frame__state">
+              <p className="form__error" role="alert">
+                {error}
+              </p>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <PageGate ready={activeTabReady || error !== null} delayMs={160}>
-        <div className={refreshing && activeTabReady ? "ocp-panel ocp-panel--busy" : "ocp-panel"}>
-          {!error && tab === "overview" && overview && (
-            <OverviewTab data={overview} />
-          )}
-          {!error && tab === "traffic" && overview && (
-            <TrafficTab data={overview} />
-          )}
-          {!error && tab === "journeys" && journeys && (
-            <JourneysTab data={journeys} />
-          )}
-          {!error && tab === "heatmaps" && heatmaps && (
-            <HeatmapsTab
-              data={heatmaps}
-              onSelectPath={setPathFilter}
-              onSelectVersion={setPageVersion}
-              onSelectViewport={setViewportBucket}
-            />
-          )}
-          {!error && tab === "conversions" && attribution && (
-            <ConversionsTab data={attribution} />
-          )}
-          {!error && tab === "content" && content && (
-            <ContentTab data={content} />
-          )}
-          {!error && tab === "ai_agents" && aiAgents && (
-            <AiAgentsTab data={aiAgents} />
-          )}
-          {!error && tab === "health" && health && (
-            <HealthTab data={health} />
-          )}
-        </div>
-      </PageGate>
-    </div>
+        <PageGate ready={activeTabReady || error !== null} delayMs={160}>
+          <div className={refreshing && activeTabReady ? "ocp-panel ocp-panel--busy" : "ocp-panel"}>
+            {!error && tab === "overview" && overview && (
+              <OverviewTab data={overview} bundle={bundle} />
+            )}
+
+            {!error && tab === "funnels" && funnels && <FunnelsView data={funnels} />}
+
+            {!error && tab === "journeys" && journeys && <JourneysTab data={journeys} />}
+
+            {!error && tab === "pages" && pagesData && <PagesSectionsView data={pagesData} />}
+
+            {!error && tab === "interactions" && (
+              <div className="ocp-stack">
+                <div className="ocp-scope-row">
+                  <div className="ocp-mini-toggle" role="tablist" aria-label="Interactions view">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={interactionsSub === "interactions"}
+                      className={interactionsSub === "interactions" ? "is-active" : ""}
+                      onClick={() => setInteractionsSub("interactions")}
+                    >
+                      CTAs, Navigation &amp; Forms
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={interactionsSub === "heatmaps"}
+                      className={interactionsSub === "heatmaps" ? "is-active" : ""}
+                      onClick={() => setInteractionsSub("heatmaps")}
+                    >
+                      Click &amp; Scroll Heatmaps
+                    </button>
+                  </div>
+                </div>
+                {interactionsSub === "interactions" && interactions && (
+                  <InteractionsView data={interactions} />
+                )}
+                {interactionsSub === "heatmaps" && heatmaps && (
+                  <HeatmapsTab
+                    data={heatmaps}
+                    onSelectPath={setPathFilter}
+                    onSelectVersion={setPageVersion}
+                    onSelectViewport={setViewportBucket}
+                  />
+                )}
+              </div>
+            )}
+
+            {!error && tab === "content_media" && (
+              <div className="ocp-stack">
+                <div className="ocp-scope-row">
+                  <div className="ocp-mini-toggle" role="tablist" aria-label="Content and media view">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={contentSub === "content"}
+                      className={contentSub === "content" ? "is-active" : ""}
+                      onClick={() => setContentSub("content")}
+                    >
+                      Content performance
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={contentSub === "media"}
+                      className={contentSub === "media" ? "is-active" : ""}
+                      onClick={() => setContentSub("media")}
+                    >
+                      Media engagement
+                    </button>
+                  </div>
+                </div>
+                {contentSub === "content" && content && <ContentTab data={content} />}
+                {contentSub === "media" && media && <MediaView data={media} />}
+              </div>
+            )}
+
+            {!error && tab === "attribution" && commercial && (
+              <div className="ocp-stack">
+                <CommercialAttributionView commercial={commercial} experiments={experiments} />
+                {attribution && attribution.byContentSlug.length > 0 && (
+                  <div className="frame">
+                    <div className="frame__head">
+                      <h2 className="frame__title">Attributed content slugs</h2>
+                    </div>
+                    <div style={{ overflowX: "auto" }}>
+                      <table className="ocp-table">
+                        <thead>
+                          <tr>
+                            <th>Content slug</th>
+                            <th className="num">Leads</th>
+                            <th className="num">Won</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {attribution.byContentSlug.map((s) => (
+                            <tr key={s.slug}>
+                              <td className="mono">{s.slug}</td>
+                              <td className="num" data-label="Leads">
+                                {s.leads}
+                              </td>
+                              <td className="num" data-label="Won">
+                                {s.wonDeals}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!error && tab === "deployments" && deployments && (
+              <DeploymentsView data={deployments} />
+            )}
+
+            {!error && tab === "blueprint" && blueprints !== null && (
+              <BlueprintInspectorView
+                blueprints={blueprints}
+                onRefresh={() => {
+                  invalidateViewCache(activeBusiness.id, "ocp:blueprints:");
+                  void loadTab(true);
+                }}
+              />
+            )}
+
+            {!error && tab === "health" && health && <HealthTab data={health} />}
+
+            {!error && tab === "ai_agents" && aiAgents && <AiAgentsTab data={aiAgents} />}
+
+            {!error && tab === "context" && businessContext.loaded && (
+              <BusinessContextView
+                environmentId={environmentId}
+                environments={envOptions}
+                initialContext={businessContext.value}
+                canManage={canManage}
+                onSaved={(saved, scopeEnvId) => {
+                  const key = `ocp:context:${scopeEnvId || "all"}`;
+                  setViewCache(activeBusiness.id, key, saved);
+                  invalidateViewCache(activeBusiness.id, "ocp:bundle:");
+                  if ((scopeEnvId || "") === environmentId) {
+                    setBusinessContext({ loaded: true, value: saved });
+                  }
+                }}
+              />
+            )}
+          </div>
+        </PageGate>
+      </div>
     </PageGate>
   );
 }
 
-function OverviewTab({ data }: { data: OcpOverviewData }) {
+function OverviewTab({
+  data,
+  bundle,
+}: {
+  data: OcpOverviewData;
+  bundle: OcpIntelligenceContextBundle | null;
+}) {
   const intents =
     data.measured.callClicks +
     data.measured.whatsappClicks +
@@ -400,9 +785,12 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
     data.measured.formStarts;
   const confirmed = data.measured.confirmedEnquiries + data.measured.confirmedBookings;
   const maxViews = Math.max(1, ...data.dailySeries.map((d) => d.pageviews));
+  const deltas = bundle?.deltas ?? {};
 
   return (
     <div className="ocp-stack">
+      {bundle?.dataQuality && <DataQualityBadge quality={bundle.dataQuality} />}
+
       <div className="frame">
         <div className="frame__head">
           <h2 className="frame__title">Key metrics</h2>
@@ -414,12 +802,16 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
           <div className="analytics-stat">
             <dt className="analytics-stat__label">Pageviews (measured)</dt>
             <dd className="analytics-stat__val num">{data.measured.pageviews.toLocaleString()}</dd>
-            <dd className="analytics-stat__sub">First-party cookieless</dd>
+            <dd className="analytics-stat__sub">
+              {bundle ? <DeltaPill value={deltas.pageviewsPct} /> : "First-party cookieless"}
+            </dd>
           </div>
           <div className="analytics-stat">
             <dt className="analytics-stat__label">Sessions (estimated)</dt>
             <dd className="analytics-stat__val num">{data.estimated.sessions.toLocaleString()}</dd>
-            <dd className="analytics-stat__sub">Per-site sessionStorage</dd>
+            <dd className="analytics-stat__sub">
+              {bundle ? <DeltaPill value={deltas.sessionsPct} /> : "Per-site sessionStorage"}
+            </dd>
           </div>
           <div className="analytics-stat">
             <dt className="analytics-stat__label">Intent clicks (measured)</dt>
@@ -433,13 +825,34 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
             <dt className="analytics-stat__label">Confirmed leads</dt>
             <dd className="analytics-stat__val num">{confirmed.toLocaleString()}</dd>
             <dd className="analytics-stat__sub">
-              {data.estimated.conversionRatePct !== null
-                ? `${data.estimated.conversionRatePct}% of sessions`
-                : "Server-confirmed"}
+              {bundle ? (
+                <span className="ocp-head-row" style={{ gap: 6 }}>
+                  <DeltaPill value={deltas.confirmedLeadsPct} />
+                  {deltas.conversionRatePts !== undefined && deltas.conversionRatePts !== null && (
+                    <DeltaPill value={deltas.conversionRatePts} unit=" pts" />
+                  )}
+                </span>
+              ) : data.estimated.conversionRatePct !== null ? (
+                `${data.estimated.conversionRatePct}% of sessions`
+              ) : (
+                "Server-confirmed"
+              )}
             </dd>
           </div>
         </dl>
       </div>
+
+      {bundle && (deltas.lcpMsDelta !== null || deltas.jsErrorsPct !== null) && (
+        <div className="frame">
+          <div className="frame__head">
+            <h2 className="frame__title">Reliability &amp; speed vs prior {data.rangeDays}d</h2>
+            <div className="ocp-head-row">
+              <DeltaPill value={deltas.lcpMsDelta} unit=" ms" invertGood label="LCP" />
+              <DeltaPill value={deltas.jsErrorsPct} unit="%" invertGood label="JS errors" />
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="frame">
         <div className="frame__head">
@@ -488,10 +901,18 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
                   {data.topPages.slice(0, 10).map((p) => (
                     <tr key={p.path}>
                       <td className="mono">{p.path}</td>
-                      <td className="num" data-label="Views">{p.pageviews.toLocaleString()}</td>
-                      <td className="num" data-label="Avg scroll">{p.avgScrollPct !== null ? `${p.avgScrollPct}%` : "—"}</td>
-                      <td className="num" data-label="Intents">{p.intentClicks}</td>
-                      <td className="num" data-label="Leads">{p.confirmedLeads}</td>
+                      <td className="num" data-label="Views">
+                        {p.pageviews.toLocaleString()}
+                      </td>
+                      <td className="num" data-label="Avg scroll">
+                        {p.avgScrollPct !== null ? `${p.avgScrollPct}%` : "—"}
+                      </td>
+                      <td className="num" data-label="Intents">
+                        {p.intentClicks}
+                      </td>
+                      <td className="num" data-label="Leads">
+                        {p.confirmedLeads}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -503,6 +924,9 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
         <div className="frame">
           <div className="frame__head">
             <h2 className="frame__title">Acquisition channels</h2>
+            <span className="field__hint" style={{ margin: 0 }}>
+              Unknown never merged into direct
+            </span>
           </div>
           {data.channels.length === 0 ? (
             <p className="field__hint ocp-pad">No acquisition data yet.</p>
@@ -521,57 +945,21 @@ function OverviewTab({ data }: { data: OcpOverviewData }) {
                   {data.channels.map((ch) => (
                     <tr key={ch.channel}>
                       <td>{CHANNEL_LABELS[ch.channel] ?? ch.channel}</td>
-                      <td className="num" data-label="Sessions">{ch.sessions}</td>
-                      <td className="num" data-label="Views">{ch.pageviews}</td>
-                      <td className="num" data-label="Leads">{ch.conversions}</td>
+                      <td className="num" data-label="Sessions">
+                        {ch.sessions}
+                      </td>
+                      <td className="num" data-label="Views">
+                        {ch.pageviews}
+                      </td>
+                      <td className="num" data-label="Leads">
+                        {ch.conversions}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TrafficTab({ data }: { data: OcpOverviewData }) {
-  return (
-    <div className="ocp-stack">
-      <div className="frame">
-        <div className="frame__head">
-          <h2 className="frame__title">Channels (unknown never merged into direct)</h2>
-        </div>
-        <div style={{ overflowX: "auto" }}>
-          <table className="ocp-table">
-            <thead>
-              <tr>
-                <th>Channel</th>
-                <th className="num">Sessions (est.)</th>
-                <th className="num">Pageviews (measured)</th>
-                <th className="num">Confirmed leads</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.channels.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="field__hint">
-                    No traffic recorded yet.
-                  </td>
-                </tr>
-              ) : (
-                data.channels.map((ch) => (
-                  <tr key={ch.channel}>
-                    <td>{CHANNEL_LABELS[ch.channel] ?? ch.channel}</td>
-                    <td className="num" data-label="Sessions (est.)">{ch.sessions}</td>
-                    <td className="num" data-label="Pageviews">{ch.pageviews}</td>
-                    <td className="num" data-label="Confirmed leads">{ch.conversions}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
         </div>
       </div>
 
@@ -600,8 +988,12 @@ function TrafficTab({ data }: { data: OcpOverviewData }) {
                       <td data-label="Source / Medium">
                         {c.utmSource ?? "—"} / {c.utmMedium ?? "—"}
                       </td>
-                      <td className="num" data-label="Sessions">{c.sessions}</td>
-                      <td className="num" data-label="Converted">{c.conversions}</td>
+                      <td className="num" data-label="Sessions">
+                        {c.sessions}
+                      </td>
+                      <td className="num" data-label="Converted">
+                        {c.conversions}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -631,9 +1023,15 @@ function TrafficTab({ data }: { data: OcpOverviewData }) {
                   {data.devices.map((d) => (
                     <tr key={d.device}>
                       <td style={{ textTransform: "capitalize" }}>{d.device}</td>
-                      <td className="num" data-label="Sessions">{d.sessions}</td>
-                      <td className="num" data-label="Views">{d.pageviews}</td>
-                      <td className="num" data-label="Avg scroll">{d.avgMaxScrollPct}%</td>
+                      <td className="num" data-label="Sessions">
+                        {d.sessions}
+                      </td>
+                      <td className="num" data-label="Views">
+                        {d.pageviews}
+                      </td>
+                      <td className="num" data-label="Avg scroll">
+                        {d.avgMaxScrollPct}%
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -661,7 +1059,7 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
     <div className="ocp-stack">
       <div className="frame">
         <div className="frame__head">
-          <h2 className="frame__title">Conversion funnel</h2>
+          <h2 className="frame__title">Journey progression</h2>
         </div>
         <div className="ocp-funnel">
           {steps.map((s) => (
@@ -702,8 +1100,12 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
                 {data.topEntryPages.map((p) => (
                   <tr key={p.path}>
                     <td className="mono">{p.path}</td>
-                    <td className="num" data-label="Sessions">{p.sessions}</td>
-                    <td className="num" data-label="Converted">{p.converted}</td>
+                    <td className="num" data-label="Sessions">
+                      {p.sessions}
+                    </td>
+                    <td className="num" data-label="Converted">
+                      {p.converted}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -727,8 +1129,12 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
                 {data.topExitPages.map((p) => (
                   <tr key={p.path}>
                     <td className="mono">{p.path}</td>
-                    <td className="num" data-label="Sessions">{p.sessions}</td>
-                    <td className="num" data-label="Converted">{p.converted}</td>
+                    <td className="num" data-label="Sessions">
+                      {p.sessions}
+                    </td>
+                    <td className="num" data-label="Converted">
+                      {p.converted}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -761,8 +1167,12 @@ function JourneysTab({ data }: { data: OcpJourneysData }) {
                 data.commonPaths.map((cp, idx) => (
                   <tr key={idx}>
                     <td className="mono">{cp.sequence.join(" → ")}</td>
-                    <td className="num" data-label="Sessions">{cp.sessions}</td>
-                    <td className="num" data-label="Converted">{cp.converted}</td>
+                    <td className="num" data-label="Sessions">
+                      {cp.sessions}
+                    </td>
+                    <td className="num" data-label="Converted">
+                      {cp.converted}
+                    </td>
                   </tr>
                 ))
               )}
@@ -840,7 +1250,12 @@ function HeatmapsTab({
             </span>
           </div>
           <div className="ocp-heat-wrap">
-            <svg viewBox="0 0 50 100" className="ocp-heat-svg" role="img" aria-label="Aggregated click heatmap">
+            <svg
+              viewBox="0 0 50 100"
+              className="ocp-heat-svg"
+              role="img"
+              aria-label="Aggregated click heatmap"
+            >
               <rect x="0" y="0" width="50" height="100" fill="rgba(15,23,42,0.03)" />
               {[25, 50, 75].map((y) => (
                 <line
@@ -871,14 +1286,18 @@ function HeatmapsTab({
                     <title>
                       {cell.clicks} click{cell.clicks === 1 ? "" : "s"}
                       {cell.frustrationClicks ? `, ${cell.frustrationClicks} frustration` : ""}
-                      {cell.nonInteractiveClicks ? `, ${cell.nonInteractiveClicks} non-interactive` : ""}
+                      {cell.nonInteractiveClicks
+                        ? `, ${cell.nonInteractiveClicks} non-interactive`
+                        : ""}
                     </title>
                   </circle>
                 );
               })}
             </svg>
             {data.grid.length === 0 && (
-              <p className="field__hint ocp-heat-empty">No click coordinates recorded for this selection yet.</p>
+              <p className="field__hint ocp-heat-empty">
+                No click coordinates recorded for this selection yet.
+              </p>
             )}
           </div>
         </div>
@@ -906,7 +1325,9 @@ function HeatmapsTab({
                   <div className="ocp-funnel__track">
                     <div
                       className="ocp-funnel__fill"
-                      style={{ width: `${Math.max(2, Math.round((row.count / maxScroll) * 100))}%` }}
+                      style={{
+                        width: `${Math.max(2, Math.round((row.count / maxScroll) * 100))}%`,
+                      }}
                     />
                   </div>
                 </div>
@@ -940,10 +1361,18 @@ function HeatmapsTab({
                     data.sections.map((s) => (
                       <tr key={s.sectionId}>
                         <td className="mono">{s.sectionId}</td>
-                        <td className="num" data-label="Views">{s.impressions}</td>
-                        <td className="num" data-label="Avg active">{fmtMs(s.avgActiveViewMs)}</td>
-                        <td className="num" data-label="CTAs">{s.ctaClicks}</td>
-                        <td className="num" data-label="Exits">{s.exitsAfter}</td>
+                        <td className="num" data-label="Views">
+                          {s.impressions}
+                        </td>
+                        <td className="num" data-label="Avg active">
+                          {fmtMs(s.avgActiveViewMs)}
+                        </td>
+                        <td className="num" data-label="CTAs">
+                          {s.ctaClicks}
+                        </td>
+                        <td className="num" data-label="Exits">
+                          {s.exitsAfter}
+                        </td>
                       </tr>
                     ))
                   )}
@@ -980,176 +1409,18 @@ function HeatmapsTab({
                 data.semanticTargets.map((t, idx) => (
                   <tr key={`${t.sectionId}-${t.semanticTarget}-${idx}`}>
                     <td className="mono">{t.semanticTarget}</td>
-                    <td className="mono" data-label="Section">{t.sectionId}</td>
-                    <td className="num" data-label="Clicks">{t.clicks}</td>
-                    <td className="num" data-label="Frustration">{t.frustrationClicks}</td>
-                    <td className="num" data-label="Non-interactive">{t.nonInteractiveClicks}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ConversionsTab({ data }: { data: OcpAttributionData }) {
-  const t = data.totals;
-  return (
-    <div className="ocp-stack">
-      <div className="frame">
-        <div className="frame__head">
-          <h2 className="frame__title">Attributed business outcomes</h2>
-        </div>
-        <dl className="analytics-grid">
-          <div className="analytics-stat">
-            <dt className="analytics-stat__label">Attributed leads</dt>
-            <dd className="analytics-stat__val num">{t.attributedLeads}</dd>
-            <dd className="analytics-stat__sub">{t.linkedRepairs} linked repairs</dd>
-          </div>
-          <div className="analytics-stat">
-            <dt className="analytics-stat__label">Pipeline status</dt>
-            <dd className="analytics-stat__val num">{t.wonDeals} won</dd>
-            <dd className="analytics-stat__sub">
-              {t.openDeals} open · {t.lostDeals} lost
-            </dd>
-          </div>
-          <div className="analytics-stat">
-            <dt className="analytics-stat__label">Median response</dt>
-            <dd className="analytics-stat__val num">{fmtMins(t.medianResponseMinutes)}</dd>
-            <dd className="analytics-stat__sub">Submit to first reply/note</dd>
-          </div>
-          <div className="analytics-stat">
-            <dt className="analytics-stat__label">Attributed revenue</dt>
-            <dd className="analytics-stat__val num">
-              {data.revenueVisible && t.attributedRevenueCents !== null
-                ? formatAud(t.attributedRevenueCents)
-                : "Restricted"}
-            </dd>
-            <dd className="analytics-stat__sub">
-              {data.revenueVisible ? "Won deals only" : "Owner/admin only"}
-            </dd>
-          </div>
-        </dl>
-      </div>
-
-      <div className="ocp-two-col">
-        <div className="frame">
-          <div className="frame__head">
-            <h2 className="frame__title">By source channel</h2>
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Channel</th>
-                  <th className="num">Leads</th>
-                  <th className="num">Won</th>
-                  {data.revenueVisible && <th className="num">Revenue</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {data.byChannel.map((c) => (
-                  <tr key={c.channel}>
-                    <td>{CHANNEL_LABELS[c.channel] ?? c.channel}</td>
-                    <td className="num" data-label="Leads">{c.leads}</td>
-                    <td className="num" data-label="Won">{c.wonDeals}</td>
-                    {data.revenueVisible && (
-                      <td className="num" data-label="Revenue">
-                        {c.attributedRevenueCents !== null
-                          ? formatAud(c.attributedRevenueCents)
-                          : "—"}
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="frame">
-          <div className="frame__head">
-            <h2 className="frame__title">By entry page &amp; content</h2>
-          </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Page / slug</th>
-                  <th className="num">Leads</th>
-                  <th className="num">Won</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.byEntryPath.map((p) => (
-                  <tr key={`ep-${p.path}`}>
-                    <td className="mono">{p.path}</td>
-                    <td className="num" data-label="Leads">{p.leads}</td>
-                    <td className="num" data-label="Won">{p.wonDeals}</td>
-                  </tr>
-                ))}
-                {data.byContentSlug.map((s) => (
-                  <tr key={`sl-${s.slug}`}>
-                    <td className="mono">content: {s.slug}</td>
-                    <td className="num" data-label="Leads">{s.leads}</td>
-                    <td className="num" data-label="Won">{s.wonDeals}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div className="frame">
-        <div className="frame__head">
-          <h2 className="frame__title">Recent attributed submissions</h2>
-        </div>
-        <div style={{ overflowX: "auto" }}>
-          <table className="ocp-table">
-            <thead>
-              <tr>
-                <th>Reference</th>
-                <th>Channel</th>
-                <th>Entry → Conversion</th>
-                <th>Status</th>
-                <th className="num">Response</th>
-                {data.revenueVisible && <th className="num">Value</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {data.recentAttributions.length === 0 ? (
-                <tr>
-                  <td colSpan={data.revenueVisible ? 6 : 5} className="field__hint">
-                    No attributed leads recorded in this range.
-                  </td>
-                </tr>
-              ) : (
-                data.recentAttributions.map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      {row.clientId ? (
-                        <Link to={`/app/customers/${row.clientId}`}>
-                          {row.externalReference || "Open lead"}
-                        </Link>
-                      ) : (
-                        row.externalReference || "Anonymised"
-                      )}
+                    <td className="mono" data-label="Section">
+                      {t.sectionId}
                     </td>
-                    <td data-label="Channel">{CHANNEL_LABELS[row.sourceChannel] ?? row.sourceChannel}</td>
-                    <td className="mono" data-label="Path">
-                      {row.entryPath ?? "—"} → {row.conversionPath ?? "—"}
+                    <td className="num" data-label="Clicks">
+                      {t.clicks}
                     </td>
-                    <td data-label="Status">{row.opportunityStatus ?? "lead"}</td>
-                    <td className="num" data-label="Response">{fmtMins(row.responseMinutes)}</td>
-                    {data.revenueVisible && (
-                      <td className="num" data-label="Value">
-                        {row.valueCents !== null ? formatAud(row.valueCents) : "—"}
-                      </td>
-                    )}
+                    <td className="num" data-label="Frustration">
+                      {t.frustrationClicks}
+                    </td>
+                    <td className="num" data-label="Non-interactive">
+                      {t.nonInteractiveClicks}
+                    </td>
                   </tr>
                 ))
               )}
@@ -1166,7 +1437,7 @@ function ContentTab({ data }: { data: OcpContentPerformanceData }) {
     <div className="ocp-stack">
       <div className="frame">
         <div className="frame__head">
-          <h2 className="frame__title">Repair gallery &amp; article performance</h2>
+          <h2 className="frame__title">Content performance</h2>
           <span className="pill">
             {data.searchConsoleReady ? "GSC connected" : "GSC slot ready"}
           </span>
@@ -1203,11 +1474,21 @@ function ContentTab({ data }: { data: OcpContentPerformanceData }) {
                         {item.manufacturer} · {item.deviceCategory}
                       </div>
                     </td>
-                    <td data-label="Type">{item.contentType === "repair_case" ? "Repair case" : "Article"}</td>
-                    <td className="num" data-label="Published">{fmtShortDate(item.publishedAt)}</td>
-                    <td className="num" data-label="Views">{item.pageviews}</td>
-                    <td className="num" data-label="Organic">{item.organicPageviews}</td>
-                    <td className="num" data-label="Leads">{item.attributedLeads}</td>
+                    <td data-label="Type">
+                      {item.contentType === "repair_case" ? "Case study" : "Article"}
+                    </td>
+                    <td className="num" data-label="Published">
+                      {fmtShortDate(item.publishedAt)}
+                    </td>
+                    <td className="num" data-label="Views">
+                      {item.pageviews}
+                    </td>
+                    <td className="num" data-label="Organic">
+                      {item.organicPageviews}
+                    </td>
+                    <td className="num" data-label="Leads">
+                      {item.attributedLeads}
+                    </td>
                     <td className="num" data-label="Conv.">
                       {item.conversionRatePct !== null ? `${item.conversionRatePct}%` : "—"}
                     </td>
@@ -1222,29 +1503,43 @@ function ContentTab({ data }: { data: OcpContentPerformanceData }) {
       <div className="ocp-two-col">
         <div className="frame">
           <div className="frame__head">
-            <h2 className="frame__title">By device &amp; manufacturer</h2>
+            <h2 className="frame__title">By category</h2>
           </div>
           <div style={{ overflowX: "auto" }}>
             <table className="ocp-table">
               <thead>
                 <tr>
                   <th>Category</th>
-                  <th>Manufacturer</th>
-                  <th className="num">Cases</th>
+                  <th>Group</th>
+                  <th className="num">Items</th>
                   <th className="num">Views</th>
                   <th className="num">Leads</th>
                 </tr>
               </thead>
               <tbody>
-                {data.byCategory.map((c) => (
-                  <tr key={`${c.deviceCategory}-${c.manufacturer}`}>
-                    <td>{c.deviceCategory}</td>
-                    <td data-label="Manufacturer">{c.manufacturer}</td>
-                    <td className="num" data-label="Cases">{c.items}</td>
-                    <td className="num" data-label="Views">{c.pageviews}</td>
-                    <td className="num" data-label="Leads">{c.attributedLeads}</td>
+                {data.byCategory.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="field__hint">
+                      No categories recorded yet.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  data.byCategory.map((c) => (
+                    <tr key={`${c.deviceCategory}-${c.manufacturer}`}>
+                      <td>{c.deviceCategory}</td>
+                      <td data-label="Group">{c.manufacturer}</td>
+                      <td className="num" data-label="Items">
+                        {c.items}
+                      </td>
+                      <td className="num" data-label="Views">
+                        {c.pageviews}
+                      </td>
+                      <td className="num" data-label="Leads">
+                        {c.attributedLeads}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1272,8 +1567,12 @@ function ContentTab({ data }: { data: OcpContentPerformanceData }) {
                   .map((d) => (
                     <tr key={d.day}>
                       <td className="num">{d.day}</td>
-                      <td className="num" data-label="Views">{d.totalPageviews}</td>
-                      <td className="num" data-label="Organic">{d.organicPageviews}</td>
+                      <td className="num" data-label="Views">
+                        {d.totalPageviews}
+                      </td>
+                      <td className="num" data-label="Organic">
+                        {d.organicPageviews}
+                      </td>
                       <td data-label="Published">
                         {d.publishedItems.length > 0
                           ? d.publishedItems.map((p) => p.title).join(", ")
@@ -1292,7 +1591,13 @@ function ContentTab({ data }: { data: OcpContentPerformanceData }) {
 
 function HealthTab({ data }: { data: OcpHealthData }) {
   const vitalRatingColor = (rating: string | null) =>
-    rating === "good" ? "#15803d" : rating === "needs-improvement" ? "#b45309" : rating === "poor" ? "#b91c1c" : "var(--muted)";
+    rating === "good"
+      ? "#15803d"
+      : rating === "needs-improvement"
+        ? "#b45309"
+        : rating === "poor"
+          ? "#b91c1c"
+          : "var(--muted)";
 
   return (
     <div className="ocp-stack">
@@ -1303,7 +1608,10 @@ function HealthTab({ data }: { data: OcpHealthData }) {
         <dl className="analytics-grid">
           <div className="analytics-stat">
             <dt className="analytics-stat__label">LCP (avg)</dt>
-            <dd className="analytics-stat__val num" style={{ color: vitalRatingColor(data.vitals.lcp.rating) }}>
+            <dd
+              className="analytics-stat__val num"
+              style={{ color: vitalRatingColor(data.vitals.lcp.rating) }}
+            >
               {fmtMs(data.vitals.lcp.avgMs)}
             </dd>
             <dd className="analytics-stat__sub">
@@ -1312,7 +1620,10 @@ function HealthTab({ data }: { data: OcpHealthData }) {
           </div>
           <div className="analytics-stat">
             <dt className="analytics-stat__label">INP (avg)</dt>
-            <dd className="analytics-stat__val num" style={{ color: vitalRatingColor(data.vitals.inp.rating) }}>
+            <dd
+              className="analytics-stat__val num"
+              style={{ color: vitalRatingColor(data.vitals.inp.rating) }}
+            >
               {fmtMs(data.vitals.inp.avgMs)}
             </dd>
             <dd className="analytics-stat__sub">
@@ -1321,7 +1632,10 @@ function HealthTab({ data }: { data: OcpHealthData }) {
           </div>
           <div className="analytics-stat">
             <dt className="analytics-stat__label">CLS (avg)</dt>
-            <dd className="analytics-stat__val num" style={{ color: vitalRatingColor(data.vitals.cls.rating) }}>
+            <dd
+              className="analytics-stat__val num"
+              style={{ color: vitalRatingColor(data.vitals.cls.rating) }}
+            >
               {data.vitals.cls.avg !== null ? data.vitals.cls.avg : "—"}
             </dd>
             <dd className="analytics-stat__sub">
@@ -1365,9 +1679,13 @@ function HealthTab({ data }: { data: OcpHealthData }) {
                 data.recentErrors.map((err, idx) => (
                   <tr key={idx}>
                     <td>{err.errorKind}</td>
-                    <td className="mono" data-label="Path">{err.path}</td>
+                    <td className="mono" data-label="Path">
+                      {err.path}
+                    </td>
                     <td data-label="Message">{err.message}</td>
-                    <td className="num" data-label="Count">{err.count}</td>
+                    <td className="num" data-label="Count">
+                      {err.count}
+                    </td>
                   </tr>
                 ))
               )}
@@ -1404,8 +1722,12 @@ function HealthTab({ data }: { data: OcpHealthData }) {
                   <td className="num" data-label="SDK / Protocol">
                     {env.sdkVersion} / {env.protocolVersion}
                   </td>
-                  <td className="num" data-label="Last event">{fmtShortDate(env.lastEventAt)}</td>
-                  <td className="num" data-label="Raw TTL">{env.retentionDays}d</td>
+                  <td className="num" data-label="Last event">
+                    {fmtShortDate(env.lastEventAt)}
+                  </td>
+                  <td className="num" data-label="Raw TTL">
+                    {env.retentionDays}d
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1424,7 +1746,7 @@ function AiAgentsTab({ data }: { data: OcpAiAgentsData }) {
     <div className="ocp-stack">
       <div className="frame">
         <div className="frame__head">
-          <h2 className="frame__title">AI agent activity</h2>
+          <h2 className="frame__title">AI discovery &amp; agent activity</h2>
           <span className="field__hint" style={{ margin: 0 }}>
             Separate from human pageviews &amp; sessions
           </span>

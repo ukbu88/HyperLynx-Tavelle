@@ -13,9 +13,9 @@ flowchart TB
     SYN["Synthetic SaaS / Future 4th Site"]
   end
 
-  WEB["@hyperlynx/ocp-web (0.3.0)\nZero-dep browser SDK · attribution · leads · React hooks · Next proxy · Node HMAC handshake"]
-  CON["@hyperlynx/ocp-contracts (0.3.0)\nCanonical Zod schemas · versioning · capabilities · intents · events · publishing"]
-  HOST["@hyperlynx/ocp-host (0.3.0)\nHandshake · replay ledger · ingestion · rollups · attribution · publishing dispatch"]
+  WEB["@hyperlynx/ocp-web (0.4.0)\nZero-dep browser SDK · Phase 04 telemetry · attribution · leads · React hooks · Next proxy · Node blueprint generator & HMAC handshake"]
+  CON["@hyperlynx/ocp-contracts (0.4.0)\nCanonical Zod schemas · versioning (2026-03/2026-04) · capabilities · blueprints · events · context · analytics"]
+  HOST["@hyperlynx/ocp-host (0.4.0)\nHandshake · blueprints · replay ledger · ingestion · funnels · analytics engine · commercial attribution · intelligence bundle"]
 
   subgraph Hosts["OCP Host Applications"]
     TAV["Tavelle (D1 + CRM Outcomes Adapters)"]

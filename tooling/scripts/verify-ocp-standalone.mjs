@@ -29,6 +29,9 @@ async function main() {
   const webPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-web");
   const hostPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-host");
   assert.ok(contractsPkg && webPkg && hostPkg, "Missing packed OCP packages in manifest.json");
+  assert.equal(contractsPkg.version, "0.4.0");
+  assert.equal(webPkg.version, "0.4.0");
+  assert.equal(hostPkg.version, "0.4.0");
 
   const tempDir = await mkdtemp(join(tmpdir(), "ocp-standalone-verify-"));
   console.log(`[ocp:verify] Isolated install dir: ${tempDir}`);
@@ -43,39 +46,44 @@ async function main() {
     const webTgz = resolve(packDir, webPkg.filename);
     const hostTgz = resolve(packDir, hostPkg.filename);
 
-    console.log("[ocp:verify] Installing all 3 packed OCP tarballs outside monorepo...");
+    console.log("[ocp:verify] Installing all 3 packed 0.4.0 OCP tarballs outside monorepo...");
     run(
       npmBin,
       ["install", "--no-audit", "--no-fund", contractsTgz, webTgz, hostTgz, "zod@^4.1.12"],
       tempDir,
     );
 
-    // 1. Verify browser-safe modules in @hyperlynx/ocp-web have ZERO node:* imports.
+    // 1. Verify browser-safe modules in @hyperlynx/ocp-web have ZERO node:* and zero ./blueprint imports.
     for (const rel of [
       "dist/index.js",
+      "dist/client.js",
       "dist/react.js",
       "dist/attribution.js",
-      "dist/client.js",
       "dist/privacy.js",
-      "dist/agents.js",
       "dist/transport.js",
+      "dist/agents.js",
       "dist/types.js",
       "dist/leads.js",
     ]) {
       const src = await readFile(join(tempDir, "node_modules/@hyperlynx/ocp-web", rel), "utf8");
       assert.ok(
-        !/from\s+["']node:/.test(src) && !/require\(["']node:/.test(src),
+        !/from\s+["']node:/.test(src) && !/require\(\s*["']node:/.test(src) && !/import\(\s*["']node:/.test(src),
         `Browser-safe module ${rel} must not import node:* modules.`,
+      );
+      assert.ok(
+        !/from\s+["']\.\/blueprint(?:\.js)?["']/.test(src) && !/require\(\s*["']\.\/blueprint(?:\.js)?["']\)/.test(src),
+        `Browser-safe module ${rel} must not import ./blueprint.`,
       );
     }
 
-    // 2. Run independent Reference Host (@hyperlynx/ocp-host) + Synthetic Website (@hyperlynx/ocp-web) verification.
+    // 2. Run independent Reference Host (@hyperlynx/ocp-host) + Synthetic Website (@hyperlynx/ocp-web) Phase 03 + Phase 04 E2E verification.
     const testScriptPath = join(tempDir, "run-reference-host-and-site.mjs");
     const fixturesJsonUrl = pathToFileURL(fixturesDir).href;
     const script = `
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -85,18 +93,20 @@ import {
   OcpLegacyConnectorPublishPayloadSchema,
   OcpPublishContentPayloadSchema,
   OcpPublicEventBatchInputSchema,
+  OcpSiteBlueprintSchema,
 } from "@hyperlynx/ocp-contracts";
 import {
   OCP_SDK_VERSION,
   createOcpClient,
   sanitizeOcpAttribution,
 } from "@hyperlynx/ocp-web";
-import { sendOcpHandshake } from "@hyperlynx/ocp-web/handshake";
+import { extractNextAppBlueprint } from "@hyperlynx/ocp-web/blueprint";
+import { sendOcpHandshake, sendOcpHandshakeFromManifest } from "@hyperlynx/ocp-web/handshake";
 import { sendOcpLead } from "@hyperlynx/ocp-web/leads";
 import { createInMemoryOutcomesAdapter, createMemoryOcpHost } from "@hyperlynx/ocp-host/memory";
 
 assert.equal(OCP_PROTOCOL_VERSION, "2026-03");
-assert.equal(OCP_SDK_VERSION, "0.3.0");
+assert.equal(OCP_SDK_VERSION, "0.4.0");
 
 // Verify backward compatibility fixtures against installed @hyperlynx/ocp-contracts.
 const fixDir = fileURLToPath("${fixturesJsonUrl}");
@@ -109,6 +119,151 @@ assert.ok(OcpPublicEventBatchInputSchema.safeParse(fx020.batch).success);
 assert.ok(OcpHandshakeInputSchema.safeParse(fx020.handshake).success);
 assert.ok(OcpLegacyConnectorPublishPayloadSchema.safeParse(fxPub.legacyPublish).success);
 assert.ok(OcpPublishContentPayloadSchema.safeParse(fxPub.canonicalPublish).success);
+
+// ---------------------------------------------------------------------------
+// Step 1 & 2: Build-time Blueprint extraction + deterministic hash verification
+// ---------------------------------------------------------------------------
+const siteDir = join(process.cwd(), "synthetic-next-site");
+await mkdir(join(siteDir, "src/app/pricing"), { recursive: true });
+await mkdir(join(siteDir, "src/app/demo"), { recursive: true });
+await mkdir(join(siteDir, ".ocp"), { recursive: true });
+
+await writeFile(
+  join(siteDir, "hyperlynx.manifest.json"),
+  JSON.stringify({
+    manifestVersion: "1",
+    protocolVersion: "2026-03",
+    appId: "synthetic-saas",
+    name: "Synthetic SaaS",
+    kind: "web_app",
+    platform: "ocp",
+    appVersion: "4.0.0",
+    origin: "https://saas.example.test",
+    sdk: { name: "@hyperlynx/ocp-web", version: "0.4.0" },
+    capabilities: [
+      "observability.traffic",
+      "observability.engagement",
+      "observability.events",
+      "observability.health",
+      "context.blueprint",
+    ],
+    intents: [{ id: "schedule_tour", category: "booking_intent", label: "Schedule tour" }],
+  }, null, 2),
+);
+
+await writeFile(
+  join(siteDir, "ocp.blueprint.config.json"),
+  JSON.stringify({
+    technical: { framework: "nextjs", router: "app", locale: "en-US", consentMode: "notice_opt_out" },
+    funnels: [
+      {
+        id: "saas-demo",
+        name: "SaaS Demo Funnel",
+        primary: true,
+        steps: [
+          { id: "home", label: "Home Visit", match: { kind: "page_view", value: "/" } },
+          { id: "pricing_cta", label: "Pricing CTA Click", match: { kind: "cta_click", value: "hero-pricing-cta" } },
+          { id: "demo_start", label: "Demo Form Start", match: { kind: "form_start", value: "demo-request-form" } },
+          { id: "confirmed", label: "Lead Confirmed", match: { kind: "conversion_confirmed", value: "conversion_confirmed" }, authority: "host_confirmed" },
+        ],
+      },
+    ],
+    offers: [
+      { id: "pro-plan", name: "Pro Plan", kind: "plan", routePath: "/pricing", priceHint: "$49/mo", active: true },
+    ],
+    designConstraints: {
+      brandVoice: "Direct and clear",
+      tone: "Technical",
+      prohibitedClaims: ["Guaranteed ROI"],
+    },
+    permittedChangeTargets: [
+      { id: "hero-headline", kind: "headline", routePath: "/", sectionId: "hero", description: "Primary hero H1", maxLength: 80, requiresHumanApproval: true },
+    ],
+    experiments: [
+      { id: "pricing_layout", name: "Pricing Layout", status: "active", variants: ["control", "annual_first"], primaryMetric: "conversionRatePct", routePaths: ["/pricing"] },
+    ],
+  }, null, 2),
+);
+
+await writeFile(
+  join(siteDir, "src/app/page.tsx"),
+  \`export const metadata = {
+  title: "Synthetic SaaS Home",
+  description: "Automated test fixture site",
+};
+export default function HomePage() {
+  return (
+    <main>
+      <section data-ocp-section="hero" data-ocp-label="Hero">
+        <h1>Build faster with Synthetic SaaS</h1>
+        <a href="/pricing" data-ocp-cta="hero-pricing-cta" data-ocp-intent="pricing_view">View Pricing</a>
+      </section>
+      <section data-ocp-section="walkthrough" data-ocp-label="Product Walkthrough">
+        <h2>See it in action</h2>
+        <video data-ocp-media="product-walkthrough" />
+      </section>
+    </main>
+  );
+}
+\`,
+);
+
+await writeFile(
+  join(siteDir, "src/app/pricing/page.tsx"),
+  \`export const metadata = { title: "Pricing" };
+export default function PricingPage() {
+  return (
+    <main>
+      <section data-ocp-section="plans">
+        <h1>Simple Pricing</h1>
+        <a href="/demo" data-ocp-cta="pricing-demo-cta" data-ocp-intent="demo_request">Book Demo</a>
+      </section>
+    </main>
+  );
+}
+\`,
+);
+
+await writeFile(
+  join(siteDir, "src/app/demo/page.tsx"),
+  \`export const metadata = { title: "Book a Demo" };
+export default function DemoPage() {
+  return (
+    <main>
+      <section data-ocp-section="demo-form-section">
+        <h1>Book a Demo</h1>
+        <form data-ocp-form="demo-request-form">
+          <input name="fullName" type="text" />
+          <input name="workEmail" type="email" />
+          <input name="companyName" type="text" />
+        </form>
+      </section>
+    </main>
+  );
+}
+\`,
+);
+
+const bpRun1 = await extractNextAppBlueprint({
+  rootDir: siteDir,
+  outputPath: join(siteDir, ".ocp/blueprint.json"),
+  environment: "production",
+  gitSha: "1111111111111111111111111111111111111111",
+});
+await new Promise((r) => setTimeout(r, 20));
+const bpRun2 = await extractNextAppBlueprint({
+  rootDir: siteDir,
+  environment: "production",
+  gitSha: "1111111111111111111111111111111111111111",
+});
+
+assert.equal(bpRun1.contentHash, bpRun2.contentHash, "Blueprint hash must be deterministic across runs");
+assert.ok(OcpSiteBlueprintSchema.safeParse(bpRun1).success, "Extracted Blueprint must satisfy OcpSiteBlueprintSchema");
+assert.equal(bpRun1.pages.length, 3);
+assert.equal(bpRun1.funnels.length, 1);
+assert.equal(bpRun1.offers.length, 1);
+assert.equal(bpRun1.permittedChangeTargets[0].requiresHumanApproval, true);
+assert.ok(bpRun1.pages.find((p) => p.path === "/demo")?.interactions.some((i) => i.kind === "form" && i.id === "demo-request-form"));
 
 // Independent Reference Host built exclusively on @hyperlynx/ocp-host.
 const scope = { orgId: "org_ref", businessId: "biz_ref" };
@@ -123,9 +278,15 @@ const envCreated = await host.environments.create(scope, {
   platform: "ocp",
   environment: "production",
   origin: "https://saas.example.test",
-  appVersion: "3.1.0",
-  sdkVersion: "0.3.0",
-  capabilities: ["observability.traffic", "observability.events"],
+  appVersion: "4.0.0",
+  sdkVersion: "0.4.0",
+  capabilities: [
+    "observability.traffic",
+    "observability.engagement",
+    "observability.events",
+    "observability.health",
+    "context.blueprint",
+  ],
 });
 const hsRotated = await host.environments.rotateHandshakeSecret(scope, envCreated.environment.id);
 const hsSecret = hsRotated.handshakeSecret;
@@ -133,6 +294,8 @@ const ingestKey = envCreated.ingestKey;
 
 const syntheticLeads = new Map();
 let failFirstLeadResponse = true;
+const handshakeRequests = [];
+const handshakeResponses = [];
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -150,6 +313,7 @@ function sendJson(res, status, data) {
 const server = createServer(async (req, res) => {
   const raw = await readBody(req);
   if (req.method === "POST" && req.url === "/ocp/v1/handshake") {
+    handshakeRequests.push({ headers: { ...req.headers }, raw, body: JSON.parse(raw) });
     const parsed = OcpHandshakeInputSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) return sendJson(res, 400, { ok: false, error: "invalid_body" });
     const headers = new Headers();
@@ -159,6 +323,7 @@ const server = createServer(async (req, res) => {
     }
     const result = await host.handshake(headers, raw, parsed.data);
     if (!result.ok) return sendJson(res, result.status, { ok: false, error: result.code, message: result.error });
+    handshakeResponses.push(result.response);
     return sendJson(res, 200, result.response);
   }
   if (req.method === "POST" && req.url === "/ocp/v1/events/" + ingestKey) {
@@ -177,7 +342,6 @@ const server = createServer(async (req, res) => {
     if (!isDup) {
       syntheticLeads.set(ref, { id: "lead_" + ref, oppId: "opp_" + ref, email: body.email });
     }
-    // Simulate a partial failure on first call BEFORE attribution completes.
     if (failFirstLeadResponse) {
       failFirstLeadResponse = false;
       return sendJson(res, 503, { ok: false, error: "interrupted" });
@@ -208,70 +372,121 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const baseUrl = "http://127.0.0.1:" + server.address().port;
 
 try {
-  // 1. Authenticated handshake + 2. Environment registration + 3. Deployment ID
-  const captured = [];
-  const hs1 = await sendOcpHandshake({
+  // -------------------------------------------------------------------------
+  // Step 3: Hash-first authenticated handshake ("needed" -> "stored" -> "unchanged")
+  // -------------------------------------------------------------------------
+  const hsInitial = await sendOcpHandshakeFromManifest({
+    manifestPath: join(siteDir, "hyperlynx.manifest.json"),
+    blueprintPath: join(siteDir, ".ocp/blueprint.json"),
     handshakeUrl: baseUrl + "/ocp/v1/handshake",
     connectorSecret: hsSecret,
-    payload: {
-      appId: "synthetic-saas",
-      name: "Synthetic SaaS",
-      kind: "web_app",
-      environment: "production",
-      origin: "https://saas.example.test",
-      appVersion: "3.1.0",
-      capabilities: ["observability.traffic", "observability.events"],
-      intents: [{ id: "schedule_tour", category: "booking_intent" }],
-    },
-    fetchImpl: async (url, init) => {
-      captured.push({ url, init });
-      return fetch(url, init);
-    },
+    environment: "production",
+    gitSha: "1111111111111111111111111111111111111111",
   });
-  assert.equal(hs1.ok, true);
-  assert.equal(hs1.deploymentRecorded, true);
-  assert.ok(hs1.deploymentId);
+  assert.equal(hsInitial.ok, true, "hsInitial failed: " + JSON.stringify(hsInitial));
+  assert.equal(hsInitial.blueprintStatus, "stored");
+  assert.equal(hsInitial.blueprintUploadAttempted, true);
+  assert.ok(hsInitial.blueprintId);
+  assert.ok(hsInitial.deploymentId);
+  assert.equal(handshakeResponses[0].blueprintStatus, "needed", "First hash-only handshake must return blueprintStatus=needed");
+  assert.equal(handshakeResponses[0].deploymentRecorded, true, "First handshake must record deployment");
+  assert.equal(handshakeResponses[1].blueprintStatus, "stored", "Second full-blueprint handshake must return blueprintStatus=stored");
+  assert.equal(handshakeRequests.length, 2, "Hash-first flow must send 2 requests on first upload");
+  assert.equal(handshakeRequests[0].body.blueprint, undefined, "First request must be hash-only");
+  assert.equal(handshakeRequests[0].body.blueprintHash, bpRun1.contentHash);
+  assert.notEqual(
+    handshakeRequests[0].headers["x-tavelle-nonce"],
+    handshakeRequests[1].headers["x-tavelle-nonce"],
+    "Second handshake request must use a fresh nonce",
+  );
+  assert.ok(handshakeRequests[1].body.blueprint, "Second request must include full blueprint");
 
   // Replay rejected (409)
-  const replayRes = await fetch(captured[0].url, {
+  const replayRes = await fetch(baseUrl + "/ocp/v1/handshake", {
     method: "POST",
-    headers: captured[0].init.headers,
-    body: captured[0].init.body,
+    headers: {
+      "content-type": "application/json",
+      authorization: handshakeRequests[0].headers.authorization,
+      "x-tavelle-protocol-version": handshakeRequests[0].headers["x-tavelle-protocol-version"],
+      "x-tavelle-timestamp": handshakeRequests[0].headers["x-tavelle-timestamp"],
+      "x-tavelle-signature": handshakeRequests[0].headers["x-tavelle-signature"],
+      "x-tavelle-nonce": handshakeRequests[0].headers["x-tavelle-nonce"],
+    },
+    body: handshakeRequests[0].raw,
   });
   assert.equal(replayRes.status, 409);
 
-  // Freshly signed retry is idempotent (deploymentRecorded: false)
-  const hs2 = await sendOcpHandshake({
+  // Repeat hash-only handshake returns "unchanged" in a single request
+  const hsRepeat = await sendOcpHandshakeFromManifest({
+    manifestPath: join(siteDir, "hyperlynx.manifest.json"),
+    blueprintPath: join(siteDir, ".ocp/blueprint.json"),
     handshakeUrl: baseUrl + "/ocp/v1/handshake",
     connectorSecret: hsSecret,
-    payload: {
-      appId: "synthetic-saas",
-      name: "Synthetic SaaS",
-      kind: "web_app",
-      environment: "production",
-      origin: "https://saas.example.test",
-      appVersion: "3.1.0",
-      capabilities: ["observability.traffic", "observability.events"],
-      intents: [{ id: "schedule_tour", category: "booking_intent" }],
-    },
+    environment: "production",
+    gitSha: "1111111111111111111111111111111111111111",
   });
-  assert.equal(hs2.ok, true);
-  assert.equal(hs2.deploymentRecorded, false);
+  assert.equal(hsRepeat.ok, true, "hsRepeat failed: " + JSON.stringify(hsRepeat));
+  assert.equal(hsRepeat.blueprintStatus, "unchanged");
+  assert.equal(hsRepeat.blueprintUploadAttempted, false);
+  assert.equal(handshakeRequests.length, 4, "Repeat unchanged handshake must send only 1 request (after initial 2 + 1 replay)");
 
-  // 4. Telemetry ingestion + 5. Generic interaction aggregation
+  // -------------------------------------------------------------------------
+  // Step 4: Phase 04 high-signal telemetry ingestion + late event (>5m old)
+  // -------------------------------------------------------------------------
   const client = createOcpClient({
     endpoint: baseUrl + "/ocp/v1/events/" + ingestKey,
     siteKey: envCreated.environment.siteKey,
-    siteVersion: "3.1.0",
+    siteVersion: "4.0.0",
+    deploymentId: hsInitial.deploymentId,
     experiments: { pricing_layout: "annual_first" },
-    maxBatchSize: 10,
+    maxBatchSize: 20,
   });
+  client.trackPageview("/");
+  client.trackSectionEngagement("hero", 4200, { path: "/" });
+  client.trackCtaImpression("hero-pricing-cta", { path: "/", sectionId: "hero", label: "View Pricing", intent: "pricing_view" });
+  client.trackClick({ path: "/", sectionId: "hero", semanticTarget: "hero-pricing-cta", label: "View Pricing", isInteractive: true });
+  client.trackNavigationClick("/pricing", { path: "/", targetId: "hero-pricing-cta", label: "View Pricing", navRegion: "inline" });
   client.trackPageview("/pricing");
-  client.trackIntent("schedule_tour", { intentCategory: "booking_intent" });
-  client.trackMedia("product-walkthrough", 75);
+  client.trackFormStart("demo-request-form", { path: "/demo", sectionId: "demo-form-section", fieldCount: 3, lastFocusedField: "fullName" });
+  client.trackFormValidationError("demo-request-form", ["workEmail"], { path: "/demo", sectionId: "demo-form-section", errorCount: 1, fieldCount: 3, lastFocusedField: "workEmail" });
+  client.trackFormAttempt("demo-request-form", { path: "/demo", sectionId: "demo-form-section", fieldCount: 3, lastFocusedField: "companyName" });
+  client.trackMedia("product-walkthrough", "play", { path: "/", sectionId: "walkthrough" });
+  client.trackMedia("product-walkthrough", 75, { path: "/", sectionId: "walkthrough" });
+  client.trackWebVital("LCP", 1420, "/");
   client.flush();
-  await new Promise((r) => setTimeout(r, 120));
+  await new Promise((r) => setTimeout(r, 150));
 
+  // Send one late event (>5m old) directly via public plane
+  const lateTimestamp = new Date(Date.now() - 10 * 60_000).toISOString();
+  const lateRes = await fetch(baseUrl + "/ocp/v1/events/" + ingestKey, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      schemaVersion: "2026-03",
+      siteKey: envCreated.environment.siteKey,
+      siteVersion: "4.0.0",
+      deploymentId: hsInitial.deploymentId,
+      sessionId: "sess_late_verify_1",
+      deviceCategory: "desktop",
+      viewportBucket: "lg",
+      sentAt: new Date().toISOString(),
+      events: [
+        {
+          eventId: "evt_late_001",
+          type: "pageview",
+          path: "/pricing",
+          occurredAt: lateTimestamp,
+        },
+      ],
+    }),
+  });
+  assert.equal(lateRes.status, 202);
+  const rawStored = storage.getRawEvents();
+  assert.ok(rawStored.some((e) => e.eventId === "evt_late_001" && e.isLate === true), "Late event (>5m old) must be flagged isLate");
+
+  // -------------------------------------------------------------------------
+  // Step 5: HLX-SEC-010 forged conversion_confirmed rejection via public plane
+  // -------------------------------------------------------------------------
   const forged = await fetch(baseUrl + "/ocp/v1/events/" + ingestKey, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -283,7 +498,9 @@ try {
   });
   assert.equal(forged.status, 400);
 
-  // 6. Server-confirmed conversion via sendOcpLead with simulated partial failure + retry recovery
+  // -------------------------------------------------------------------------
+  // Step 6: sendOcpLead retry recovery + authoritative commercial outcome join
+  // -------------------------------------------------------------------------
   const snap = sanitizeOcpAttribution(client.getAttributionSnapshot("/demo"));
   const leadRes = await sendOcpLead({
     webhookUrl: baseUrl + "/leads",
@@ -302,27 +519,145 @@ try {
   assert.equal(leadRes.attributionRecorded, true);
   assert.equal(syntheticLeads.size, 1);
 
-  // 7. Attribution + 8. Commercial outcome association
   outcomes.setOutcomeByOpportunity("opp_SYN-001", {
     status: "won",
+    qualified: true,
+    confirmedBooking: true,
+    wonCustomer: true,
     valueCents: 420_000,
     responseMinutes: 9,
   });
-  const overview = await host.analytics.overview(scope, { days: 30 });
-  assert.ok(overview.intentsByCategory.some((c) => c.category === "booking_intent" && c.count === 1));
-  assert.ok(overview.intentsByCategory.some((c) => c.category === "conversion_event" && c.count === 1));
 
-  const attrSummary = await host.analytics.attribution(scope, { days: 30 }, { canReadFinance: true });
-  assert.equal(attrSummary.totals.attributedLeads, 1);
-  assert.equal(attrSummary.totals.wonDeals, 1);
-  assert.equal(attrSummary.totals.attributedRevenueCents, 420_000);
-  assert.equal(attrSummary.recentAttributions[0].appVersion, "3.1.0");
-  assert.equal(attrSummary.recentAttributions[0].deploymentId, hs1.deploymentId);
-  assert.deepEqual(attrSummary.byExperiment, [
-    { experiment: "pricing_layout", variant: "annual_first", leads: 1, wonDeals: 1, attributedRevenueCents: 420_000 },
-  ]);
+  // -------------------------------------------------------------------------
+  // Step 7: Funnel, form friction, CTA CTR, media, deployment v2 diff, experiment, context
+  // -------------------------------------------------------------------------
+  const funnels = await host.analytics.funnels(scope, { days: 30 });
+  assert.ok(funnels.funnels.length >= 1);
+  assert.equal(funnels.funnels[0].source, "blueprint");
+  assert.equal(funnels.funnels[0].id, "saas-demo");
+  assert.equal(funnels.funnels[0].steps[0].sessions, 1, "step 0 mismatch: " + JSON.stringify(funnels.funnels[0].steps));
+  assert.equal(funnels.funnels[0].steps[3].sessions, 1, "step 3 mismatch: " + JSON.stringify(funnels.funnels[0].steps));
 
-  console.log("[ocp:verify] Reference Host (@hyperlynx/ocp-host) + Synthetic Website (@hyperlynx/ocp-web) 8-step test PASSED");
+  const formFriction = await host.analytics.formFriction(scope, { days: 30 });
+  assert.equal(formFriction.items.some((f) => f.formId === "demo-request-form" && f.starts >= 1 && f.submitAttempts >= 1 && f.validationErrors >= 1), true, "formFriction mismatch: " + JSON.stringify(formFriction.items));
+
+  const interactions = await host.analytics.interactions(scope, { days: 30 });
+  assert.ok(interactions.ctas.some((c) => c.targetId === "hero-pricing-cta" && c.impressions >= 1 && c.clicks >= 1 && c.ctrPct !== null));
+  assert.ok(interactions.navigationFlows.some((n) => n.fromPath === "/" && n.destinationPath === "/pricing"));
+
+  const media = await host.analytics.media(scope, { days: 30 });
+  assert.ok(media.items.some((m) => m.mediaId === "product-walkthrough" && m.plays >= 1 && m.reached75 >= 1));
+
+  // Publish v2 Blueprint (add new route) and verify diff
+  await mkdir(join(siteDir, "src/app/enterprise"), { recursive: true });
+  await writeFile(
+    join(siteDir, "src/app/enterprise/page.tsx"),
+    \`export const metadata = { title: "Enterprise" };
+export default function EnterprisePage() { return <main><h1>Enterprise</h1></main>; }
+\`,
+  );
+  const bpV2 = await extractNextAppBlueprint({
+    rootDir: siteDir,
+    appVersion: "4.1.0",
+    environment: "production",
+    gitSha: "2222222222222222222222222222222222222222",
+    outputPath: join(siteDir, ".ocp/blueprint.json"),
+  });
+  assert.notEqual(bpV2.contentHash, bpRun1.contentHash);
+  const diff = host.blueprints.diff(bpRun1, bpV2);
+  assert.deepEqual(diff.addedPages, ["/enterprise"]);
+  const hsV2 = await sendOcpHandshake({
+    handshakeUrl: baseUrl + "/ocp/v1/handshake",
+    connectorSecret: hsSecret,
+    payload: {
+      appId: "synthetic-saas",
+      name: "Synthetic SaaS",
+      kind: "web_app",
+      environment: "production",
+      origin: "https://saas.example.test",
+      appVersion: "4.1.0",
+      gitSha: "2222222222222222222222222222222222222222",
+      capabilities: [
+        "observability.traffic",
+        "observability.engagement",
+        "observability.events",
+        "observability.health",
+        "context.blueprint",
+      ],
+      blueprintHash: bpV2.contentHash,
+      blueprint: bpV2,
+    },
+  });
+  assert.equal(hsV2.ok, true, "hsV2 failed: " + JSON.stringify(hsV2));
+  assert.equal(hsV2.blueprintStatus, "stored");
+
+  const deployments = await host.analytics.deployments(scope, { days: 30 });
+  assert.ok(deployments.deployments.length >= 2);
+
+  const experiments = await host.analytics.experiments(scope, { days: 30 }, { canReadFinance: true });
+  assert.ok(experiments.experiments.some((e) => e.experimentId === "pricing_layout" && e.variants.some((v) => v.variant === "annual_first" && v.confirmedConversions === 1)));
+
+  const savedCtx = await host.context.upsert(
+    scope,
+    {
+      industry: "B2B SaaS",
+      commercialObjectives: [
+        { id: "obj-demo", title: "Generate qualified demo requests", priority: "primary", targetMetric: "conversionRatePct" },
+      ],
+      targetAudiences: [
+        { id: "aud-eng", name: "Product and engineering teams", painPoints: ["Slow telemetry feedback loops"] },
+      ],
+      offerings: [
+        { id: "off-pro", name: "Pro Plan", kind: "plan", active: true },
+      ],
+      primaryConversions: ["Confirmed demo booking stored in host CRM"],
+      secondaryConversions: ["Pricing CTA click"],
+      geographicMarkets: ["US", "GB"],
+      brandPrinciples: ["Never modify legal claims without review"],
+      messagingPrinciples: ["Direct, verifiable claims only"],
+      notes: "Synthetic SaaS platform for automated OCP verification.",
+    },
+    { environmentId: envCreated.environment.id, updatedBy: "usr_verify" },
+  );
+  const fetchedCtx = await host.context.get(scope, envCreated.environment.id);
+  assert.equal(fetchedCtx?.industry, savedCtx.industry);
+  assert.equal(fetchedCtx?.primaryConversions[0], "Confirmed demo booking stored in host CRM");
+
+  const commercialFinance = await host.analytics.commercial(scope, { days: 30 }, { canReadFinance: true });
+  assert.equal(commercialFinance.wonCount, 1);
+  assert.equal(commercialFinance.wonRevenueCents, 420_000);
+  assert.equal(commercialFinance.revenueVisible, true);
+
+  const commercialRedacted = await host.analytics.commercial(scope, { days: 30 }, { canReadFinance: false });
+  assert.equal(commercialRedacted.wonRevenueCents, null);
+  assert.equal(commercialRedacted.revenueVisible, false);
+
+  // -------------------------------------------------------------------------
+  // Step 8: Phase 05 intelligence context bundle (compact, zero raw events, finance gating)
+  // -------------------------------------------------------------------------
+  const bundleFull = await host.intelligence.bundle(
+    scope,
+    { days: 30, environmentId: envCreated.environment.id },
+    { canReadFinance: true },
+  );
+  assert.ok("deltas" in bundleFull && "pageviewsPct" in bundleFull.deltas);
+  assert.ok(bundleFull.dataQuality.lateEventsCount >= 1, "Bundle must surface lateEventsCount >= 1");
+  assert.ok(bundleFull.blueprintSummary && bundleFull.blueprintSummary.pageCount === 4);
+  assert.equal(bundleFull.businessContext?.industry, "B2B SaaS");
+  assert.equal(bundleFull.businessContext?.primaryConversions[0], "Confirmed demo booking stored in host CRM");
+  assert.equal("rawEvents" in bundleFull, false);
+  assert.equal(bundleFull.commercialOutcomes.wonRevenueCents, 420_000);
+  assert.equal(bundleFull.revenueVisible, true);
+
+  const bundleRedacted = await host.intelligence.bundle(
+    scope,
+    { days: 30, environmentId: envCreated.environment.id },
+    { canReadFinance: false },
+  );
+  assert.equal(bundleRedacted.commercialOutcomes.wonRevenueCents, null);
+  assert.equal(bundleRedacted.revenueVisible, false);
+
+  console.log("[ocp:verify] Phase 03 + Phase 04 Reference Host + Synthetic Website 8-step lifecycle PASSED");
 } finally {
   server.close();
 }

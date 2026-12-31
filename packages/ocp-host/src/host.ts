@@ -4,6 +4,7 @@ import type {
   OcpEnvironmentUpdateInput,
   OcpEventAuthority,
   OcpEventBatchInput,
+  OcpFunnelDefinition,
   OcpHandshakeInput,
   OcpSiteBlueprint,
 } from "@hyperlynx/ocp-contracts";
@@ -23,6 +24,20 @@ import {
   getWebsiteHealth,
   type ObservabilityFilters,
 } from "./analytics.js";
+import {
+  getCommercialFunnelReport,
+  getDeploymentComparisons,
+  getExperimentComparisons,
+  getFormFrictionReport,
+  getInteractionsReport,
+  getMediaReport,
+  getPageAndSectionReport,
+} from "./analytics-v2.js";
+import { getConfigurableFunnels } from "./funnels.js";
+import {
+  getIntelligenceContextBundle,
+  type IntelligenceBundleOptions,
+} from "./intelligence-retrieval.js";
 import {
   anonymiseSubjectAttribution,
   recordLeadAttribution,
@@ -132,6 +147,38 @@ export function createOcpHost(deps: OcpHostDeps) {
         getAiAgentsReport(deps, scope, filters),
       eventsAndReleases: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
         getStructuredEventsAndReleases(deps, scope, filters),
+      funnels: (
+        scope: OcpTenantScope,
+        filters: ObservabilityFilters,
+        opts?: { customFunnels?: OcpFunnelDefinition[] },
+      ) => getConfigurableFunnels(deps, scope, filters, opts),
+      formFriction: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
+        getFormFrictionReport(deps, scope, filters),
+      interactions: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
+        getInteractionsReport(deps, scope, filters),
+      media: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
+        getMediaReport(deps, scope, filters),
+      pagesAndSections: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
+        getPageAndSectionReport(deps, scope, filters),
+      deployments: (scope: OcpTenantScope, filters: ObservabilityFilters) =>
+        getDeploymentComparisons(deps, scope, filters),
+      experiments: (
+        scope: OcpTenantScope,
+        filters: ObservabilityFilters,
+        policy?: Pick<OcpAuthPolicy, "canReadFinance">,
+      ) => getExperimentComparisons(deps, scope, filters, policy),
+      commercial: (
+        scope: OcpTenantScope,
+        filters: ObservabilityFilters,
+        policy?: Pick<OcpAuthPolicy, "canReadFinance">,
+      ) => getCommercialFunnelReport(deps, scope, filters, policy),
+    },
+    intelligence: {
+      bundle: (
+        scope: OcpTenantScope,
+        filters: IntelligenceBundleOptions,
+        policy?: Pick<OcpAuthPolicy, "canReadFinance">,
+      ) => getIntelligenceContextBundle(deps, scope, filters, policy),
     },
     blueprints: {
       list: (scope: OcpTenantScope, opts?: { environmentId?: string; limit?: number }) =>
