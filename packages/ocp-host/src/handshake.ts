@@ -40,7 +40,7 @@ export const DEFAULT_OCP_PRIVACY: OcpPrivacyConfig = {
   collectHealth: true,
 };
 
-export const OCP_HOST_PACKAGE_VERSION = "0.4.0" as const;
+export const OCP_HOST_PACKAGE_VERSION = "0.5.0" as const;
 
 export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
@@ -49,7 +49,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
     version: OCP_CONTRACTS_PACKAGE_VERSION,
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, versioning, intents, app manifests, Blueprints, business context, handshake, publishing, analytics, and observability event schemas.",
+      "Versioned HyperLynx OCP protocol contracts: canonical capability registry, versioning, intents, app manifests, Blueprints, business context, handshake, publishing, analytics, signals, System 1 triage, and attention schemas.",
     capabilities: [...SUPPORTED_CAPABILITY_KEYS],
     compatibility: { zod: "^4.1.12", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "docs/ocp/CONTRACTS_AND_VERSIONING.md",
@@ -57,7 +57,7 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
   {
     name: "@hyperlynx/ocp-web",
     platform: "ocp",
-    version: "0.4.0",
+    version: "0.5.0",
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
       "Zero-dependency, cookieless, framework-agnostic browser observability SDK, attribution sanitiser, lead sync helper, React hooks, Next.js proxy helper, Blueprint extractor, and Node HMAC handshake client.",
@@ -79,9 +79,11 @@ export const DEFAULT_OCP_PACKAGES: readonly HyperlynxPackageManifest[] = [
     version: OCP_HOST_PACKAGE_VERSION,
     protocolVersion: OCP_PROTOCOL_VERSION,
     description:
-      "Storage- and framework-independent OCP host runtime: handshake, Blueprint negotiation, replay defense, event authority, ingestion, generic metric rollups, attribution, and publishing dispatch.",
-    capabilities: [...SUPPORTED_CAPABILITY_KEYS],
-    compatibility: { "@hyperlynx/ocp-contracts": "0.4.0", protocol: OCP_PROTOCOL_VERSION },
+      "Storage- and framework-independent OCP host runtime: handshake, Blueprint negotiation, replay defense, event authority, ingestion, generic metric rollups, attribution, publishing dispatch, deterministic signals, Jev System 1 triage, and attention management.",
+    capabilities: [
+      ...SUPPORTED_CAPABILITY_KEYS,
+    ],
+    compatibility: { "@hyperlynx/ocp-contracts": "0.5.0", protocol: OCP_PROTOCOL_VERSION },
     docsPath: "docs/ocp/HOST_RUNTIME.md",
   },
 ];

@@ -31,6 +31,9 @@ export const CapabilityKeySchema = z.enum([
   "context.blueprint",
   "analytics.funnels",
   "analytics.intelligence_read",
+  "intelligence.system1",
+  "intelligence.portfolio",
+  "intelligence.attention",
 ]);
 export type CapabilityKey = z.infer<typeof CapabilityKeySchema>;
 
@@ -203,6 +206,39 @@ export const HYPERLYNX_CAPABILITIES: readonly CapabilityDefinition[] = [
     status: "active",
     description:
       "Compact, deterministic intelligence-ready context bundle retrieval combining telemetry, Blueprint, and business context.",
+  },
+  {
+    key: "intelligence.system1",
+    plane: "internal",
+    access: "execute",
+    requiredAuth: "Host background worker / org:manage",
+    privacyClass: "pseudonymous",
+    schemaVersion: "2026-05",
+    status: "active",
+    description:
+      "Lightweight provider-independent System 1 triage such as Jev over compact aggregated evidence.",
+  },
+  {
+    key: "intelligence.portfolio",
+    plane: "internal",
+    access: "read",
+    requiredAuth: "Staff session + org/business allowlist",
+    privacyClass: "pseudonymous",
+    schemaVersion: "2026-05",
+    status: "active",
+    description:
+      "Single-organisation cluster and portfolio trend monitoring without customer-level PII.",
+  },
+  {
+    key: "intelligence.attention",
+    plane: "internal",
+    access: "execute",
+    requiredAuth: "Staff session + RBAC",
+    privacyClass: "internal_ops",
+    schemaVersion: "2026-05",
+    status: "active",
+    description:
+      "Signal deduplication, grouping, suppression, snoozing, dismissal, digests, and Phase 06 investigation queueing.",
   },
 ] as const;
 

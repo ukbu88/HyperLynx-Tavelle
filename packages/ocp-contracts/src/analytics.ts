@@ -32,6 +32,22 @@ export const OcpDataQualityStatusSchema = z.enum([
 ]);
 export type OcpDataQualityStatus = z.infer<typeof OcpDataQualityStatusSchema>;
 
+export const OcpCwvAggregationKindSchema = z.enum([
+  "weighted_daily_mean",
+  "measured_percentile",
+  "unavailable",
+]);
+export type OcpCwvAggregationKind = z.infer<typeof OcpCwvAggregationKindSchema>;
+
+export const OcpBlueprintCoverageSchema = z.object({
+  pageCount: z.number().int().min(0),
+  sectionCount: z.number().int().min(0),
+  interactionCount: z.number().int().min(0),
+  funnelCount: z.number().int().min(0),
+  coverageLevel: z.enum(["complete", "partial", "minimal", "missing"]),
+});
+export type OcpBlueprintCoverage = z.infer<typeof OcpBlueprintCoverageSchema>;
+
 export const OcpDataQualitySchema = z.object({
   sampleSize: z.number().int().min(0),
   windowDays: z.number().int().min(1),
@@ -39,7 +55,11 @@ export const OcpDataQualitySchema = z.object({
   instrumentedCapabilities: z.array(z.string()).default([]),
   missingCapabilities: z.array(z.string()).default([]),
   lateEventsCount: z.number().int().min(0).default(0),
-  duplicateEventsCount: z.number().int().min(0).default(0),
+  duplicateEventsCount: z.number().int().min(0).nullable().default(null),
+  cwvAggregationKind: OcpCwvAggregationKindSchema.optional(),
+  blueprintCoverage: OcpBlueprintCoverageSchema.optional(),
+  freshnessAgeMinutes: z.number().finite().min(0).nullable().optional(),
+  metricPrecisionNotes: z.array(z.string()).optional(),
   note: z.string().trim().max(500).optional(),
 });
 export type OcpDataQuality = z.infer<typeof OcpDataQualitySchema>;
@@ -178,6 +198,10 @@ export const OcpDeploymentComparisonItemSchema = z.object({
   lcpP75Ms: z.number().finite().min(0).nullable(),
   inpP75Ms: z.number().finite().min(0).nullable(),
   clsP75: z.number().finite().min(0).nullable(),
+  lcpAvgMs: z.number().finite().min(0).nullable().optional(),
+  inpAvgMs: z.number().finite().min(0).nullable().optional(),
+  clsAvg: z.number().finite().min(0).nullable().optional(),
+  cwvAggregation: OcpCwvAggregationKindSchema.optional(),
   blueprintHash: z.string().nullable().optional(),
 });
 export type OcpDeploymentComparisonItem = z.infer<typeof OcpDeploymentComparisonItemSchema>;
@@ -257,6 +281,10 @@ export const OcpPeriodMetricsSummarySchema = z.object({
   lcpP75Ms: z.number().finite().min(0).nullable(),
   inpP75Ms: z.number().finite().min(0).nullable(),
   clsP75: z.number().finite().min(0).nullable(),
+  lcpAvgMs: z.number().finite().min(0).nullable().optional(),
+  inpAvgMs: z.number().finite().min(0).nullable().optional(),
+  clsAvg: z.number().finite().min(0).nullable().optional(),
+  cwvAggregation: OcpCwvAggregationKindSchema.optional(),
 });
 export type OcpPeriodMetricsSummary = z.infer<typeof OcpPeriodMetricsSummarySchema>;
 

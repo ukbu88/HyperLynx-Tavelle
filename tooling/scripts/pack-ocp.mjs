@@ -153,9 +153,9 @@ async function main() {
       console.log(`[ocp:pack] Browser-bundle audit passed for ${OCP_WEB_BROWSER_BUNDLES.length} @hyperlynx/ocp-web modules`);
     }
 
-    // Also assert expected 0.4.0 release version.
-    if (packedPkg.version !== "0.4.0") {
-      throw new Error(`${pkg.name} expected version 0.4.0, got ${packedPkg.version}.`);
+    // Also assert expected 0.5.0 release version.
+    if (packedPkg.version !== "0.5.0") {
+      throw new Error(`${pkg.name} expected version 0.5.0, got ${packedPkg.version}.`);
     }
 
     artifacts.push({

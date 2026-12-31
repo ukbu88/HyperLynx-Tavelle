@@ -6,9 +6,9 @@ All three canonical OCP platform packages remain in the `HyperLynx-Tavelle` mono
 
 | Package | Version | Runtime Dependencies | Browser Safe |
 | --- | --- | --- | --- |
-| `@hyperlynx/ocp-contracts` | `0.4.0` | `zod` | Yes |
-| `@hyperlynx/ocp-web` | `0.4.0` | *(none)* | Yes (root, `./react`, `./attribution`, `./agents`, `./next`, `./leads`); `./handshake` & `./blueprint` are Node-only |
-| `@hyperlynx/ocp-host` | `0.4.0` | `@hyperlynx/ocp-contracts` (`0.4.0`) | Server/Edge runtime (standard Web Crypto & `fetch`) |
+| `@hyperlynx/ocp-contracts` | `0.5.0` | `zod` | Yes |
+| `@hyperlynx/ocp-web` | `0.5.0` | *(none)* | Yes (root, `./react`, `./attribution`, `./agents`, `./next`, `./leads`); `./handshake` & `./blueprint` are Node-only |
+| `@hyperlynx/ocp-host` | `0.5.0` | `@hyperlynx/ocp-contracts` (`0.5.0`) | Server/Edge runtime (standard Web Crypto & `fetch`) |
 
 ## Build, Pack & Standalone Verification
 

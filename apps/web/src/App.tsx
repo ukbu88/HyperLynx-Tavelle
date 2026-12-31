@@ -71,6 +71,7 @@ const PlatformPage = lazyNamed(loadSettings, "PlatformPage");
 const OrgOverviewPage = lazyNamed(() => import("./app/OrgPages"), "OrgOverviewPage");
 const OrgBusinessesPage = lazyNamed(() => import("./app/OrgPages"), "OrgBusinessesPage");
 const OrgPeoplePage = lazyNamed(() => import("./app/OrgPages"), "OrgPeoplePage");
+const CommandCentrePage = lazyNamed(() => import("./app/command/CommandCentrePage"), "CommandCentrePage");
 
 function RouteLoad({ full = false }: { full?: boolean }) {
   if (full) return <Splash>Loading…</Splash>;
@@ -123,6 +124,7 @@ export function App() {
         <Route path="/app" element={<AppLayout />}>
           {/* Organisation management */}
           <Route path="org" element={<Suspense fallback={<RouteLoad />}><OrgOverviewPage /></Suspense>} />
+          <Route path="org/command" element={<Suspense fallback={<RouteLoad />}><CommandCentrePage /></Suspense>} />
           <Route path="org/businesses" element={<Suspense fallback={<RouteLoad />}><OrgBusinessesPage /></Suspense>} />
           <Route path="org/businesses/:id" element={<Suspense fallback={<RouteLoad />}><OrgBusinessPage /></Suspense>} />
           <Route path="org/people" element={<Suspense fallback={<RouteLoad />}><OrgPeoplePage /></Suspense>} />

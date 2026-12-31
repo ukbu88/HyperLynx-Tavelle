@@ -90,7 +90,9 @@ export function DataQualityBadge({
               · <span className="ocp-dq-late">{quality.lateEventsCount} late events</span>
             </>
           ) : null}
-          {quality.duplicateEventsCount > 0 ? (
+          {quality.duplicateEventsCount === null ? (
+            <> · duplicate drops unavailable</>
+          ) : quality.duplicateEventsCount > 0 ? (
             <> · {quality.duplicateEventsCount} duplicates dropped</>
           ) : null}
         </span>

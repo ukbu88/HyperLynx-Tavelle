@@ -1,6 +1,7 @@
 import type { HyperlynxPackageManifest } from "@hyperlynx/ocp-contracts";
 import type {
   OcpBlueprintRecord,
+  OcpBusinessClusterRecord,
   OcpBusinessContextRecord,
   OcpCommercialOutcome,
   OcpCommercialOutcomesAdapter,
@@ -19,10 +20,17 @@ import type {
   OcpHandshakeReplayRecord,
   OcpHeatmapBucketRecord,
   OcpHostDeps,
+  OcpInferenceUsageDailyRecord,
+  OcpInvestigationStorageRecord,
   OcpLeadAttributionRecord,
+  OcpMonitoringConfigRecord,
+  OcpMonitoringJobStorageRecord,
   OcpRawEventRecord,
   OcpSessionRecord,
+  OcpSignalGroupStorageRecord,
+  OcpSignalStorageRecord,
   OcpStorageAdapter,
+  OcpSystem1CacheRecord,
 } from "./adapters.js";
 import { createAesGcmSecretManager } from "./crypto.js";
 import { createOcpHost } from "./host.js";
@@ -76,6 +84,14 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
   const businessContexts = new Map<string, OcpBusinessContextRecord>();
   const heatmaps = new Map<string, OcpHeatmapBucketRecord>();
   const attributions = new Map<string, OcpLeadAttributionRecord>();
+  const businessClusters = new Map<string, OcpBusinessClusterRecord>();
+  const monitoringConfigs = new Map<string, OcpMonitoringConfigRecord>();
+  const signals = new Map<string, OcpSignalStorageRecord>();
+  const signalGroups = new Map<string, OcpSignalGroupStorageRecord>();
+  const investigations = new Map<string, OcpInvestigationStorageRecord>();
+  const monitoringJobs = new Map<string, OcpMonitoringJobStorageRecord>();
+  const system1Cache = new Map<string, OcpSystem1CacheRecord>();
+  const inferenceUsage = new Map<string, OcpInferenceUsageDailyRecord>();
 
   const storage: OcpStorageAdapter & {
     addBusinessLabel(id: string, name: string): void;
@@ -563,6 +579,239 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
           a.updatedAt = now;
         }
       }
+    },
+
+    // Phase 05: Business clusters
+    async listBusinessClusters(orgId) {
+      return [...businessClusters.values()]
+        .filter((c) => c.orgId === orgId)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((c) => ({ ...c }));
+    },
+    async upsertBusinessCluster(record) {
+      for (const [k, existing] of businessClusters) {
+        if (existing.orgId === record.orgId && existing.slug === record.slug && k !== record.id) {
+          businessClusters.set(k, { ...record, id: k, createdAt: existing.createdAt });
+          return;
+        }
+      }
+      const existing = businessClusters.get(record.id);
+      businessClusters.set(record.id, {
+        ...record,
+        createdAt: existing?.createdAt ?? record.createdAt,
+      });
+    },
+    async deleteBusinessCluster(orgId, clusterId) {
+      const existing = businessClusters.get(clusterId);
+      if (existing && existing.orgId === orgId) {
+        businessClusters.delete(clusterId);
+      }
+    },
+
+    // Phase 05: Monitoring configs
+    async getMonitoringConfig(orgId, scopeKind, scopeTargetId) {
+      const key = `${orgId}|${scopeKind}|${scopeTargetId}`;
+      const found = monitoringConfigs.get(key);
+      return found ? { ...found } : null;
+    },
+    async listMonitoringConfigs(orgId) {
+      return [...monitoringConfigs.values()]
+        .filter((c) => c.orgId === orgId)
+        .map((c) => ({ ...c }));
+    },
+    async upsertMonitoringConfig(record) {
+      const key = `${record.orgId}|${record.scopeKind}|${record.scopeTargetId}`;
+      const existing = monitoringConfigs.get(key);
+      monitoringConfigs.set(key, {
+        ...record,
+        id: existing?.id ?? record.id,
+        createdAt: existing?.createdAt ?? record.createdAt,
+      });
+    },
+
+    // Phase 05: Signals
+    async getSignalById(orgId, signalId) {
+      const found = signals.get(signalId);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async getSignalByFingerprint(orgId, scopeKind, scopeTargetId, fingerprint) {
+      for (const s of signals.values()) {
+        if (
+          s.orgId === orgId &&
+          s.scopeKind === scopeKind &&
+          s.scopeTargetId === scopeTargetId &&
+          s.fingerprint === fingerprint
+        ) {
+          return { ...s };
+        }
+      }
+      return null;
+    },
+    async listSignals(orgId, opts) {
+      const statusSet = opts?.statuses ? new Set(opts.statuses) : null;
+      return [...signals.values()]
+        .filter((s) => {
+          if (s.orgId !== orgId) return false;
+          if (opts?.businessId && s.businessId !== opts.businessId) return false;
+          if (opts?.status && s.status !== opts.status) return false;
+          if (statusSet && !statusSet.has(s.status)) return false;
+          if (opts?.severity && s.severity !== opts.severity) return false;
+          if (opts?.category && s.category !== opts.category) return false;
+          if (opts?.groupId && s.groupId !== opts.groupId) return false;
+          return true;
+        })
+        .sort((a, b) => b.priorityScore - a.priorityScore || b.lastSeenAt.getTime() - a.lastSeenAt.getTime())
+        .slice(0, opts?.limit ?? 200)
+        .map((s) => ({ ...s }));
+    },
+    async upsertSignal(record) {
+      for (const [k, existing] of signals) {
+        if (
+          k !== record.id &&
+          existing.orgId === record.orgId &&
+          existing.scopeKind === record.scopeKind &&
+          existing.scopeTargetId === record.scopeTargetId &&
+          existing.fingerprint === record.fingerprint
+        ) {
+          signals.set(k, { ...record, id: k });
+          return;
+        }
+      }
+      signals.set(record.id, { ...record });
+    },
+
+    // Phase 05: Signal groups
+    async listSignalGroups(orgId, opts) {
+      return [...signalGroups.values()]
+        .filter((g) => g.orgId === orgId && (!opts?.status || g.status === opts.status))
+        .sort((a, b) => b.priorityScore - a.priorityScore || b.lastSeenAt.getTime() - a.lastSeenAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((g) => ({ ...g }));
+    },
+    async upsertSignalGroup(record) {
+      const key = `${record.orgId}|${record.groupKey}`;
+      const existing = signalGroups.get(key);
+      signalGroups.set(key, {
+        ...record,
+        id: existing?.id ?? record.id,
+        firstSeenAt: existing?.firstSeenAt ?? record.firstSeenAt,
+      });
+    },
+
+    // Phase 05: Investigations
+    async getInvestigationById(orgId, id) {
+      const found = investigations.get(id);
+      if (!found || found.orgId !== orgId) return null;
+      return { ...found };
+    },
+    async getInvestigationByTriggeringSignal(orgId, signalId) {
+      for (const inv of investigations.values()) {
+        if (inv.orgId === orgId && inv.triggeringSignalId === signalId) {
+          return { ...inv };
+        }
+      }
+      return null;
+    },
+    async listInvestigations(orgId, opts) {
+      return [...investigations.values()]
+        .filter((inv) => inv.orgId === orgId && (!opts?.status || inv.status === opts.status))
+        .sort((a, b) => b.priorityScore - a.priorityScore || b.updatedAt.getTime() - a.updatedAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((inv) => ({ ...inv }));
+    },
+    async upsertInvestigation(record) {
+      const existing = investigations.get(record.id);
+      investigations.set(record.id, {
+        ...record,
+        createdAt: existing?.createdAt ?? record.createdAt,
+      });
+    },
+
+    // Phase 05: Monitoring jobs
+    async claimOrCreateMonitoringJob(record) {
+      for (const existing of monitoringJobs.values()) {
+        if (existing.dedupeKey === record.dedupeKey) {
+          return { claimed: false, job: { ...existing } };
+        }
+      }
+      monitoringJobs.set(record.id, { ...record });
+      return { claimed: true, job: { ...record } };
+    },
+    async updateMonitoringJob(jobId, patch) {
+      const existing = monitoringJobs.get(jobId);
+      if (existing) {
+        monitoringJobs.set(jobId, { ...existing, ...patch });
+      }
+    },
+    async listMonitoringJobs(orgId, opts) {
+      return [...monitoringJobs.values()]
+        .filter((j) => {
+          if (j.orgId !== orgId) return false;
+          if (opts?.scopeKind && j.scopeKind !== opts.scopeKind) return false;
+          if (opts?.scopeTargetId && j.scopeTargetId !== opts.scopeTargetId) return false;
+          if (opts?.cadence && j.cadence !== opts.cadence) return false;
+          return true;
+        })
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, opts?.limit ?? 100)
+        .map((j) => ({ ...j }));
+    },
+
+    // Phase 05: System 1 cache & inference usage
+    async getSystem1Cache(orgId, evidenceHash, provider, model, now) {
+      const key = `${orgId}|${evidenceHash}|${provider}|${model}`;
+      const found = system1Cache.get(key);
+      if (!found) return null;
+      if (found.expiresAt.getTime() <= now.getTime()) {
+        system1Cache.delete(key);
+        return null;
+      }
+      return { ...found };
+    },
+    async setSystem1Cache(record) {
+      const key = `${record.orgId}|${record.evidenceHash}|${record.provider}|${record.model}`;
+      system1Cache.set(key, { ...record });
+    },
+    async incrementInferenceUsage(key, inc, now) {
+      const mapKey = `${key.orgId}|${key.businessId}|${key.day}`;
+      const existing = inferenceUsage.get(mapKey);
+      if (existing) {
+        existing.modelCalls += inc.modelCalls ?? 0;
+        existing.cacheHits += inc.cacheHits ?? 0;
+        existing.deterministicSkips += inc.deterministicSkips ?? 0;
+        existing.fallbackCalls += inc.fallbackCalls ?? 0;
+        existing.budgetBlockedCalls += inc.budgetBlockedCalls ?? 0;
+        existing.tokensUsed += inc.tokensUsed ?? 0;
+        existing.estimatedCostMicroUsd += inc.estimatedCostMicroUsd ?? 0;
+        existing.updatedAt = now;
+      } else {
+        inferenceUsage.set(mapKey, {
+          id: key.id,
+          orgId: key.orgId,
+          businessId: key.businessId,
+          day: key.day,
+          modelCalls: inc.modelCalls ?? 0,
+          cacheHits: inc.cacheHits ?? 0,
+          deterministicSkips: inc.deterministicSkips ?? 0,
+          fallbackCalls: inc.fallbackCalls ?? 0,
+          budgetBlockedCalls: inc.budgetBlockedCalls ?? 0,
+          tokensUsed: inc.tokensUsed ?? 0,
+          estimatedCostMicroUsd: inc.estimatedCostMicroUsd ?? 0,
+          updatedAt: now,
+        });
+      }
+    },
+    async listInferenceUsage(orgId, opts) {
+      return [...inferenceUsage.values()]
+        .filter((u) => {
+          if (u.orgId !== orgId) return false;
+          if (opts?.sinceDay && u.day < opts.sinceDay) return false;
+          if (opts?.businessId !== undefined && u.businessId !== opts.businessId) return false;
+          return true;
+        })
+        .sort((a, b) => b.day.localeCompare(a.day))
+        .map((u) => ({ ...u }));
     },
   };
 

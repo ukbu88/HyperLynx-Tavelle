@@ -29,9 +29,9 @@ async function main() {
   const webPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-web");
   const hostPkg = packManifest.packages.find((p) => p.name === "@hyperlynx/ocp-host");
   assert.ok(contractsPkg && webPkg && hostPkg, "Missing packed OCP packages in manifest.json");
-  assert.equal(contractsPkg.version, "0.4.0");
-  assert.equal(webPkg.version, "0.4.0");
-  assert.equal(hostPkg.version, "0.4.0");
+  assert.equal(contractsPkg.version, "0.5.0");
+  assert.equal(webPkg.version, "0.5.0");
+  assert.equal(hostPkg.version, "0.5.0");
 
   const tempDir = await mkdtemp(join(tmpdir(), "ocp-standalone-verify-"));
   console.log(`[ocp:verify] Isolated install dir: ${tempDir}`);
@@ -46,7 +46,7 @@ async function main() {
     const webTgz = resolve(packDir, webPkg.filename);
     const hostTgz = resolve(packDir, hostPkg.filename);
 
-    console.log("[ocp:verify] Installing all 3 packed 0.4.0 OCP tarballs outside monorepo...");
+    console.log("[ocp:verify] Installing all 3 packed 0.5.0 OCP tarballs outside monorepo...");
     run(
       npmBin,
       ["install", "--no-audit", "--no-fund", contractsTgz, webTgz, hostTgz, "zod@^4.1.12"],
@@ -104,9 +104,21 @@ import { extractNextAppBlueprint } from "@hyperlynx/ocp-web/blueprint";
 import { sendOcpHandshake, sendOcpHandshakeFromManifest } from "@hyperlynx/ocp-web/handshake";
 import { sendOcpLead } from "@hyperlynx/ocp-web/leads";
 import { createInMemoryOutcomesAdapter, createMemoryOcpHost } from "@hyperlynx/ocp-host/memory";
+import { detectSignalsForBundle } from "@hyperlynx/ocp-host";
+import {
+  assessSignalWithSystem1,
+  createMockSystem1Provider,
+  runDeterministicSystem1Fallback,
+} from "@hyperlynx/ocp-host/system1";
+import {
+  applySignalAction,
+  generateAttentionDigest,
+  reconcileDetectedSignals,
+} from "@hyperlynx/ocp-host/attention";
+import { prepareInvestigationRecord } from "@hyperlynx/ocp-host/investigation";
 
 assert.equal(OCP_PROTOCOL_VERSION, "2026-03");
-assert.equal(OCP_SDK_VERSION, "0.4.0");
+assert.equal(OCP_SDK_VERSION, "0.5.0");
 
 // Verify backward compatibility fixtures against installed @hyperlynx/ocp-contracts.
 const fixDir = fileURLToPath("${fixturesJsonUrl}");
@@ -137,9 +149,9 @@ await writeFile(
     name: "Synthetic SaaS",
     kind: "web_app",
     platform: "ocp",
-    appVersion: "4.0.0",
+    appVersion: "5.0.0",
     origin: "https://saas.example.test",
-    sdk: { name: "@hyperlynx/ocp-web", version: "0.4.0" },
+    sdk: { name: "@hyperlynx/ocp-web", version: "0.5.0" },
     capabilities: [
       "observability.traffic",
       "observability.engagement",
@@ -278,8 +290,8 @@ const envCreated = await host.environments.create(scope, {
   platform: "ocp",
   environment: "production",
   origin: "https://saas.example.test",
-  appVersion: "4.0.0",
-  sdkVersion: "0.4.0",
+  appVersion: "5.0.0",
+  sdkVersion: "0.5.0",
   capabilities: [
     "observability.traffic",
     "observability.engagement",
@@ -657,7 +669,203 @@ export default function EnterprisePage() { return <main><h1>Enterprise</h1></mai
   assert.equal(bundleRedacted.commercialOutcomes.wonRevenueCents, null);
   assert.equal(bundleRedacted.revenueVisible, false);
 
-  console.log("[ocp:verify] Phase 03 + Phase 04 Reference Host + Synthetic Website 8-step lifecycle PASSED");
+  // -------------------------------------------------------------------------
+  // Step 9: Phase 05 System 1 + Portfolio + Attention + Investigation Queue
+  // -------------------------------------------------------------------------
+  let mockModelCalls = 0;
+  const mockJev = createMockSystem1Provider({
+    name: "mock_jev",
+    model: "jev-standalone-v1",
+    tokensUsed: 150,
+    estimatedCostMicroUsd: 75,
+    handler: (input) => {
+      mockModelCalls += 1;
+      return {
+        ...runDeterministicSystem1Fallback(input),
+        provider: "mock_jev",
+        model: "jev-standalone-v1",
+        classification: "urgent_incident",
+        commercialRelevanceScore: 90,
+        escalateToSystem2: true,
+      };
+    },
+  });
+  const p5 = createMemoryOcpHost({ system1: mockJev });
+  const nowP5 = new Date("2026-06-15T12:00:00.000Z");
+  const fromP5 = new Date(nowP5.getTime() - 30 * 86_400_000).toISOString();
+  const prevFromP5 = new Date(nowP5.getTime() - 60 * 86_400_000).toISOString();
+  const syntheticBundle = {
+    schemaVersion: "2026-03",
+    generatedAt: nowP5.toISOString(),
+    environmentId: "env_p5_standalone",
+    siteKey: "ocp_site_p5_standalone",
+    period: {
+      from: fromP5,
+      to: nowP5.toISOString(),
+      windowDays: 30,
+      sessions: 200,
+      pageviews: 480,
+      conversionIntents: 20,
+      confirmedConversions: 10,
+      avgActiveTimeMs: 40_000,
+      avgMaxScrollPct: 65,
+      clientErrors: 28,
+      lcpP75Ms: null,
+      inpP75Ms: null,
+      clsP75: null,
+      lcpAvgMs: 3600,
+      inpAvgMs: 120,
+      clsAvg: 0.05,
+      cwvAggregation: "weighted_daily_mean",
+    },
+    previousPeriod: {
+      from: prevFromP5,
+      to: fromP5,
+      windowDays: 30,
+      sessions: 195,
+      pageviews: 470,
+      conversionIntents: 20,
+      confirmedConversions: 10,
+      avgActiveTimeMs: 40_000,
+      avgMaxScrollPct: 65,
+      clientErrors: 2,
+      lcpP75Ms: null,
+      inpP75Ms: null,
+      clsP75: null,
+      lcpAvgMs: 2000,
+      inpAvgMs: 90,
+      clsAvg: 0.03,
+      cwvAggregation: "weighted_daily_mean",
+    },
+    deltas: { sessionsPct: 2.6, pageviewsPct: 2.1, confirmedLeadsPct: 0 },
+    dataQuality: {
+      sampleSize: 200,
+      windowDays: 30,
+      status: "sufficient",
+      instrumentedCapabilities: ["observability.traffic", "observability.events", "observability.health"],
+      missingCapabilities: [],
+      lateEventsCount: 0,
+      duplicateEventsCount: null,
+      cwvAggregationKind: "weighted_daily_mean",
+      blueprintCoverage: { pageCount: 5, sectionCount: 2, interactionCount: 2, funnelCount: 0, coverageLevel: "partial" },
+      freshnessAgeMinutes: 15,
+    },
+    funnels: [],
+    topPages: [],
+    topSections: [],
+    formFriction: [],
+    deployments: [],
+    experiments: [],
+    blueprintSummary: null,
+    businessContext: null,
+    commercialOutcomes: null,
+    revenueVisible: false,
+    metricDefinitions: [],
+  };
+
+  const detectedP5 = await detectSignalsForBundle({
+    orgId: "org_p5",
+    businessId: "biz_p5",
+    businessName: "Standalone P5 Co",
+    cadence: "statistical_performance",
+    bundle: syntheticBundle,
+    now: nowP5,
+  });
+  const errCand = detectedP5.find((s) => s.category === "reliability");
+  const lcpCand = detectedP5.find((s) => s.signalCode === "cwv_lcp_regression");
+  const gapCand = detectedP5.find((s) => s.signalCode === "instrumentation_blueprint_coverage_gap");
+  assert.ok(errCand, "Expected reliability error spike candidate");
+  assert.ok(lcpCand, "Expected CWV LCP regression candidate");
+  assert.ok(gapCand, "Expected partial Blueprint instrumentation_gap candidate");
+  assert.equal(lcpCand.evidence[0].aggregationKind, "weighted_daily_mean");
+  assert.equal(lcpCand.dataQuality.duplicateEventsCount, null);
+
+  const s1Input = {
+    signalCode: errCand.signalCode,
+    category: errCand.category,
+    direction: errCand.direction,
+    severity: errCand.severity,
+    scopeKind: errCand.scopeKind,
+    businessName: "Standalone P5 Co",
+    title: errCand.title,
+    summary: errCand.summary,
+    evidence: errCand.evidence,
+    dataQuality: errCand.dataQuality,
+    businessContext: null,
+    blueprintSummary: null,
+    relatedSignalTitles: [],
+    observationWindow: errCand.observationWindow,
+  };
+  const s1First = await assessSignalWithSystem1(
+    p5.host.deps,
+    { orgId: "org_p5", businessId: "biz_p5" },
+    s1Input,
+    { evidenceHash: errCand.evidenceHash, budget: { dailyModelCallLimit: 1 }, now: nowP5 },
+  );
+  assert.equal(s1First.source, "model");
+  assert.equal(s1First.assessment.epistemicKind, "model_interpretation");
+  assert.equal(mockModelCalls, 1);
+
+  const s1Cached = await assessSignalWithSystem1(
+    p5.host.deps,
+    { orgId: "org_p5", businessId: "biz_p5" },
+    s1Input,
+    { evidenceHash: errCand.evidenceHash, budget: { dailyModelCallLimit: 1 }, now: nowP5 },
+  );
+  assert.equal(s1Cached.source, "cache");
+  assert.equal(s1Cached.assessment.cached, true);
+  assert.equal(mockModelCalls, 1);
+
+  const s1Blocked = await assessSignalWithSystem1(
+    p5.host.deps,
+    { orgId: "org_p5", businessId: "biz_p5" },
+    s1Input,
+    { evidenceHash: "different_hash_budget_check", budget: { dailyModelCallLimit: 1 }, now: nowP5 },
+  );
+  assert.equal(s1Blocked.source, "budget_blocked");
+  assert.equal(s1Blocked.assessment.provider, "deterministic_fallback");
+  assert.equal(mockModelCalls, 1);
+
+  const rec1 = await reconcileDetectedSignals(p5.host.deps, "org_p5", [errCand], {
+    now: nowP5,
+    system1AssessmentsByFingerprint: new Map([[errCand.fingerprint, s1First.assessment]]),
+  });
+  assert.equal(rec1.newCount, 1);
+  assert.equal(rec1.records[0].status, "new");
+
+  const rec2 = await reconcileDetectedSignals(p5.host.deps, "org_p5", [errCand], {
+    now: new Date(nowP5.getTime() + 60_000),
+    system1AssessmentsByFingerprint: new Map([[errCand.fingerprint, s1Cached.assessment]]),
+  });
+  assert.equal(rec2.ongoingCount, 1);
+  assert.equal(rec2.records[0].status, "ongoing");
+  assert.equal(rec2.records[0].isNewIssue, false);
+
+  const inv = await prepareInvestigationRecord(p5.host.deps, "org_p5", rec1.records[0], {
+    system1: s1First.assessment,
+    now: nowP5,
+  });
+  assert.equal(inv.status, "ready_for_system2");
+  assert.equal(inv.recommendedSystem2Provider, "gemini");
+
+  const dailyDigest = await generateAttentionDigest(p5.host.deps, "org_p5", {
+    kind: "daily",
+    totalBusinesses: 1,
+    now: nowP5,
+  });
+  assert.equal(dailyDigest.kind, "daily");
+  assert.equal(dailyDigest.urgentCount, 1);
+
+  const dismissed = await applySignalAction(
+    p5.host.deps,
+    "org_p5",
+    rec1.records[0].id,
+    { action: "dismiss", reason: "Standalone verification complete" },
+    nowP5,
+  );
+  assert.equal(dismissed.status, "dismissed");
+
+  console.log("[ocp:verify] Phase 03 + Phase 04 + Phase 05 Reference Host + Synthetic Website 9-step lifecycle PASSED");
 } finally {
   server.close();
 }

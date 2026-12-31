@@ -514,9 +514,14 @@ export function WebsiteObservabilityPage() {
         <PageHeader
           title="Website observability"
           actions={
-            <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
-              Tracking settings
-            </Link>
+            <div className="ocp-head-actions">
+              <Link className="btn btn--ghost btn--sm" to="/app/org/command">
+                Command Centre
+              </Link>
+              <Link className="btn btn--ghost btn--sm" to="/app/settings#website-analytics">
+                Tracking settings
+              </Link>
+            </div>
           }
         />
 

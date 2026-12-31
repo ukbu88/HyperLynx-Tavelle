@@ -86,4 +86,12 @@ export {
   ocpDailyMediaMetrics,
   ocpDailyNavigationMetrics,
   ocpBusinessContexts,
+  ocpBusinessClusters,
+  ocpMonitoringConfigs,
+  ocpSignals,
+  ocpSignalGroups,
+  ocpInvestigations,
+  ocpMonitoringJobs,
+  ocpSystem1Cache,
+  ocpInferenceUsageDaily,
 } from "./ocp.js";

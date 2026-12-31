@@ -1,6 +1,7 @@
 import {
   OCP_PROTOCOL_VERSION,
   OcpIntelligenceContextBundleSchema,
+  type OcpCwvAggregationKind,
   type OcpIntelligenceContextBundle,
   type OcpMetricDefinition,
   type OcpPeriodMetricsSummary,
@@ -17,6 +18,7 @@ import {
 import type { ObservabilityFilters } from "./analytics.js";
 import {
   collectDeclaredCapabilities,
+  computeBlueprintCoverage,
   computeDataQuality,
   dayString,
   filterEnvironments,
@@ -149,6 +151,12 @@ function summarizePeriod(
           )
         : null;
 
+  const lcpAvgMs = lcpCount > 0 ? Math.round(lcpSumMs / lcpCount) : null;
+  const inpAvgMs = inpCount > 0 ? Math.round(inpSumMs / inpCount) : null;
+  const clsAvg = clsCount > 0 ? round3(clsSumMilli / clsCount / 1000) : null;
+  const cwvAggregation: OcpCwvAggregationKind =
+    lcpCount > 0 || inpCount > 0 || clsCount > 0 ? "weighted_daily_mean" : "unavailable";
+
   return {
     from: fromDay,
     to: toDay,
@@ -161,9 +169,13 @@ function summarizePeriod(
     avgMaxScrollPct,
     clientErrors: jsErrors + failedRequests,
     jsErrors,
-    lcpP75Ms: lcpCount > 0 ? Math.round(lcpSumMs / lcpCount) : null,
-    inpP75Ms: inpCount > 0 ? Math.round(inpSumMs / inpCount) : null,
-    clsP75: clsCount > 0 ? round3(clsSumMilli / clsCount / 1000) : null,
+    lcpP75Ms: null,
+    inpP75Ms: null,
+    clsP75: null,
+    lcpAvgMs,
+    inpAvgMs,
+    clsAvg,
+    cwvAggregation,
   };
 }
 
@@ -278,13 +290,47 @@ export async function getIntelligenceContextBundle(
         : null,
     jsErrorsPct: pctDelta(currSummary.jsErrors, prevSummary.jsErrors),
     lcpMsDelta:
-      currSummary.lcpP75Ms !== null && prevSummary.lcpP75Ms !== null
-        ? currSummary.lcpP75Ms - prevSummary.lcpP75Ms
+      currSummary.lcpAvgMs !== null &&
+      currSummary.lcpAvgMs !== undefined &&
+      prevSummary.lcpAvgMs !== null &&
+      prevSummary.lcpAvgMs !== undefined
+        ? currSummary.lcpAvgMs - prevSummary.lcpAvgMs
         : null,
   };
 
   const { jsErrors: _currJs, ...period } = currSummary;
   const { jsErrors: _prevJs, ...previousPeriod } = prevSummary;
+
+  const blueprintCoverage = computeBlueprintCoverage(latestBp?.summary ?? null);
+  const lastEventTimestamps = targetEnvs
+    .map((e) => (e.lastEventAt ? e.lastEventAt.getTime() : null))
+    .filter((ts): ts is number => ts !== null && Number.isFinite(ts));
+  const freshnessAgeMinutes =
+    lastEventTimestamps.length > 0
+      ? Math.max(0, round1((now.getTime() - Math.max(...lastEventTimestamps)) / 60_000))
+      : null;
+
+  const metricPrecisionNotes: string[] = [
+    "Duplicate event drop counts are not persisted in daily rollups.",
+  ];
+  if (
+    period.cwvAggregation === "weighted_daily_mean" ||
+    previousPeriod.cwvAggregation === "weighted_daily_mean"
+  ) {
+    metricPrecisionNotes.push(
+      "Core Web Vitals are weighted daily means derived from daily sum/count rollups, not measured p75 percentiles.",
+    );
+  }
+  if (blueprintCoverage.coverageLevel === "missing") {
+    metricPrecisionNotes.push("No Site Blueprint has been uploaded for this environment.");
+  } else if (
+    blueprintCoverage.coverageLevel === "minimal" ||
+    blueprintCoverage.coverageLevel === "partial"
+  ) {
+    metricPrecisionNotes.push(
+      `Blueprint coverage is ${blueprintCoverage.coverageLevel} (${blueprintCoverage.sectionCount} sections, ${blueprintCoverage.interactionCount} interactions, ${blueprintCoverage.funnelCount} funnels declared across ${blueprintCoverage.pageCount} pages).`,
+    );
+  }
 
   const dataQuality = computeDataQuality({
     sampleSize: period.sessions > 0 ? period.sessions : period.pageviews,
@@ -296,7 +342,11 @@ export async function getIntelligenceContextBundle(
       "observability.events",
     ],
     lateEventsCount: rawSummary.lateCount,
-    duplicateEventsCount: 0,
+    duplicateEventsCount: null,
+    cwvAggregationKind: period.cwvAggregation ?? "unavailable",
+    blueprintCoverage,
+    freshnessAgeMinutes,
+    metricPrecisionNotes,
   });
 
   const bundle = {

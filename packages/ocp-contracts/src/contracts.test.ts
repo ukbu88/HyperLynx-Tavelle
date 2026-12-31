@@ -9,19 +9,33 @@ import {
   OCP_EVENT_SCHEMA_VERSION,
   OCP_PROTOCOL_VERSION,
   OCP_PUBLISHING_PROTOCOL_VERSION,
+  OcpAttentionDigestSchema,
   OcpAttributionSnapshotSchema,
+  OcpBlueprintCoverageSchema,
   OcpBlueprintDiffSchema,
   OcpBlueprintSummarySchema,
+  OcpBusinessClusterInputSchema,
+  OcpBusinessClusterSchema,
   OcpBusinessContextInputSchema,
   OcpBusinessContextSchema,
+  OcpCwvAggregationKindSchema,
+  OcpDataQualitySchema,
   OcpEventBatchInputSchema,
+  OcpEvidenceRecordSchema,
+  OcpExternalResearchQuerySchema,
   OcpHandshakeInputSchema,
   OcpHandshakeResponseSchema,
   OcpIntelligenceContextBundleSchema,
+  OcpInvestigationRecordSchema,
   OcpLegacyConnectorPublishPayloadSchema,
+  OcpMonitoringConfigSchema,
   OcpPublicEventBatchInputSchema,
   OcpPublishContentPayloadSchema,
+  OcpSignalActionInputSchema,
+  OcpSignalRecordSchema,
   OcpSiteBlueprintSchema,
+  OcpSystem1AssessmentSchema,
+  OcpSystem2RequestSchema,
   canonicalJsonStringify,
   isReservedConversionCustomEventName,
   isSupportedEventSchemaVersion,
@@ -158,8 +172,8 @@ function makeSampleBlueprint() {
   };
 }
 
-describe("@hyperlynx/ocp-contracts 0.4.0", () => {
-  it("defines unique canonical capabilities including Phase 03/04 keys", () => {
+describe("@hyperlynx/ocp-contracts 0.5.0", () => {
+  it("defines unique canonical capabilities including Phase 03/04/05 keys", () => {
     const keys = HYPERLYNX_CAPABILITIES.map((c) => c.key);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toContain("observability.traffic");
@@ -170,7 +184,10 @@ describe("@hyperlynx/ocp-contracts 0.4.0", () => {
     expect(keys).toContain("context.blueprint");
     expect(keys).toContain("analytics.funnels");
     expect(keys).toContain("analytics.intelligence_read");
-    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.4.0");
+    expect(keys).toContain("intelligence.system1");
+    expect(keys).toContain("intelligence.portfolio");
+    expect(keys).toContain("intelligence.attention");
+    expect(OCP_CONTRACTS_PACKAGE_VERSION).toBe("0.5.0");
     expect(OCP_BLUEPRINT_SCHEMA_VERSION).toBe("1.0");
   });
 
@@ -178,10 +195,12 @@ describe("@hyperlynx/ocp-contracts 0.4.0", () => {
     expect(OCP_PROTOCOL_VERSION).toBe("2026-03");
     expect(isSupportedProtocolVersion(OCP_PROTOCOL_VERSION)).toBe(true);
     expect(isSupportedProtocolVersion("2026-04")).toBe(true);
+    expect(isSupportedProtocolVersion("2026-05")).toBe(true);
     expect(isSupportedProtocolVersion("2024-01")).toBe(false);
     expect(isSupportedEventSchemaVersion("2026-03")).toBe(true);
     expect(isSupportedEventSchemaVersion("2026-03.1")).toBe(true);
     expect(isSupportedEventSchemaVersion("2026-04")).toBe(true);
+    expect(isSupportedEventSchemaVersion("2026-05")).toBe(true);
     expect(isSupportedEventSchemaVersion("2025-12")).toBe(false);
 
     const neg = negotiateCapabilities(
@@ -655,5 +674,364 @@ describe("@hyperlynx/ocp-contracts 0.4.0", () => {
     });
     expect(bundle.revenueVisible).toBe(false);
     expect(bundle.funnels[0]?.source).toBe("blueprint");
+  });
+
+  it("supports Phase 04 metric honesty upgrades (nullable duplicateEventsCount, CWV aggregation, blueprint coverage)", () => {
+    expect(OcpCwvAggregationKindSchema.parse("weighted_daily_mean")).toBe("weighted_daily_mean");
+    expect(OcpCwvAggregationKindSchema.parse("measured_percentile")).toBe("measured_percentile");
+    expect(OcpCwvAggregationKindSchema.parse("unavailable")).toBe("unavailable");
+
+    const coverage = OcpBlueprintCoverageSchema.parse({
+      pageCount: 12,
+      sectionCount: 48,
+      interactionCount: 30,
+      funnelCount: 2,
+      coverageLevel: "complete",
+    });
+    expect(coverage.coverageLevel).toBe("complete");
+
+    const dqNull = OcpDataQualitySchema.parse({
+      sampleSize: 120,
+      windowDays: 30,
+      status: "sufficient",
+      duplicateEventsCount: null,
+      cwvAggregationKind: "weighted_daily_mean",
+      blueprintCoverage: coverage,
+      freshnessAgeMinutes: 45.5,
+      metricPrecisionNotes: ["CWV values reflect weighted daily means rather than measured p75."],
+    });
+    expect(dqNull.duplicateEventsCount).toBeNull();
+    expect(dqNull.cwvAggregationKind).toBe("weighted_daily_mean");
+    expect(dqNull.blueprintCoverage?.pageCount).toBe(12);
+
+    const dqDefault = OcpDataQualitySchema.parse({
+      sampleSize: 10,
+      windowDays: 7,
+      status: "low_sample",
+    });
+    expect(dqDefault.duplicateEventsCount).toBeNull();
+
+    const bundle = OcpIntelligenceContextBundleSchema.parse({
+      schemaVersion: "2026-05",
+      generatedAt: "2026-12-31T09:00:00.000Z",
+      period: {
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-31T00:00:00.000Z",
+        windowDays: 30,
+        sessions: 120,
+        pageviews: 300,
+        conversionIntents: 15,
+        confirmedConversions: 4,
+        avgActiveTimeMs: 31000,
+        avgMaxScrollPct: 62,
+        clientErrors: 1,
+        lcpP75Ms: null,
+        inpP75Ms: null,
+        clsP75: null,
+        lcpAvgMs: 2150,
+        inpAvgMs: 135,
+        clsAvg: 0.06,
+        cwvAggregation: "weighted_daily_mean",
+      },
+      dataQuality: dqNull,
+      deployments: [
+        {
+          deploymentId: "dep_1",
+          firstSeenAt: "2026-12-15T00:00:00.000Z",
+          lastSeenAt: "2026-12-31T00:00:00.000Z",
+          sessions: 60,
+          pageviews: 150,
+          conversionIntents: 8,
+          confirmedConversions: 2,
+          conversionRatePct: 3.33,
+          avgActiveTimeMs: 30000,
+          avgMaxScrollPct: 60,
+          clientErrors: 0,
+          lcpP75Ms: null,
+          inpP75Ms: null,
+          clsP75: null,
+          lcpAvgMs: 2050,
+          inpAvgMs: 120,
+          clsAvg: 0.05,
+          cwvAggregation: "weighted_daily_mean",
+        },
+      ],
+    });
+    expect(bundle.period.lcpP75Ms).toBeNull();
+    expect(bundle.period.lcpAvgMs).toBe(2150);
+    expect(bundle.deployments[0]?.cwvAggregation).toBe("weighted_daily_mean");
+  });
+
+  it("validates Phase 05 signals, evidence records, and dismiss action reason refinement", () => {
+    const evidence = OcpEvidenceRecordSchema.parse({
+      id: "ev_1",
+      kind: "verified_observation",
+      metricKey: "funnel.demo.overall_cvr",
+      label: "Demo funnel conversion rate",
+      value: 2.1,
+      baselineValue: 4.5,
+      delta: -2.4,
+      deltaPct: -53.3,
+      unit: "pct",
+      numerator: 5,
+      denominator: 238,
+      sampleSize: 238,
+      baselineSampleSize: 260,
+      aggregationKind: "rate",
+      authority: "host_confirmed",
+      windowStart: "2026-12-01T00:00:00.000Z",
+      windowEnd: "2026-12-31T00:00:00.000Z",
+    });
+
+    const signal = OcpSignalRecordSchema.parse({
+      id: "sig_1",
+      orgId: "org_1",
+      scopeKind: "website",
+      scopeTargetId: "env_1",
+      businessId: "biz_1",
+      environmentId: "env_1",
+      clusterId: null,
+      signalCode: "funnel_cvr_drop",
+      fingerprint: "org_1:env_1:funnel_cvr_drop:demo",
+      evidenceHash: SAMPLE_HASH,
+      category: "funnel_deterioration",
+      direction: "negative",
+      severity: "high",
+      status: "new",
+      priorityScore: 82,
+      commercialRelevance: 90,
+      confidence: 0.88,
+      urgency: 75,
+      estimatedImpact: 85,
+      humanEffortRequired: 35,
+      title: "Demo conversion dropped 53% vs baseline",
+      summary: "Confirmed demo leads dropped from 4.5% to 2.1% over 30 days.",
+      observationWindow: {
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-31T00:00:00.000Z",
+        windowDays: 30,
+        baselineFrom: "2026-11-01T00:00:00.000Z",
+        baselineTo: "2026-11-30T23:59:59.000Z",
+        cadence: "statistical_performance",
+      },
+      evidence: [evidence],
+      dataQuality: {
+        sampleSize: 238,
+        windowDays: 30,
+        status: "sufficient",
+        duplicateEventsCount: null,
+      },
+      groupId: null,
+      isNewIssue: true,
+      investigationEligible: true,
+      system1Summary: { classification: "commercial_risk" },
+      occurrenceCount: 1,
+      materialChangeCount: 0,
+      firstSeenAt: "2026-12-31T09:00:00.000Z",
+      lastSeenAt: "2026-12-31T09:00:00.000Z",
+      updatedAt: "2026-12-31T09:00:00.000Z",
+    });
+    expect(signal.status).toBe("new");
+    expect(signal.system1Summary).toEqual({ classification: "commercial_risk" });
+
+    // dismiss rejects missing, empty, whitespace-only, or short reason (< 3 chars).
+    expect(OcpSignalActionInputSchema.safeParse({ action: "dismiss" }).success).toBe(false);
+    expect(OcpSignalActionInputSchema.safeParse({ action: "dismiss", reason: "" }).success).toBe(false);
+    expect(OcpSignalActionInputSchema.safeParse({ action: "dismiss", reason: "  ab  " }).success).toBe(false);
+    expect(
+      OcpSignalActionInputSchema.safeParse({ action: "dismiss", reason: "Known holiday dip" }).success,
+    ).toBe(true);
+    expect(OcpSignalActionInputSchema.safeParse({ action: "acknowledge" }).success).toBe(true);
+    expect(
+      OcpSignalActionInputSchema.safeParse({ action: "snooze", snoozeUntil: "2027-01-07T00:00:00.000Z" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("validates System 1 assessments, epistemic constraints, priority adjustment bounds, and Phase 06 stubs", () => {
+    const assessment = OcpSystem1AssessmentSchema.parse({
+      provider: "jev",
+      model: "jev-lite-v1",
+      classification: "commercial_risk",
+      commercialRelevanceScore: 88,
+      commercialRelevanceRationale: "Primary demo funnel conversion declined with sufficient host-confirmed sample.",
+      missingInformation: ["Recent paid campaign mix changes"],
+      recommendedPriorityAdjustment: 10,
+      relatedSignalIds: ["sig_2"],
+      escalateToSystem2: true,
+      escalationReason: "Material commercial drop warrants deeper root-cause analysis.",
+      suggestedQuestions: ["Did form validation errors rise after the latest deployment?"],
+      externalResearchUseful: false,
+      briefSummary: "High-relevance commercial drop in the demo funnel.",
+      tokensUsed: 640,
+      estimatedCostMicroUsd: 320,
+      cached: false,
+      assessedAt: "2026-12-31T09:05:00.000Z",
+    });
+    expect(assessment.epistemicKind).toBe("model_interpretation");
+
+    // epistemicKind cannot be spoofed as verified_observation.
+    expect(
+      OcpSystem1AssessmentSchema.safeParse({
+        ...assessment,
+        epistemicKind: "verified_observation",
+      }).success,
+    ).toBe(false);
+
+    // recommendedPriorityAdjustment clamped to [-25, 25].
+    expect(
+      OcpSystem1AssessmentSchema.safeParse({
+        ...assessment,
+        recommendedPriorityAdjustment: 26,
+      }).success,
+    ).toBe(false);
+    expect(
+      OcpSystem1AssessmentSchema.safeParse({
+        ...assessment,
+        recommendedPriorityAdjustment: -26,
+      }).success,
+    ).toBe(false);
+
+    const investigation = OcpInvestigationRecordSchema.parse({
+      id: "inv_1",
+      orgId: "org_1",
+      triggeringSignalId: "sig_1",
+      groupId: null,
+      status: "ready_for_system2",
+      priorityScore: 92,
+      title: "Investigate demo conversion drop",
+      summary: "Confirm whether deployment changes introduced form friction.",
+      affectedBusinessIds: ["biz_1"],
+      affectedWebsiteIds: ["env_1"],
+      supportingMetrics: [],
+      observationPeriod: {
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-31T00:00:00.000Z",
+        windowDays: 30,
+        cadence: "statistical_performance",
+      },
+      relevantBlueprintContent: {
+        routes: ["/", "/demo"],
+        offers: ["pro-plan"],
+        permittedChangeTargetIds: ["hero-headline"],
+        blueprintHash: SAMPLE_HASH,
+        coverageLevel: "complete",
+      },
+      relevantBusinessObjectives: ["Increase qualified demo requests"],
+      dataLimitations: ["CWV uses weighted daily means"],
+      relatedFindingIds: ["sig_2"],
+      suggestedQuestions: ["Which form field shows the highest error spike?"],
+      externalResearchUseful: true,
+      externalResearchTopics: ["B2B SaaS demo form benchmarks"],
+      system1Classification: "commercial_risk",
+      createdAt: "2026-12-31T09:06:00.000Z",
+      updatedAt: "2026-12-31T09:06:00.000Z",
+    });
+    expect(investigation.recommendedSystem2Provider).toBe("gemini");
+
+    const sys2 = OcpSystem2RequestSchema.parse({
+      investigationId: investigation.id,
+      investigation,
+      businessContext: null,
+      blueprintSummary: null,
+      researchEvidence: [
+        {
+          sourceUrl: "https://example.com/report",
+          title: "Benchmark Report",
+          snippet: "Median demo conversion ranges between 2% and 5%.",
+          fetchedAt: "2026-12-31T09:07:00.000Z",
+        },
+      ],
+    });
+    expect(sys2.provider).toBe("gemini");
+
+    const research = OcpExternalResearchQuerySchema.parse({
+      query: "B2B SaaS demo conversion benchmark",
+      topic: "conversion_rate",
+    });
+    expect(research.provider).toBe("tavily");
+    expect(research.maxResults).toBe(5);
+    expect(research.maxAgeHours).toBe(168);
+  });
+
+  it("validates business clusters, monitoring config, and attention digests", () => {
+    const clusterInput = OcpBusinessClusterInputSchema.parse({
+      name: "UK SaaS Cohort",
+      slug: "uk-saas-cohort",
+      criteria: {
+        industries: ["B2B SaaS"],
+        geographicMarkets: ["UK"],
+      },
+    });
+    expect(clusterInput.minCohortSize).toBe(3);
+    expect(clusterInput.enabled).toBe(true);
+
+    const cluster = OcpBusinessClusterSchema.parse({
+      ...clusterInput,
+      id: "clu_1",
+      orgId: "org_1",
+      createdAt: "2026-12-31T09:00:00.000Z",
+      updatedAt: "2026-12-31T09:00:00.000Z",
+    });
+    expect(cluster.slug).toBe("uk-saas-cohort");
+
+    const config = OcpMonitoringConfigSchema.parse({
+      scopeKind: "portfolio",
+      scopeTargetId: "org_1",
+      cadences: [
+        {
+          cadence: "realtime_reliability",
+          intervalMinutes: 15,
+          windowDays: 7,
+        },
+      ],
+      notificationPolicy: {},
+      budget: {},
+    });
+    expect(config.enabled).toBe(true);
+    expect(config.cadences[0]?.minSampleSize).toBe(30);
+    expect(config.notificationPolicy.urgentSeverityThreshold).toBe("high");
+    expect(config.notificationPolicy.maxAlertsPerDay).toBe(10);
+    expect(config.budget.dailyModelCallLimit).toBe(25);
+    expect(config.budget.cacheTtlMinutes).toBe(360);
+
+    const digest = OcpAttentionDigestSchema.parse({
+      kind: "daily",
+      orgId: "org_1",
+      generatedAt: "2026-12-31T09:10:00.000Z",
+      periodFrom: "2026-12-30T09:00:00.000Z",
+      periodTo: "2026-12-31T09:00:00.000Z",
+      totalBusinesses: 12,
+      operatingNormallyCount: 9,
+      requiringInvestigationCount: 2,
+      urgentCount: 1,
+      groupedIssueCount: 1,
+      newSignalsCount: 3,
+      ongoingSignalsCount: 2,
+      resolvedSignalsCount: 1,
+      topFindings: [
+        {
+          id: "sig_1",
+          title: "Demo conversion dropped 53% vs baseline",
+          severity: "high",
+          priorityScore: 82,
+          businessId: "biz_1",
+          status: "new",
+        },
+      ],
+      topGroups: [
+        {
+          id: "grp_1",
+          title: "Shared mobile LCP regression",
+          memberCount: 3,
+          severity: "medium",
+          priorityScore: 65,
+        },
+      ],
+      dataQualityNotes: ["1 business has low sample size."],
+      summaryText: "1 urgent issue and 2 businesses require investigation.",
+    });
+    expect(digest.kind).toBe("daily");
+    expect(digest.topFindings).toHaveLength(1);
   });
 });

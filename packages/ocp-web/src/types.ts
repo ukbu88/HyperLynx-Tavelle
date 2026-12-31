@@ -1,4 +1,4 @@
-export const OCP_SDK_VERSION = "0.4.0";
+export const OCP_SDK_VERSION = "0.5.0";
 export const OCP_EVENT_SCHEMA_VERSION = "2026-03";
 
 export type OcpDeploymentEnv = "development" | "staging" | "production";

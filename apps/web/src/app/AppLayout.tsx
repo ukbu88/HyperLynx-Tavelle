@@ -157,6 +157,7 @@ function navFor(env: Env, business: Business | null, canManage: boolean): NavIte
   if (env === "org") {
     return [
       { to: "/app/org", label: "Overview", icon: "overview", end: true },
+      { to: "/app/org/command", label: "Command Centre", icon: "spark" },
       { to: "/app/org/businesses", label: "Businesses", icon: "businesses" },
       { to: "/app/org/people", label: "People", icon: "people" },
     ];

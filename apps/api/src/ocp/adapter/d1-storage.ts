@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lt, sql } from "drizzle-orm";
 import {
   businesses,
   clientNotes,
   clients,
   ocpBlueprints,
+  ocpBusinessClusters,
   ocpBusinessContexts,
   ocpDailyAiAgentMetrics,
   ocpDailyCtaMetrics,
@@ -19,9 +20,16 @@ import {
   ocpEventsRaw,
   ocpHandshakeReplays,
   ocpHeatmapBuckets,
+  ocpInferenceUsageDaily,
+  ocpInvestigations,
   ocpLeadAttributions,
+  ocpMonitoringConfigs,
+  ocpMonitoringJobs,
   ocpPackages,
   ocpSessions,
+  ocpSignalGroups,
+  ocpSignals,
+  ocpSystem1Cache,
   opportunities,
   outreachMessages,
   pipelineStages,
@@ -30,7 +38,22 @@ import {
   websiteConnections,
   type TavelleDb,
 } from "@tavelle/db";
-import type { CapabilityKey, DeploymentEnv, EnvironmentKind, OcpEventAuthority, PlatformKind } from "@hyperlynx/ocp-contracts";
+import type {
+  CapabilityKey,
+  DeploymentEnv,
+  EnvironmentKind,
+  OcpEventAuthority,
+  OcpInvestigationStatus,
+  OcpMonitoringCadence,
+  OcpMonitoringJobStatus,
+  OcpSignalCategory,
+  OcpSignalDirection,
+  OcpSignalLifecycleStatus,
+  OcpSignalScopeKind,
+  OcpSignalSeverity,
+  OcpSystem1Classification,
+  PlatformKind,
+} from "@hyperlynx/ocp-contracts";
 import {
   createAesGcmSecretManager,
   createOcpHost,
@@ -41,6 +64,17 @@ import {
   type OcpLeadAttributionRecord,
   type OcpStorageAdapter,
 } from "@hyperlynx/ocp-host";
+import type {
+  OcpBusinessClusterRecord,
+  OcpInferenceUsageDailyRecord,
+  OcpInvestigationStorageRecord,
+  OcpMonitoringConfigRecord,
+  OcpMonitoringJobStorageRecord,
+  OcpSignalGroupStorageRecord,
+  OcpSignalStorageRecord,
+  OcpSystem1CacheRecord,
+} from "@hyperlynx/ocp-host/adapters";
+import { createJevSystem1Provider } from "@hyperlynx/ocp-host/system1";
 import type { Env } from "../../env.js";
 import { newId, newToken } from "../../lib/ids.js";
 import { connectorEncryptionKey } from "../../modules/publishing/service.js";
@@ -107,6 +141,197 @@ function mergeCountMapJson(rawJson: string | null | undefined, keys: readonly st
     map[key] = (typeof map[key] === "number" ? map[key] : 0) + 1;
   }
   return JSON.stringify(map);
+}
+
+function toClusterRecord(row: typeof ocpBusinessClusters.$inferSelect): OcpBusinessClusterRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    name: row.name,
+    slug: row.slug,
+    description: row.description ?? null,
+    criteriaJson: row.criteriaJson,
+    minCohortSize: row.minCohortSize,
+    enabled: Boolean(row.enabled),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toMonitoringConfigRecord(
+  row: typeof ocpMonitoringConfigs.$inferSelect,
+): OcpMonitoringConfigRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    scopeKind: row.scopeKind as OcpSignalScopeKind,
+    scopeTargetId: row.scopeTargetId,
+    enabled: Boolean(row.enabled),
+    cadencesJson: row.cadencesJson,
+    notificationPolicyJson: row.notificationPolicyJson,
+    budgetJson: row.budgetJson,
+    updatedBy: row.updatedBy ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSignalRecord(row: typeof ocpSignals.$inferSelect): OcpSignalStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    scopeKind: row.scopeKind as OcpSignalScopeKind,
+    scopeTargetId: row.scopeTargetId,
+    businessId: row.businessId ?? null,
+    environmentId: row.environmentId ?? null,
+    clusterId: row.clusterId ?? null,
+    signalCode: row.signalCode,
+    fingerprint: row.fingerprint,
+    evidenceHash: row.evidenceHash,
+    category: row.category as OcpSignalCategory,
+    direction: row.direction as OcpSignalDirection,
+    severity: row.severity as OcpSignalSeverity,
+    status: row.status as OcpSignalLifecycleStatus,
+    priorityScore: Number(row.priorityScore),
+    commercialRelevance: Number(row.commercialRelevance),
+    confidence: Number(row.confidence),
+    urgency: Number(row.urgency),
+    estimatedImpact: Number(row.estimatedImpact),
+    humanEffortRequired: Number(row.humanEffortRequired),
+    title: row.title,
+    summary: row.summary,
+    observationWindowJson: row.observationWindowJson,
+    evidenceJson: row.evidenceJson,
+    dataQualityJson: row.dataQualityJson,
+    groupId: row.groupId ?? null,
+    isNewIssue: Boolean(row.isNewIssue),
+    investigationEligible: Boolean(row.investigationEligible),
+    system1SummaryJson: row.system1SummaryJson ?? null,
+    dismissalReason: row.dismissalReason ?? null,
+    suppressionReason: row.suppressionReason ?? null,
+    snoozedUntil: row.snoozedUntil ?? null,
+    occurrenceCount: row.occurrenceCount,
+    materialChangeCount: row.materialChangeCount,
+    firstSeenAt: row.firstSeenAt,
+    lastSeenAt: row.lastSeenAt,
+    resolvedAt: row.resolvedAt ?? null,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSignalGroupRecord(
+  row: typeof ocpSignalGroups.$inferSelect,
+): OcpSignalGroupStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    groupKey: row.groupKey,
+    title: row.title,
+    summary: row.summary,
+    category: row.category as OcpSignalCategory,
+    severity: row.severity as OcpSignalSeverity,
+    priorityScore: Number(row.priorityScore),
+    affectedBusinessIdsJson: row.affectedBusinessIdsJson,
+    affectedBusinessNamesJson: row.affectedBusinessNamesJson,
+    signalIdsJson: row.signalIdsJson,
+    memberCount: row.memberCount,
+    status: row.status as OcpSignalLifecycleStatus,
+    firstSeenAt: row.firstSeenAt,
+    lastSeenAt: row.lastSeenAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toInvestigationRecord(
+  row: typeof ocpInvestigations.$inferSelect,
+): OcpInvestigationStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    triggeringSignalId: row.triggeringSignalId ?? null,
+    groupId: row.groupId ?? null,
+    status: row.status as OcpInvestigationStatus,
+    priorityScore: Number(row.priorityScore),
+    title: row.title,
+    summary: row.summary,
+    affectedBusinessIdsJson: row.affectedBusinessIdsJson,
+    affectedWebsiteIdsJson: row.affectedWebsiteIdsJson,
+    supportingMetricsJson: row.supportingMetricsJson,
+    observationPeriodJson: row.observationPeriodJson,
+    relevantBlueprintContentJson: row.relevantBlueprintContentJson,
+    relevantBusinessObjectivesJson: row.relevantBusinessObjectivesJson,
+    dataLimitationsJson: row.dataLimitationsJson,
+    relatedFindingIdsJson: row.relatedFindingIdsJson,
+    suggestedQuestionsJson: row.suggestedQuestionsJson,
+    externalResearchUseful: Boolean(row.externalResearchUseful),
+    externalResearchTopicsJson: row.externalResearchTopicsJson,
+    recommendedSystem2Provider: row.recommendedSystem2Provider,
+    system1Classification: (row.system1Classification as OcpSystem1Classification | null) ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toMonitoringJobRecord(
+  row: typeof ocpMonitoringJobs.$inferSelect,
+): OcpMonitoringJobStorageRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    dedupeKey: row.dedupeKey,
+    scopeKind: row.scopeKind as OcpSignalScopeKind,
+    scopeTargetId: row.scopeTargetId,
+    cadence: row.cadence as OcpMonitoringCadence,
+    status: row.status as OcpMonitoringJobStatus,
+    attempts: row.attempts,
+    maxAttempts: row.maxAttempts,
+    nextRetryAt: row.nextRetryAt ?? null,
+    checkpointJson: row.checkpointJson,
+    checksRun: row.checksRun,
+    signalsDetected: row.signalsDetected,
+    modelCalls: row.modelCalls,
+    cacheHits: row.cacheHits,
+    deterministicSkips: row.deterministicSkips,
+    errorMessage: row.errorMessage ?? null,
+    startedAt: row.startedAt ?? null,
+    finishedAt: row.finishedAt ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toSystem1CacheRecord(
+  row: typeof ocpSystem1Cache.$inferSelect,
+): OcpSystem1CacheRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    evidenceHash: row.evidenceHash,
+    provider: row.provider,
+    model: row.model,
+    assessmentJson: row.assessmentJson,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function toInferenceUsageRecord(
+  row: typeof ocpInferenceUsageDaily.$inferSelect,
+): OcpInferenceUsageDailyRecord {
+  return {
+    id: row.id,
+    orgId: row.orgId,
+    businessId: row.businessId,
+    day: row.day,
+    modelCalls: row.modelCalls,
+    cacheHits: row.cacheHits,
+    deterministicSkips: row.deterministicSkips,
+    fallbackCalls: row.fallbackCalls,
+    budgetBlockedCalls: row.budgetBlockedCalls,
+    tokensUsed: row.tokensUsed,
+    estimatedCostMicroUsd: row.estimatedCostMicroUsd,
+    updatedAt: row.updatedAt,
+  };
 }
 
 /**
@@ -1218,6 +1443,573 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
           ),
         );
     },
+
+    // Phase 05: Business clusters
+    async listBusinessClusters(orgId) {
+      const rows = await db
+        .select()
+        .from(ocpBusinessClusters)
+        .where(eq(ocpBusinessClusters.orgId, orgId))
+        .orderBy(asc(ocpBusinessClusters.name))
+        .all();
+      return rows.map(toClusterRecord);
+    },
+
+    async upsertBusinessCluster(record) {
+      await db
+        .insert(ocpBusinessClusters)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          name: record.name,
+          slug: record.slug,
+          description: record.description,
+          criteriaJson: record.criteriaJson,
+          minCohortSize: record.minCohortSize,
+          enabled: record.enabled,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [ocpBusinessClusters.orgId, ocpBusinessClusters.slug],
+          set: {
+            name: record.name,
+            description: record.description,
+            criteriaJson: record.criteriaJson,
+            minCohortSize: record.minCohortSize,
+            enabled: record.enabled,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    async deleteBusinessCluster(orgId, clusterId) {
+      await db
+        .delete(ocpBusinessClusters)
+        .where(and(eq(ocpBusinessClusters.orgId, orgId), eq(ocpBusinessClusters.id, clusterId)));
+    },
+
+    // Phase 05: Monitoring configs
+    async getMonitoringConfig(orgId, scopeKind, scopeTargetId) {
+      const row = await db
+        .select()
+        .from(ocpMonitoringConfigs)
+        .where(
+          and(
+            eq(ocpMonitoringConfigs.orgId, orgId),
+            eq(ocpMonitoringConfigs.scopeKind, scopeKind),
+            eq(ocpMonitoringConfigs.scopeTargetId, scopeTargetId),
+          ),
+        )
+        .get();
+      return row ? toMonitoringConfigRecord(row) : null;
+    },
+
+    async listMonitoringConfigs(orgId) {
+      const rows = await db
+        .select()
+        .from(ocpMonitoringConfigs)
+        .where(eq(ocpMonitoringConfigs.orgId, orgId))
+        .all();
+      return rows.map(toMonitoringConfigRecord);
+    },
+
+    async upsertMonitoringConfig(record) {
+      await db
+        .insert(ocpMonitoringConfigs)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          scopeKind: record.scopeKind,
+          scopeTargetId: record.scopeTargetId,
+          enabled: record.enabled,
+          cadencesJson: record.cadencesJson,
+          notificationPolicyJson: record.notificationPolicyJson,
+          budgetJson: record.budgetJson,
+          updatedBy: record.updatedBy,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [
+            ocpMonitoringConfigs.orgId,
+            ocpMonitoringConfigs.scopeKind,
+            ocpMonitoringConfigs.scopeTargetId,
+          ],
+          set: {
+            enabled: record.enabled,
+            cadencesJson: record.cadencesJson,
+            notificationPolicyJson: record.notificationPolicyJson,
+            budgetJson: record.budgetJson,
+            updatedBy: record.updatedBy,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    // Phase 05: Signals
+    async getSignalById(orgId, signalId) {
+      const row = await db
+        .select()
+        .from(ocpSignals)
+        .where(and(eq(ocpSignals.orgId, orgId), eq(ocpSignals.id, signalId)))
+        .get();
+      return row ? toSignalRecord(row) : null;
+    },
+
+    async getSignalByFingerprint(orgId, scopeKind, scopeTargetId, fingerprint) {
+      const row = await db
+        .select()
+        .from(ocpSignals)
+        .where(
+          and(
+            eq(ocpSignals.orgId, orgId),
+            eq(ocpSignals.scopeKind, scopeKind),
+            eq(ocpSignals.scopeTargetId, scopeTargetId),
+            eq(ocpSignals.fingerprint, fingerprint),
+          ),
+        )
+        .get();
+      return row ? toSignalRecord(row) : null;
+    },
+
+    async listSignals(orgId, opts) {
+      const conds = [eq(ocpSignals.orgId, orgId)];
+      if (opts?.businessId) conds.push(eq(ocpSignals.businessId, opts.businessId));
+      if (opts?.status) conds.push(eq(ocpSignals.status, opts.status));
+      if (opts?.statuses && opts.statuses.length > 0) {
+        conds.push(inArray(ocpSignals.status, [...opts.statuses]));
+      }
+      if (opts?.severity) conds.push(eq(ocpSignals.severity, opts.severity));
+      if (opts?.category) conds.push(eq(ocpSignals.category, opts.category));
+      if (opts?.groupId) conds.push(eq(ocpSignals.groupId, opts.groupId));
+      const rows = await db
+        .select()
+        .from(ocpSignals)
+        .where(and(...conds))
+        .orderBy(desc(ocpSignals.priorityScore), desc(ocpSignals.lastSeenAt))
+        .limit(opts?.limit ?? 200)
+        .all();
+      return rows.map(toSignalRecord);
+    },
+
+    async upsertSignal(record) {
+      await db
+        .insert(ocpSignals)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          scopeKind: record.scopeKind,
+          scopeTargetId: record.scopeTargetId,
+          businessId: record.businessId,
+          environmentId: record.environmentId,
+          clusterId: record.clusterId,
+          signalCode: record.signalCode,
+          fingerprint: record.fingerprint,
+          evidenceHash: record.evidenceHash,
+          category: record.category,
+          direction: record.direction,
+          severity: record.severity,
+          status: record.status,
+          priorityScore: record.priorityScore,
+          commercialRelevance: record.commercialRelevance,
+          confidence: record.confidence,
+          urgency: record.urgency,
+          estimatedImpact: record.estimatedImpact,
+          humanEffortRequired: record.humanEffortRequired,
+          title: record.title,
+          summary: record.summary,
+          observationWindowJson: record.observationWindowJson,
+          evidenceJson: record.evidenceJson,
+          dataQualityJson: record.dataQualityJson,
+          groupId: record.groupId,
+          isNewIssue: record.isNewIssue,
+          investigationEligible: record.investigationEligible,
+          system1SummaryJson: record.system1SummaryJson,
+          dismissalReason: record.dismissalReason,
+          suppressionReason: record.suppressionReason,
+          snoozedUntil: record.snoozedUntil,
+          occurrenceCount: record.occurrenceCount,
+          materialChangeCount: record.materialChangeCount,
+          firstSeenAt: record.firstSeenAt,
+          lastSeenAt: record.lastSeenAt,
+          resolvedAt: record.resolvedAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [
+            ocpSignals.orgId,
+            ocpSignals.scopeKind,
+            ocpSignals.scopeTargetId,
+            ocpSignals.fingerprint,
+          ],
+          set: {
+            businessId: record.businessId,
+            environmentId: record.environmentId,
+            clusterId: record.clusterId,
+            evidenceHash: record.evidenceHash,
+            category: record.category,
+            direction: record.direction,
+            severity: record.severity,
+            status: record.status,
+            priorityScore: record.priorityScore,
+            commercialRelevance: record.commercialRelevance,
+            confidence: record.confidence,
+            urgency: record.urgency,
+            estimatedImpact: record.estimatedImpact,
+            humanEffortRequired: record.humanEffortRequired,
+            title: record.title,
+            summary: record.summary,
+            observationWindowJson: record.observationWindowJson,
+            evidenceJson: record.evidenceJson,
+            dataQualityJson: record.dataQualityJson,
+            groupId: record.groupId,
+            isNewIssue: record.isNewIssue,
+            investigationEligible: record.investigationEligible,
+            system1SummaryJson: record.system1SummaryJson,
+            dismissalReason: record.dismissalReason,
+            suppressionReason: record.suppressionReason,
+            snoozedUntil: record.snoozedUntil,
+            occurrenceCount: record.occurrenceCount,
+            materialChangeCount: record.materialChangeCount,
+            lastSeenAt: record.lastSeenAt,
+            resolvedAt: record.resolvedAt,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    // Phase 05: Signal groups
+    async listSignalGroups(orgId, opts) {
+      const conds = [eq(ocpSignalGroups.orgId, orgId)];
+      if (opts?.status) conds.push(eq(ocpSignalGroups.status, opts.status));
+      const rows = await db
+        .select()
+        .from(ocpSignalGroups)
+        .where(and(...conds))
+        .orderBy(desc(ocpSignalGroups.priorityScore), desc(ocpSignalGroups.lastSeenAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toSignalGroupRecord);
+    },
+
+    async upsertSignalGroup(record) {
+      await db
+        .insert(ocpSignalGroups)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          groupKey: record.groupKey,
+          title: record.title,
+          summary: record.summary,
+          category: record.category,
+          severity: record.severity,
+          priorityScore: record.priorityScore,
+          affectedBusinessIdsJson: record.affectedBusinessIdsJson,
+          affectedBusinessNamesJson: record.affectedBusinessNamesJson,
+          signalIdsJson: record.signalIdsJson,
+          memberCount: record.memberCount,
+          status: record.status,
+          firstSeenAt: record.firstSeenAt,
+          lastSeenAt: record.lastSeenAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: [ocpSignalGroups.orgId, ocpSignalGroups.groupKey],
+          set: {
+            title: record.title,
+            summary: record.summary,
+            category: record.category,
+            severity: record.severity,
+            priorityScore: record.priorityScore,
+            affectedBusinessIdsJson: record.affectedBusinessIdsJson,
+            affectedBusinessNamesJson: record.affectedBusinessNamesJson,
+            signalIdsJson: record.signalIdsJson,
+            memberCount: record.memberCount,
+            status: record.status,
+            lastSeenAt: record.lastSeenAt,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    // Phase 05: Investigations
+    async getInvestigationById(orgId, id) {
+      const row = await db
+        .select()
+        .from(ocpInvestigations)
+        .where(and(eq(ocpInvestigations.orgId, orgId), eq(ocpInvestigations.id, id)))
+        .get();
+      return row ? toInvestigationRecord(row) : null;
+    },
+
+    async getInvestigationByTriggeringSignal(orgId, signalId) {
+      const row = await db
+        .select()
+        .from(ocpInvestigations)
+        .where(
+          and(
+            eq(ocpInvestigations.orgId, orgId),
+            eq(ocpInvestigations.triggeringSignalId, signalId),
+          ),
+        )
+        .get();
+      return row ? toInvestigationRecord(row) : null;
+    },
+
+    async listInvestigations(orgId, opts) {
+      const conds = [eq(ocpInvestigations.orgId, orgId)];
+      if (opts?.status) conds.push(eq(ocpInvestigations.status, opts.status));
+      const rows = await db
+        .select()
+        .from(ocpInvestigations)
+        .where(and(...conds))
+        .orderBy(desc(ocpInvestigations.priorityScore), desc(ocpInvestigations.updatedAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toInvestigationRecord);
+    },
+
+    async upsertInvestigation(record) {
+      await db
+        .insert(ocpInvestigations)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          triggeringSignalId: record.triggeringSignalId,
+          groupId: record.groupId,
+          status: record.status,
+          priorityScore: record.priorityScore,
+          title: record.title,
+          summary: record.summary,
+          affectedBusinessIdsJson: record.affectedBusinessIdsJson,
+          affectedWebsiteIdsJson: record.affectedWebsiteIdsJson,
+          supportingMetricsJson: record.supportingMetricsJson,
+          observationPeriodJson: record.observationPeriodJson,
+          relevantBlueprintContentJson: record.relevantBlueprintContentJson,
+          relevantBusinessObjectivesJson: record.relevantBusinessObjectivesJson,
+          dataLimitationsJson: record.dataLimitationsJson,
+          relatedFindingIdsJson: record.relatedFindingIdsJson,
+          suggestedQuestionsJson: record.suggestedQuestionsJson,
+          externalResearchUseful: record.externalResearchUseful,
+          externalResearchTopicsJson: record.externalResearchTopicsJson,
+          recommendedSystem2Provider: record.recommendedSystem2Provider,
+          system1Classification: record.system1Classification,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoUpdate({
+          target: ocpInvestigations.id,
+          set: {
+            groupId: record.groupId,
+            status: record.status,
+            priorityScore: record.priorityScore,
+            title: record.title,
+            summary: record.summary,
+            affectedBusinessIdsJson: record.affectedBusinessIdsJson,
+            affectedWebsiteIdsJson: record.affectedWebsiteIdsJson,
+            supportingMetricsJson: record.supportingMetricsJson,
+            observationPeriodJson: record.observationPeriodJson,
+            relevantBlueprintContentJson: record.relevantBlueprintContentJson,
+            relevantBusinessObjectivesJson: record.relevantBusinessObjectivesJson,
+            dataLimitationsJson: record.dataLimitationsJson,
+            relatedFindingIdsJson: record.relatedFindingIdsJson,
+            suggestedQuestionsJson: record.suggestedQuestionsJson,
+            externalResearchUseful: record.externalResearchUseful,
+            externalResearchTopicsJson: record.externalResearchTopicsJson,
+            recommendedSystem2Provider: record.recommendedSystem2Provider,
+            system1Classification: record.system1Classification,
+            updatedAt: record.updatedAt,
+          },
+        });
+    },
+
+    // Phase 05: Monitoring jobs
+    async claimOrCreateMonitoringJob(record) {
+      const inserted = await db
+        .insert(ocpMonitoringJobs)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          dedupeKey: record.dedupeKey,
+          scopeKind: record.scopeKind,
+          scopeTargetId: record.scopeTargetId,
+          cadence: record.cadence,
+          status: record.status,
+          attempts: record.attempts,
+          maxAttempts: record.maxAttempts,
+          nextRetryAt: record.nextRetryAt,
+          checkpointJson: record.checkpointJson,
+          checksRun: record.checksRun,
+          signalsDetected: record.signalsDetected,
+          modelCalls: record.modelCalls,
+          cacheHits: record.cacheHits,
+          deterministicSkips: record.deterministicSkips,
+          errorMessage: record.errorMessage,
+          startedAt: record.startedAt,
+          finishedAt: record.finishedAt,
+          createdAt: record.createdAt,
+          updatedAt: record.updatedAt,
+        })
+        .onConflictDoNothing()
+        .returning()
+        .get();
+      if (inserted) {
+        return { claimed: true, job: toMonitoringJobRecord(inserted) };
+      }
+      const existing = await db
+        .select()
+        .from(ocpMonitoringJobs)
+        .where(eq(ocpMonitoringJobs.dedupeKey, record.dedupeKey))
+        .get();
+      return {
+        claimed: false,
+        job: existing ? toMonitoringJobRecord(existing) : record,
+      };
+    },
+
+    async updateMonitoringJob(jobId, patch) {
+      await db
+        .update(ocpMonitoringJobs)
+        .set({
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.attempts !== undefined ? { attempts: patch.attempts } : {}),
+          ...(patch.maxAttempts !== undefined ? { maxAttempts: patch.maxAttempts } : {}),
+          ...(patch.nextRetryAt !== undefined ? { nextRetryAt: patch.nextRetryAt } : {}),
+          ...(patch.checkpointJson !== undefined ? { checkpointJson: patch.checkpointJson } : {}),
+          ...(patch.checksRun !== undefined ? { checksRun: patch.checksRun } : {}),
+          ...(patch.signalsDetected !== undefined ? { signalsDetected: patch.signalsDetected } : {}),
+          ...(patch.modelCalls !== undefined ? { modelCalls: patch.modelCalls } : {}),
+          ...(patch.cacheHits !== undefined ? { cacheHits: patch.cacheHits } : {}),
+          ...(patch.deterministicSkips !== undefined
+            ? { deterministicSkips: patch.deterministicSkips }
+            : {}),
+          ...(patch.errorMessage !== undefined ? { errorMessage: patch.errorMessage } : {}),
+          ...(patch.startedAt !== undefined ? { startedAt: patch.startedAt } : {}),
+          ...(patch.finishedAt !== undefined ? { finishedAt: patch.finishedAt } : {}),
+          ...(patch.updatedAt !== undefined ? { updatedAt: patch.updatedAt } : {}),
+        })
+        .where(eq(ocpMonitoringJobs.id, jobId));
+    },
+
+    async listMonitoringJobs(orgId, opts) {
+      const conds = [eq(ocpMonitoringJobs.orgId, orgId)];
+      if (opts?.scopeKind) conds.push(eq(ocpMonitoringJobs.scopeKind, opts.scopeKind));
+      if (opts?.scopeTargetId) conds.push(eq(ocpMonitoringJobs.scopeTargetId, opts.scopeTargetId));
+      if (opts?.cadence) conds.push(eq(ocpMonitoringJobs.cadence, opts.cadence));
+      const rows = await db
+        .select()
+        .from(ocpMonitoringJobs)
+        .where(and(...conds))
+        .orderBy(desc(ocpMonitoringJobs.createdAt))
+        .limit(opts?.limit ?? 100)
+        .all();
+      return rows.map(toMonitoringJobRecord);
+    },
+
+    // Phase 05: System 1 cache & inference usage
+    async getSystem1Cache(orgId, evidenceHash, provider, model, now) {
+      const row = await db
+        .select()
+        .from(ocpSystem1Cache)
+        .where(
+          and(
+            eq(ocpSystem1Cache.orgId, orgId),
+            eq(ocpSystem1Cache.evidenceHash, evidenceHash),
+            eq(ocpSystem1Cache.provider, provider),
+            eq(ocpSystem1Cache.model, model),
+            gt(ocpSystem1Cache.expiresAt, now),
+          ),
+        )
+        .get();
+      return row ? toSystem1CacheRecord(row) : null;
+    },
+
+    async setSystem1Cache(record) {
+      await db
+        .insert(ocpSystem1Cache)
+        .values({
+          id: record.id,
+          orgId: record.orgId,
+          evidenceHash: record.evidenceHash,
+          provider: record.provider,
+          model: record.model,
+          assessmentJson: record.assessmentJson,
+          expiresAt: record.expiresAt,
+          createdAt: record.createdAt,
+        })
+        .onConflictDoUpdate({
+          target: [
+            ocpSystem1Cache.orgId,
+            ocpSystem1Cache.evidenceHash,
+            ocpSystem1Cache.provider,
+            ocpSystem1Cache.model,
+          ],
+          set: {
+            assessmentJson: record.assessmentJson,
+            expiresAt: record.expiresAt,
+          },
+        });
+    },
+
+    async incrementInferenceUsage(key, inc, now) {
+      const modelCalls = inc.modelCalls ?? 0;
+      const cacheHits = inc.cacheHits ?? 0;
+      const deterministicSkips = inc.deterministicSkips ?? 0;
+      const fallbackCalls = inc.fallbackCalls ?? 0;
+      const budgetBlockedCalls = inc.budgetBlockedCalls ?? 0;
+      const tokensUsed = inc.tokensUsed ?? 0;
+      const estimatedCostMicroUsd = inc.estimatedCostMicroUsd ?? 0;
+
+      await db
+        .insert(ocpInferenceUsageDaily)
+        .values({
+          id: key.id,
+          orgId: key.orgId,
+          businessId: key.businessId,
+          day: key.day,
+          modelCalls,
+          cacheHits,
+          deterministicSkips,
+          fallbackCalls,
+          budgetBlockedCalls,
+          tokensUsed,
+          estimatedCostMicroUsd,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [
+            ocpInferenceUsageDaily.orgId,
+            ocpInferenceUsageDaily.businessId,
+            ocpInferenceUsageDaily.day,
+          ],
+          set: {
+            modelCalls: sql`${ocpInferenceUsageDaily.modelCalls} + ${modelCalls}`,
+            cacheHits: sql`${ocpInferenceUsageDaily.cacheHits} + ${cacheHits}`,
+            deterministicSkips: sql`${ocpInferenceUsageDaily.deterministicSkips} + ${deterministicSkips}`,
+            fallbackCalls: sql`${ocpInferenceUsageDaily.fallbackCalls} + ${fallbackCalls}`,
+            budgetBlockedCalls: sql`${ocpInferenceUsageDaily.budgetBlockedCalls} + ${budgetBlockedCalls}`,
+            tokensUsed: sql`${ocpInferenceUsageDaily.tokensUsed} + ${tokensUsed}`,
+            estimatedCostMicroUsd: sql`${ocpInferenceUsageDaily.estimatedCostMicroUsd} + ${estimatedCostMicroUsd}`,
+            updatedAt: now,
+          },
+        });
+    },
+
+    async listInferenceUsage(orgId, opts) {
+      const conds = [eq(ocpInferenceUsageDaily.orgId, orgId)];
+      if (opts?.sinceDay) conds.push(gte(ocpInferenceUsageDaily.day, opts.sinceDay));
+      if (opts?.businessId !== undefined) {
+        conds.push(eq(ocpInferenceUsageDaily.businessId, opts.businessId));
+      }
+      const rows = await db
+        .select()
+        .from(ocpInferenceUsageDaily)
+        .where(and(...conds))
+        .orderBy(desc(ocpInferenceUsageDaily.day))
+        .all();
+      return rows.map(toInferenceUsageRecord);
+    },
   };
 }
 
@@ -1358,10 +2150,22 @@ export function createTavelleOutcomesAdapter(db: TavelleDb): OcpCommercialOutcom
 /** Creates a Tavelle-configured `@hyperlynx/ocp-host` instance backed by D1 and CRM outcomes. */
 export function createTavelleOcpHost(db: TavelleDb, env?: Env): OcpHost {
   const keyMaterial = env ? connectorEncryptionKey(env) : "unconfigured-read-only-context";
+  const jevUrl = env?.JEV_API_URL?.trim();
+  const parsedTimeout = env?.JEV_TIMEOUT_MS ? Number(env.JEV_TIMEOUT_MS) : NaN;
+  const system1 = jevUrl
+    ? createJevSystem1Provider({
+        apiUrl: jevUrl,
+        apiKey: env?.JEV_API_KEY?.trim() || undefined,
+        model: env?.JEV_MODEL?.trim() || undefined,
+        timeoutMs: Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : undefined,
+      })
+    : undefined;
+
   return createOcpHost({
     storage: createD1OcpStorageAdapter(db),
     secrets: createAesGcmSecretManager(keyMaterial),
     outcomes: createTavelleOutcomesAdapter(db),
+    ...(system1 ? { system1 } : {}),
     ids: { newId, newToken },
     journeyRoutes: {
       contentPrefixes: ["/repair/", "/work/", "/knowledge/", "/blog/", "/products/", "/solutions/"],

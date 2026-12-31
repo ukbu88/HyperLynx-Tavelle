@@ -1,4 +1,5 @@
 import type {
+  OcpBusinessClusterInput,
   OcpBusinessContextInput,
   OcpEnvironmentCreateInput,
   OcpEnvironmentUpdateInput,
@@ -6,13 +7,22 @@ import type {
   OcpEventBatchInput,
   OcpFunnelDefinition,
   OcpHandshakeInput,
+  OcpInvestigationStatus,
+  OcpMonitoringCadence,
+  OcpMonitoringConfigInput,
+  OcpSignalActionInput,
+  OcpSignalLifecycleStatus,
+  OcpSignalScopeKind,
   OcpSiteBlueprint,
 } from "@hyperlynx/ocp-contracts";
-import type {
-  OcpAuthPolicy,
-  OcpEnvironmentRecord,
-  OcpHostDeps,
-  OcpTenantScope,
+import {
+  defaultOcpClock,
+  defaultOcpIdGenerator,
+  type OcpAuthPolicy,
+  type OcpEnvironmentRecord,
+  type OcpHostDeps,
+  type OcpListSignalsOptions,
+  type OcpTenantScope,
 } from "./adapters.js";
 import {
   getAiAgentsReport,
@@ -72,6 +82,23 @@ import {
   validatePublicEventBatch,
 } from "./ingest.js";
 import { dispatchOcpPublication, type DispatchOcpPublicationOptions } from "./publishing.js";
+import {
+  applySignalAction,
+  generateAttentionDigest,
+  hydrateSignalGroupRecord,
+  hydrateSignalRecord,
+} from "./signals/attention.js";
+import { hydrateInvestigationRecord } from "./signals/investigation.js";
+import {
+  defaultMonitoringConfig,
+  getCommandCentreSnapshot,
+  hydrateClusterRecord,
+  hydrateMonitoringConfigRecord,
+  hydrateMonitoringJobRecord,
+  runMonitoringSweep,
+  type CommandCentreSnapshotOptions,
+  type RunMonitoringSweepOptions,
+} from "./signals/scheduler.js";
 
 /**
  * Primary factory assembling a storage- and framework-independent OCP Host runtime.
@@ -204,6 +231,151 @@ export function createOcpHost(deps: OcpHostDeps) {
     },
     publishing: {
       dispatch: (opts: DispatchOcpPublicationOptions) => dispatchOcpPublication(opts),
+    },
+    signals: {
+      list: async (orgId: string, opts?: OcpListSignalsOptions) => {
+        const rows = await deps.storage.listSignals(orgId, opts);
+        return rows.map(hydrateSignalRecord);
+      },
+      get: async (orgId: string, signalId: string) => {
+        const row = await deps.storage.getSignalById(orgId, signalId);
+        return row ? hydrateSignalRecord(row) : null;
+      },
+      action: (orgId: string, signalId: string, input: OcpSignalActionInput, now?: Date) =>
+        applySignalAction(deps, orgId, signalId, input, now),
+      groups: async (
+        orgId: string,
+        opts?: { status?: OcpSignalLifecycleStatus; limit?: number },
+      ) => {
+        const rows = await deps.storage.listSignalGroups(orgId, opts);
+        return rows.map(hydrateSignalGroupRecord);
+      },
+    },
+    investigations: {
+      list: async (
+        orgId: string,
+        opts?: { status?: OcpInvestigationStatus; limit?: number },
+      ) => {
+        const rows = await deps.storage.listInvestigations(orgId, opts);
+        return rows.map(hydrateInvestigationRecord);
+      },
+      get: async (orgId: string, id: string) => {
+        const row = await deps.storage.getInvestigationById(orgId, id);
+        return row ? hydrateInvestigationRecord(row) : null;
+      },
+      updateStatus: async (
+        orgId: string,
+        id: string,
+        status: OcpInvestigationStatus,
+        now?: Date,
+      ) => {
+        const existing = await deps.storage.getInvestigationById(orgId, id);
+        if (!existing) return null;
+        const ts = now ?? (deps.clock ?? defaultOcpClock).now();
+        const updated = { ...existing, status, updatedAt: ts };
+        await deps.storage.upsertInvestigation(updated);
+        return hydrateInvestigationRecord(updated);
+      },
+    },
+    monitoring: {
+      runSweep: (opts: RunMonitoringSweepOptions) => runMonitoringSweep(deps, opts),
+      commandCentre: (opts: CommandCentreSnapshotOptions) =>
+        getCommandCentreSnapshot(deps, opts),
+      listClusters: async (orgId: string) => {
+        const rows = await deps.storage.listBusinessClusters(orgId);
+        return rows.map(hydrateClusterRecord);
+      },
+      upsertCluster: async (
+        orgId: string,
+        input: OcpBusinessClusterInput,
+        opts?: { id?: string; now?: Date },
+      ) => {
+        const ts = opts?.now ?? (deps.clock ?? defaultOcpClock).now();
+        const existingRows = await deps.storage.listBusinessClusters(orgId);
+        const existing = existingRows.find(
+          (c) => (opts?.id && c.id === opts.id) || c.slug === input.slug,
+        );
+        const record = {
+          id: existing?.id ?? opts?.id ?? (deps.ids ?? defaultOcpIdGenerator).newId(),
+          orgId,
+          name: input.name,
+          slug: input.slug,
+          description: input.description ?? null,
+          criteriaJson: JSON.stringify(input.criteria),
+          minCohortSize: input.minCohortSize ?? 3,
+          enabled: input.enabled ?? true,
+          createdAt: existing?.createdAt ?? ts,
+          updatedAt: ts,
+        };
+        await deps.storage.upsertBusinessCluster(record);
+        return hydrateClusterRecord(record);
+      },
+      deleteCluster: (orgId: string, clusterId: string) =>
+        deps.storage.deleteBusinessCluster(orgId, clusterId),
+      getConfig: async (
+        orgId: string,
+        scopeKind: OcpSignalScopeKind = "portfolio",
+        scopeTargetId?: string,
+      ) => {
+        const targetId = scopeTargetId?.trim() || orgId;
+        const row = await deps.storage.getMonitoringConfig(orgId, scopeKind, targetId);
+        return row
+          ? hydrateMonitoringConfigRecord(row)
+          : defaultMonitoringConfig(orgId, scopeKind, targetId);
+      },
+      upsertConfig: async (
+        orgId: string,
+        input: OcpMonitoringConfigInput,
+        opts?: { updatedBy?: string | null; now?: Date },
+      ) => {
+        const ts = opts?.now ?? (deps.clock ?? defaultOcpClock).now();
+        const targetId = input.scopeTargetId?.trim() || orgId;
+        const existing = await deps.storage.getMonitoringConfig(
+          orgId,
+          input.scopeKind,
+          targetId,
+        );
+        const record = {
+          id: existing?.id ?? (deps.ids ?? defaultOcpIdGenerator).newId(),
+          orgId,
+          scopeKind: input.scopeKind,
+          scopeTargetId: targetId,
+          enabled: input.enabled ?? true,
+          cadencesJson: JSON.stringify(input.cadences),
+          notificationPolicyJson: JSON.stringify(input.notificationPolicy),
+          budgetJson: JSON.stringify(input.budget),
+          updatedBy: opts?.updatedBy ?? existing?.updatedBy ?? null,
+          createdAt: existing?.createdAt ?? ts,
+          updatedAt: ts,
+        };
+        await deps.storage.upsertMonitoringConfig(record);
+        return hydrateMonitoringConfigRecord(record);
+      },
+      listJobs: async (
+        orgId: string,
+        opts?: {
+          scopeKind?: OcpSignalScopeKind;
+          scopeTargetId?: string;
+          cadence?: OcpMonitoringCadence;
+          limit?: number;
+        },
+      ) => {
+        const rows = await deps.storage.listMonitoringJobs(orgId, opts);
+        return rows.map(hydrateMonitoringJobRecord);
+      },
+      listUsage: (
+        orgId: string,
+        opts?: { sinceDay?: string; businessId?: string },
+      ) => deps.storage.listInferenceUsage(orgId, opts),
+      digest: (
+        orgId: string,
+        opts: {
+          kind: "daily" | "weekly";
+          allowedBusinessIds?: readonly string[] | null;
+          totalBusinesses: number;
+          now?: Date;
+        },
+      ) => generateAttentionDigest(deps, orgId, opts),
     },
     maintenance: {
       pruneExpiredRawEvents: (now?: Date) => pruneExpiredOcpRawEvents(deps, now),

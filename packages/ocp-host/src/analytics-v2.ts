@@ -1,8 +1,10 @@
 import type {
+  OcpBlueprintCoverage,
   OcpBlueprintDiff,
   OcpBlueprintSummary,
   OcpCommercialFunnelReport,
   OcpCommercialStageSummary,
+  OcpCwvAggregationKind,
   OcpDataQuality,
   OcpDataQualityStatus,
   OcpDeploymentComparison,
@@ -193,13 +195,52 @@ export function collectDeclaredCapabilities(envRows: readonly OcpEnvironmentReco
   return [...caps].sort();
 }
 
+export function computeBlueprintCoverage(
+  summary: OcpBlueprintSummary | null,
+): OcpBlueprintCoverage {
+  if (!summary) {
+    return {
+      pageCount: 0,
+      sectionCount: 0,
+      interactionCount: 0,
+      funnelCount: 0,
+      coverageLevel: "missing",
+    };
+  }
+  const pageCount = Math.max(0, Math.floor(summary.pageCount));
+  const sectionCount = Math.max(0, Math.floor(summary.sectionCount));
+  const interactionCount = Math.max(0, Math.floor(summary.interactionCount));
+  const funnelCount = Math.max(0, Math.floor(summary.funnelCount));
+
+  let coverageLevel: OcpBlueprintCoverage["coverageLevel"];
+  if (pageCount <= 1 || (sectionCount === 0 && interactionCount === 0)) {
+    coverageLevel = "minimal";
+  } else if ((pageCount >= 4 && sectionCount <= 2) || interactionCount < 2 || funnelCount === 0) {
+    coverageLevel = "partial";
+  } else {
+    coverageLevel = "complete";
+  }
+
+  return {
+    pageCount,
+    sectionCount,
+    interactionCount,
+    funnelCount,
+    coverageLevel,
+  };
+}
+
 export function computeDataQuality(opts: {
   sampleSize: number;
   windowDays: number;
   instrumentedCapabilities: readonly string[];
   requiredCapabilities?: readonly string[];
   lateEventsCount?: number;
-  duplicateEventsCount?: number;
+  duplicateEventsCount?: number | null;
+  cwvAggregationKind?: OcpCwvAggregationKind;
+  blueprintCoverage?: OcpBlueprintCoverage;
+  freshnessAgeMinutes?: number | null;
+  metricPrecisionNotes?: readonly string[];
   note?: string;
 }): OcpDataQuality {
   const instrumentedSet = new Set(opts.instrumentedCapabilities);
@@ -229,6 +270,11 @@ export function computeDataQuality(opts: {
     }
   }
 
+  const duplicateEventsCount =
+    opts.duplicateEventsCount === undefined || opts.duplicateEventsCount === null
+      ? null
+      : Math.max(0, Math.floor(opts.duplicateEventsCount));
+
   return {
     sampleSize,
     windowDays: opts.windowDays,
@@ -236,7 +282,19 @@ export function computeDataQuality(opts: {
     instrumentedCapabilities: [...new Set(opts.instrumentedCapabilities)].sort(),
     missingCapabilities,
     lateEventsCount: Math.max(0, Math.floor(opts.lateEventsCount ?? 0)),
-    duplicateEventsCount: Math.max(0, Math.floor(opts.duplicateEventsCount ?? 0)),
+    duplicateEventsCount,
+    ...(opts.cwvAggregationKind !== undefined
+      ? { cwvAggregationKind: opts.cwvAggregationKind }
+      : {}),
+    ...(opts.blueprintCoverage !== undefined
+      ? { blueprintCoverage: opts.blueprintCoverage }
+      : {}),
+    ...(opts.freshnessAgeMinutes !== undefined
+      ? { freshnessAgeMinutes: opts.freshnessAgeMinutes }
+      : {}),
+    ...(opts.metricPrecisionNotes && opts.metricPrecisionNotes.length > 0
+      ? { metricPrecisionNotes: [...opts.metricPrecisionNotes] }
+      : {}),
     ...(note ? { note } : {}),
   };
 }
@@ -1264,6 +1322,8 @@ export async function getDeploymentComparisons(
     const avgLcpMs = lcpCount > 0 ? Math.round(lcpSumMs / lcpCount) : null;
     const avgInpMs = inpCount > 0 ? Math.round(inpSumMs / inpCount) : null;
     const avgCls = clsCount > 0 ? round3(clsSumMilli / clsCount / 1000) : null;
+    const cwvAggregation: OcpCwvAggregationKind =
+      lcpCount > 0 || inpCount > 0 || clsCount > 0 ? "weighted_daily_mean" : "unavailable";
 
     const bpRec = findBlueprintForDeployment(dep);
     const bpObj = bpRec ? parseJson<OcpSiteBlueprint | null>(bpRec.blueprintJson, null) : null;
@@ -1304,9 +1364,13 @@ export async function getDeploymentComparisons(
       clientErrors: jsErrors + failedRequests,
       jsErrors,
       failedRequests,
-      lcpP75Ms: avgLcpMs,
-      inpP75Ms: avgInpMs,
-      clsP75: avgCls,
+      lcpP75Ms: null,
+      inpP75Ms: null,
+      clsP75: null,
+      lcpAvgMs: avgLcpMs,
+      inpAvgMs: avgInpMs,
+      clsAvg: avgCls,
+      cwvAggregation,
       avgLcpMs,
       avgInpMs,
       avgCls,
@@ -1332,6 +1396,16 @@ export async function getDeploymentComparisons(
   }
 
   const totalSessions = items.reduce((sum, d) => sum + d.sessions, 0);
+  const anyCwv = items.some((d) => d.cwvAggregation === "weighted_daily_mean");
+  const cwvAggregationKind: OcpCwvAggregationKind = anyCwv ? "weighted_daily_mean" : "unavailable";
+  const precisionNotes: string[] = [
+    "Duplicate event drop counts are not persisted in daily rollups.",
+  ];
+  if (anyCwv) {
+    precisionNotes.push(
+      "Core Web Vitals are weighted daily means derived from daily sum/count rollups, not measured p75 percentiles.",
+    );
+  }
 
   return {
     rangeDays: filters.days,
@@ -1345,6 +1419,9 @@ export async function getDeploymentComparisons(
       instrumentedCapabilities: capabilities,
       requiredCapabilities: ["observability.traffic"],
       lateEventsCount: rawSummary.lateCount,
+      duplicateEventsCount: null,
+      cwvAggregationKind,
+      metricPrecisionNotes: precisionNotes,
     }),
   };
 }

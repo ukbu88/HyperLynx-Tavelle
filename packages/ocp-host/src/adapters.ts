@@ -3,6 +3,17 @@ import type {
   EnvironmentKind,
   HyperlynxPackageManifest,
   OcpEventAuthority,
+  OcpInvestigationStatus,
+  OcpMonitoringCadence,
+  OcpMonitoringJobStatus,
+  OcpSignalCategory,
+  OcpSignalDirection,
+  OcpSignalLifecycleStatus,
+  OcpSignalScopeKind,
+  OcpSignalSeverity,
+  OcpSystem1Assessment,
+  OcpSystem1Classification,
+  OcpSystem1Input,
   PlatformKind,
 } from "@hyperlynx/ocp-contracts";
 
@@ -608,12 +619,294 @@ export interface OcpStorageAdapter {
   insertLeadAttribution(record: OcpLeadAttributionRecord): Promise<void>;
   listLeadAttributions(scope: OcpTenantScope, sinceDate: Date): Promise<OcpLeadAttributionRecord[]>;
   anonymiseSubjectAttributions(scope: OcpTenantScope, subjectId: string, now: Date): Promise<void>;
+
+  // Phase 05: Business clusters
+  listBusinessClusters(orgId: string): Promise<OcpBusinessClusterRecord[]>;
+  upsertBusinessCluster(record: OcpBusinessClusterRecord): Promise<void>;
+  deleteBusinessCluster(orgId: string, clusterId: string): Promise<void>;
+
+  // Phase 05: Monitoring configs
+  getMonitoringConfig(
+    orgId: string,
+    scopeKind: OcpSignalScopeKind,
+    scopeTargetId: string,
+  ): Promise<OcpMonitoringConfigRecord | null>;
+  listMonitoringConfigs(orgId: string): Promise<OcpMonitoringConfigRecord[]>;
+  upsertMonitoringConfig(record: OcpMonitoringConfigRecord): Promise<void>;
+
+  // Phase 05: Signals
+  getSignalById(orgId: string, signalId: string): Promise<OcpSignalStorageRecord | null>;
+  getSignalByFingerprint(
+    orgId: string,
+    scopeKind: OcpSignalScopeKind,
+    scopeTargetId: string,
+    fingerprint: string,
+  ): Promise<OcpSignalStorageRecord | null>;
+  listSignals(
+    orgId: string,
+    opts?: OcpListSignalsOptions,
+  ): Promise<OcpSignalStorageRecord[]>;
+  upsertSignal(record: OcpSignalStorageRecord): Promise<void>;
+
+  // Phase 05: Signal groups
+  listSignalGroups(
+    orgId: string,
+    opts?: { status?: OcpSignalLifecycleStatus; limit?: number },
+  ): Promise<OcpSignalGroupStorageRecord[]>;
+  upsertSignalGroup(record: OcpSignalGroupStorageRecord): Promise<void>;
+
+  // Phase 05: Investigations
+  getInvestigationById(orgId: string, id: string): Promise<OcpInvestigationStorageRecord | null>;
+  getInvestigationByTriggeringSignal(
+    orgId: string,
+    signalId: string,
+  ): Promise<OcpInvestigationStorageRecord | null>;
+  listInvestigations(
+    orgId: string,
+    opts?: { status?: OcpInvestigationStatus; limit?: number },
+  ): Promise<OcpInvestigationStorageRecord[]>;
+  upsertInvestigation(record: OcpInvestigationStorageRecord): Promise<void>;
+
+  // Phase 05: Monitoring jobs
+  claimOrCreateMonitoringJob(
+    record: OcpMonitoringJobStorageRecord,
+  ): Promise<{ claimed: boolean; job: OcpMonitoringJobStorageRecord }>;
+  updateMonitoringJob(
+    jobId: string,
+    patch: Partial<OcpMonitoringJobStorageRecord>,
+  ): Promise<void>;
+  listMonitoringJobs(
+    orgId: string,
+    opts?: {
+      scopeKind?: OcpSignalScopeKind;
+      scopeTargetId?: string;
+      cadence?: OcpMonitoringCadence;
+      limit?: number;
+    },
+  ): Promise<OcpMonitoringJobStorageRecord[]>;
+
+  // Phase 05: System 1 cache & inference usage
+  getSystem1Cache(
+    orgId: string,
+    evidenceHash: string,
+    provider: string,
+    model: string,
+    now: Date,
+  ): Promise<OcpSystem1CacheRecord | null>;
+  setSystem1Cache(record: OcpSystem1CacheRecord): Promise<void>;
+  incrementInferenceUsage(
+    key: { id: string; orgId: string; businessId: string; day: string },
+    inc: OcpInferenceUsageIncrement,
+    now: Date,
+  ): Promise<void>;
+  listInferenceUsage(
+    orgId: string,
+    opts?: { sinceDay?: string; businessId?: string },
+  ): Promise<OcpInferenceUsageDailyRecord[]>;
+}
+
+/* ——— Phase 05 Storage Records & System 1 Provider ——— */
+
+export interface OcpBusinessClusterRecord {
+  id: string;
+  orgId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  criteriaJson: string;
+  minCohortSize: number;
+  enabled: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpMonitoringConfigRecord {
+  id: string;
+  orgId: string;
+  scopeKind: OcpSignalScopeKind;
+  scopeTargetId: string;
+  enabled: boolean;
+  cadencesJson: string;
+  notificationPolicyJson: string;
+  budgetJson: string;
+  updatedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpSignalStorageRecord {
+  id: string;
+  orgId: string;
+  scopeKind: OcpSignalScopeKind;
+  scopeTargetId: string;
+  businessId: string | null;
+  environmentId: string | null;
+  clusterId: string | null;
+  signalCode: string;
+  fingerprint: string;
+  evidenceHash: string;
+  category: OcpSignalCategory;
+  direction: OcpSignalDirection;
+  severity: OcpSignalSeverity;
+  status: OcpSignalLifecycleStatus;
+  priorityScore: number;
+  commercialRelevance: number;
+  confidence: number;
+  urgency: number;
+  estimatedImpact: number;
+  humanEffortRequired: number;
+  title: string;
+  summary: string;
+  observationWindowJson: string;
+  evidenceJson: string;
+  dataQualityJson: string;
+  groupId: string | null;
+  isNewIssue: boolean;
+  investigationEligible: boolean;
+  system1SummaryJson: string | null;
+  dismissalReason: string | null;
+  suppressionReason: string | null;
+  snoozedUntil: Date | null;
+  occurrenceCount: number;
+  materialChangeCount: number;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+  resolvedAt: Date | null;
+  updatedAt: Date;
+}
+
+export interface OcpListSignalsOptions {
+  businessId?: string;
+  status?: OcpSignalLifecycleStatus;
+  statuses?: readonly OcpSignalLifecycleStatus[];
+  severity?: OcpSignalSeverity;
+  category?: OcpSignalCategory;
+  groupId?: string;
+  limit?: number;
+}
+
+export interface OcpSignalGroupStorageRecord {
+  id: string;
+  orgId: string;
+  groupKey: string;
+  title: string;
+  summary: string;
+  category: OcpSignalCategory;
+  severity: OcpSignalSeverity;
+  priorityScore: number;
+  affectedBusinessIdsJson: string;
+  affectedBusinessNamesJson: string;
+  signalIdsJson: string;
+  memberCount: number;
+  status: OcpSignalLifecycleStatus;
+  firstSeenAt: Date;
+  lastSeenAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpInvestigationStorageRecord {
+  id: string;
+  orgId: string;
+  triggeringSignalId: string | null;
+  groupId: string | null;
+  status: OcpInvestigationStatus;
+  priorityScore: number;
+  title: string;
+  summary: string;
+  affectedBusinessIdsJson: string;
+  affectedWebsiteIdsJson: string;
+  supportingMetricsJson: string;
+  observationPeriodJson: string;
+  relevantBlueprintContentJson: string;
+  relevantBusinessObjectivesJson: string;
+  dataLimitationsJson: string;
+  relatedFindingIdsJson: string;
+  suggestedQuestionsJson: string;
+  externalResearchUseful: boolean;
+  externalResearchTopicsJson: string;
+  recommendedSystem2Provider: string;
+  system1Classification: OcpSystem1Classification | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpMonitoringJobStorageRecord {
+  id: string;
+  orgId: string;
+  dedupeKey: string;
+  scopeKind: OcpSignalScopeKind;
+  scopeTargetId: string;
+  cadence: OcpMonitoringCadence;
+  status: OcpMonitoringJobStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextRetryAt: Date | null;
+  checkpointJson: string;
+  checksRun: number;
+  signalsDetected: number;
+  modelCalls: number;
+  cacheHits: number;
+  deterministicSkips: number;
+  errorMessage: string | null;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface OcpSystem1CacheRecord {
+  id: string;
+  orgId: string;
+  evidenceHash: string;
+  provider: string;
+  model: string;
+  assessmentJson: string;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface OcpInferenceUsageDailyRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  day: string;
+  modelCalls: number;
+  cacheHits: number;
+  deterministicSkips: number;
+  fallbackCalls: number;
+  budgetBlockedCalls: number;
+  tokensUsed: number;
+  estimatedCostMicroUsd: number;
+  updatedAt: Date;
+}
+
+export interface OcpInferenceUsageIncrement {
+  modelCalls?: number;
+  cacheHits?: number;
+  deterministicSkips?: number;
+  fallbackCalls?: number;
+  budgetBlockedCalls?: number;
+  tokensUsed?: number;
+  estimatedCostMicroUsd?: number;
+}
+
+export interface OcpSystem1ProviderResult {
+  assessment: OcpSystem1Assessment;
+  tokensUsed: number;
+  estimatedCostMicroUsd: number;
+}
+
+export interface OcpSystem1Provider {
+  readonly name: string;
+  readonly model: string;
+  assess(input: OcpSystem1Input): Promise<OcpSystem1ProviderResult>;
 }
 
 export interface OcpHostDeps {
   storage: OcpStorageAdapter;
   secrets: OcpSecretManager;
   outcomes?: OcpCommercialOutcomesAdapter;
+  system1?: OcpSystem1Provider;
   clock?: OcpClock;
   ids?: OcpIdGenerator;
   background?: OcpBackgroundScheduler;

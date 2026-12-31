@@ -6,6 +6,7 @@ export {
   type OcpAuthPolicy,
   type OcpBackgroundScheduler,
   type OcpBlueprintRecord,
+  type OcpBusinessClusterRecord,
   type OcpBusinessContextRecord,
   type OcpClock,
   type OcpCommercialOutcome,
@@ -28,14 +29,25 @@ export {
   type OcpHeatmapBucketRecord,
   type OcpHostDeps,
   type OcpIdGenerator,
+  type OcpInferenceUsageDailyRecord,
+  type OcpInferenceUsageIncrement,
+  type OcpInvestigationStorageRecord,
   type OcpJourneyRouteConfig,
   type OcpLeadAttributionRecord,
+  type OcpListSignalsOptions,
+  type OcpMonitoringConfigRecord,
+  type OcpMonitoringJobStorageRecord,
   type OcpNotificationAdapter,
   type OcpNotificationEvent,
   type OcpRawEventRecord,
   type OcpSecretManager,
   type OcpSessionRecord,
+  type OcpSignalGroupStorageRecord,
+  type OcpSignalStorageRecord,
   type OcpStorageAdapter,
+  type OcpSystem1CacheRecord,
+  type OcpSystem1Provider,
+  type OcpSystem1ProviderResult,
   type OcpTenantScope,
 } from "./adapters.js";
 export {
@@ -83,6 +95,7 @@ export {
 export {
   SAMPLE_SUFFICIENCY_THRESHOLD,
   collectDeclaredCapabilities,
+  computeBlueprintCoverage,
   computeDataQuality,
   dayString,
   filterEnvironments,
@@ -170,3 +183,71 @@ export {
   createInMemoryOutcomesAdapter,
   createMemoryOcpHost,
 } from "./memory-storage.js";
+export {
+  DEFAULT_DETECTOR_THRESHOLDS,
+  buildSignalFingerprint,
+  computeEvidenceHash,
+  detectSignalsForBundle,
+  type DetectSignalsForBundleInput,
+  type DetectedSignalCandidate,
+  type DetectorThresholds,
+} from "./signals/detectors.js";
+export {
+  evaluatePortfolioAndClusters,
+  groupSharedBusinessSignals,
+  matchesBusinessCluster,
+  type EvaluatePortfolioInput,
+  type EvaluatePortfolioResult,
+  type PortfolioBusinessSnapshot,
+  type PortfolioCohortSummary,
+} from "./signals/portfolio.js";
+export {
+  DEFAULT_SYSTEM1_BUDGET,
+  assessSignalWithSystem1,
+  createJevSystem1Provider,
+  createMockSystem1Provider,
+  runDeterministicSystem1Fallback,
+  type CreateJevSystem1ProviderOptions,
+  type CreateMockSystem1ProviderOptions,
+  type System1AssessmentOutcome,
+  type System1AssessmentScope,
+  type System1AssessmentSource,
+} from "./signals/system1.js";
+export {
+  applySignalAction,
+  computePriorityScore,
+  generateAttentionDigest,
+  hydrateSignalGroupRecord,
+  hydrateSignalRecord,
+  reconcileDetectedSignals,
+  type ReconcilableSignalCandidate,
+  type ReconcileSignalsOptions,
+  type ReconcileSignalsResult,
+} from "./signals/attention.js";
+export {
+  hydrateInvestigationRecord,
+  prepareInvestigationRecord,
+  type PrepareInvestigationOptions,
+} from "./signals/investigation.js";
+export {
+  defaultMonitoringConfig,
+  getCommandCentreSnapshot,
+  hydrateClusterRecord,
+  hydrateMonitoringConfigRecord,
+  hydrateMonitoringJobRecord,
+  runMonitoringSweep,
+  type CommandCentreBusinessRow,
+  type CommandCentreSnapshot,
+  type CommandCentreSnapshotOptions,
+  type CommandCentreSummary,
+  type MonitoringBusinessProfile,
+  type RunMonitoringSweepOptions,
+  type RunMonitoringSweepResult,
+} from "./signals/scheduler.js";
+export type {
+  OcpExternalResearchProvider,
+  OcpSystem2InvestigationResult,
+  OcpSystem2Provider,
+  OcpSystem2RecommendedAction,
+  OcpSystem2RootCauseHypothesis,
+} from "./signals/phase6-interfaces.js";

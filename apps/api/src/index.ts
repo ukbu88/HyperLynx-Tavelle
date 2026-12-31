@@ -34,6 +34,8 @@ import { outreachRoutes } from "./modules/outreach/routes.js";
 import { ocpRegistryRoutes } from "./ocp/registry/routes.js";
 import { ocpIngestRoutes } from "./ocp/ingest/routes.js";
 import { ocpObservabilityRoutes } from "./ocp/observability/routes.js";
+import { ocpMonitoringRoutes } from "./ocp/monitoring/routes.js";
+import { processOcpMonitoringCron } from "./ocp/monitoring/service.js";
 import { pruneExpiredOcpRawEvents } from "./ocp/ingest/service.js";
 import { pruneExpiredHandshakeReplays } from "./ocp/registry/service.js";
 
@@ -113,6 +115,7 @@ app.route("/api", outreachRoutes);
 app.route("/api", ocpRegistryRoutes);
 app.route("/api", ocpIngestRoutes);
 app.route("/api", ocpObservabilityRoutes);
+app.route("/api", ocpMonitoringRoutes);
 app.route("/api", seedRoutes);
 
 app.notFound((c) => {
@@ -140,6 +143,7 @@ export default {
         processUnseenMessageNudges(env, db),
         processScheduledPublications(env, db),
         processAgentWatcher(env, db),
+        processOcpMonitoringCron(env, db),
         pruneExpiredOcpRawEvents(db),
         pruneExpiredHandshakeReplays(db),
         pruneExpiredRateLimits(db),

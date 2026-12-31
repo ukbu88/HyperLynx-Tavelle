@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  real,
   sqliteTable,
   text,
   uniqueIndex,
@@ -795,5 +796,284 @@ export const ocpBusinessContexts = sqliteTable(
       table.businessId,
       table.environmentId,
     ),
+  ],
+);
+
+/**
+ * Organisation-scoped business clusters for cross-business cohort monitoring (Phase 05).
+ */
+export const ocpBusinessClusters = sqliteTable(
+  "ocp_business_clusters",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    criteriaJson: text("criteria_json").notNull().default("{}"),
+    minCohortSize: integer("min_cohort_size").notNull().default(3),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [uniqueIndex("ocp_business_clusters_org_slug_uidx").on(table.orgId, table.slug)],
+);
+
+/**
+ * Configurable monitoring cadences, notification policies, and inference budgets (Phase 05).
+ */
+export const ocpMonitoringConfigs = sqliteTable(
+  "ocp_monitoring_configs",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    scopeKind: text("scope_kind").notNull(),
+    scopeTargetId: text("scope_target_id").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    cadencesJson: text("cadences_json").notNull().default("[]"),
+    notificationPolicyJson: text("notification_policy_json").notNull().default("{}"),
+    budgetJson: text("budget_json").notNull().default("{}"),
+    updatedBy: text("updated_by"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_monitoring_configs_scope_uidx").on(
+      table.orgId,
+      table.scopeKind,
+      table.scopeTargetId,
+    ),
+  ],
+);
+
+/**
+ * Deduplicated deterministic signals with lifecycle state and System 1 summary (Phase 05).
+ */
+export const ocpSignals = sqliteTable(
+  "ocp_signals",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    scopeKind: text("scope_kind").notNull(),
+    scopeTargetId: text("scope_target_id").notNull(),
+    businessId: text("business_id"),
+    environmentId: text("environment_id"),
+    clusterId: text("cluster_id"),
+    signalCode: text("signal_code").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    evidenceHash: text("evidence_hash").notNull(),
+    category: text("category").notNull(),
+    direction: text("direction").notNull(),
+    severity: text("severity").notNull(),
+    status: text("status").notNull(),
+    priorityScore: real("priority_score").notNull(),
+    commercialRelevance: real("commercial_relevance").notNull(),
+    confidence: real("confidence").notNull(),
+    urgency: real("urgency").notNull(),
+    estimatedImpact: real("estimated_impact").notNull(),
+    humanEffortRequired: real("human_effort_required").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    observationWindowJson: text("observation_window_json").notNull(),
+    evidenceJson: text("evidence_json").notNull().default("[]"),
+    dataQualityJson: text("data_quality_json").notNull(),
+    groupId: text("group_id"),
+    isNewIssue: integer("is_new_issue", { mode: "boolean" }).notNull().default(true),
+    investigationEligible: integer("investigation_eligible", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    system1SummaryJson: text("system1_summary_json"),
+    dismissalReason: text("dismissal_reason"),
+    suppressionReason: text("suppression_reason"),
+    snoozedUntil: integer("snoozed_until", { mode: "timestamp_ms" }),
+    occurrenceCount: integer("occurrence_count").notNull().default(1),
+    materialChangeCount: integer("material_change_count").notNull().default(0),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_signals_scope_fp_uidx").on(
+      table.orgId,
+      table.scopeKind,
+      table.scopeTargetId,
+      table.fingerprint,
+    ),
+    index("ocp_signals_org_status_prio_idx").on(table.orgId, table.status, table.priorityScore),
+    index("ocp_signals_org_biz_status_idx").on(table.orgId, table.businessId, table.status),
+  ],
+);
+
+/**
+ * Grouped cross-business or correlated signal clusters (Phase 05).
+ */
+export const ocpSignalGroups = sqliteTable(
+  "ocp_signal_groups",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    groupKey: text("group_key").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    category: text("category").notNull(),
+    severity: text("severity").notNull(),
+    priorityScore: real("priority_score").notNull(),
+    affectedBusinessIdsJson: text("affected_business_ids_json").notNull().default("[]"),
+    affectedBusinessNamesJson: text("affected_business_names_json").notNull().default("[]"),
+    signalIdsJson: text("signal_ids_json").notNull().default("[]"),
+    memberCount: integer("member_count").notNull().default(1),
+    status: text("status").notNull(),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [uniqueIndex("ocp_signal_groups_org_key_uidx").on(table.orgId, table.groupKey)],
+);
+
+/**
+ * Phase 06-ready structured investigation queue prepared by Phase 05 System 1 triage.
+ */
+export const ocpInvestigations = sqliteTable(
+  "ocp_investigations",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    triggeringSignalId: text("triggering_signal_id"),
+    groupId: text("group_id"),
+    status: text("status").notNull(),
+    priorityScore: real("priority_score").notNull(),
+    title: text("title").notNull(),
+    summary: text("summary").notNull(),
+    affectedBusinessIdsJson: text("affected_business_ids_json").notNull().default("[]"),
+    affectedWebsiteIdsJson: text("affected_website_ids_json").notNull().default("[]"),
+    supportingMetricsJson: text("supporting_metrics_json").notNull().default("[]"),
+    observationPeriodJson: text("observation_period_json").notNull(),
+    relevantBlueprintContentJson: text("relevant_blueprint_content_json").notNull().default("{}"),
+    relevantBusinessObjectivesJson: text("relevant_business_objectives_json")
+      .notNull()
+      .default("[]"),
+    dataLimitationsJson: text("data_limitations_json").notNull().default("[]"),
+    relatedFindingIdsJson: text("related_finding_ids_json").notNull().default("[]"),
+    suggestedQuestionsJson: text("suggested_questions_json").notNull().default("[]"),
+    externalResearchUseful: integer("external_research_useful", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    externalResearchTopicsJson: text("external_research_topics_json").notNull().default("[]"),
+    recommendedSystem2Provider: text("recommended_system2_provider").notNull().default("gemini"),
+    system1Classification: text("system1_classification"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("ocp_investigations_org_status_prio_idx").on(
+      table.orgId,
+      table.status,
+      table.priorityScore,
+    ),
+    index("ocp_investigations_org_trigger_idx").on(table.orgId, table.triggeringSignalId),
+  ],
+);
+
+/**
+ * Idempotent monitoring sweep jobs with retry metadata and checkpointing (Phase 05).
+ */
+export const ocpMonitoringJobs = sqliteTable(
+  "ocp_monitoring_jobs",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    dedupeKey: text("dedupe_key").notNull(),
+    scopeKind: text("scope_kind").notNull(),
+    scopeTargetId: text("scope_target_id").notNull(),
+    cadence: text("cadence").notNull(),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull().default(1),
+    maxAttempts: integer("max_attempts").notNull().default(3),
+    nextRetryAt: integer("next_retry_at", { mode: "timestamp_ms" }),
+    checkpointJson: text("checkpoint_json")
+      .notNull()
+      .default('{"completedBusinessIds":[]}'),
+    checksRun: integer("checks_run").notNull().default(0),
+    signalsDetected: integer("signals_detected").notNull().default(0),
+    modelCalls: integer("model_calls").notNull().default(0),
+    cacheHits: integer("cache_hits").notNull().default(0),
+    deterministicSkips: integer("deterministic_skips").notNull().default(0),
+    errorMessage: text("error_message"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_monitoring_jobs_dedupe_uidx").on(table.dedupeKey),
+    index("ocp_monitoring_jobs_org_created_idx").on(table.orgId, table.createdAt),
+  ],
+);
+
+/**
+ * Evidence-hash keyed System 1 assessment cache with TTL expiration (Phase 05).
+ */
+export const ocpSystem1Cache = sqliteTable(
+  "ocp_system1_cache",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    evidenceHash: text("evidence_hash").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    assessmentJson: text("assessment_json").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_system1_cache_uidx").on(
+      table.orgId,
+      table.evidenceHash,
+      table.provider,
+      table.model,
+    ),
+    index("ocp_system1_cache_expires_idx").on(table.expiresAt),
+  ],
+);
+
+/**
+ * Daily System 1 inference usage counters for cost governance and budget enforcement.
+ * `businessId` defaults to '' for org/portfolio rollups so SQLite unique indexes are deterministic.
+ */
+export const ocpInferenceUsageDaily = sqliteTable(
+  "ocp_inference_usage_daily",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id").notNull().default(""),
+    day: text("day").notNull(),
+    modelCalls: integer("model_calls").notNull().default(0),
+    cacheHits: integer("cache_hits").notNull().default(0),
+    deterministicSkips: integer("deterministic_skips").notNull().default(0),
+    fallbackCalls: integer("fallback_calls").notNull().default(0),
+    budgetBlockedCalls: integer("budget_blocked_calls").notNull().default(0),
+    tokensUsed: integer("tokens_used").notNull().default(0),
+    estimatedCostMicroUsd: integer("estimated_cost_micro_usd").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_inference_usage_daily_uidx").on(table.orgId, table.businessId, table.day),
   ],
 );

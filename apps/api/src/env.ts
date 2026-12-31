@@ -38,6 +38,11 @@ export type Env = {
   VAPID_SUBJECT?: string;
   /** Optional AES-GCM key material for encrypting stored website connector secrets (falls back to BETTER_AUTH_SECRET). */
   CONNECTOR_SECRET_KEY?: string;
+  /** Optional Phase 05 Jev System 1 triage configuration (graceful deterministic fallback when unset). */
+  JEV_API_URL?: string;
+  JEV_API_KEY?: string;
+  JEV_MODEL?: string;
+  JEV_TIMEOUT_MS?: string;
 };
 
 export type AppSessionUser = {
