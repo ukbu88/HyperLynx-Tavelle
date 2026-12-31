@@ -361,3 +361,53 @@ export {
   type QueryRelevantKnowledgeOptions,
   type RecordBusinessKnowledgeInput,
 } from "./experiments/knowledge.js";
+export {
+  AMBIGUOUS_SIMULATION_SCENARIOS,
+  ALL_SIMULATION_SCENARIOS,
+  HELD_OUT_SIMULATION_SCENARIOS,
+  MAIN_SIMULATION_SCENARIOS,
+  buildBundleForScenario,
+  type SimulationArchetype,
+  type SimulationExperimentFixture,
+  type SimulationIndustry,
+  type SimulationOutcomeKind,
+  type SimulationScenario,
+  type SimulationSplit,
+} from "./simulation/scenarios.js";
+export {
+  runSimulationCampaign,
+  type RunSimulationCampaignOptions,
+  type SimulationCampaignResult,
+  type SimulationCampaignSplit,
+  type SimulationProviderUsage,
+  type SimulationScenarioDetail,
+} from "./simulation/runner.js";
+export {
+  runAdversarialSuite,
+  type AdversarialCaseResult,
+  type AdversarialSuiteResult,
+} from "./simulation/adversarial.js";
+export {
+  runExtendedAdversarialSuite,
+  type ExtendedAdversarialCaseResult,
+  type ExtendedAdversarialCategory,
+  type ExtendedAdversarialCategorySummary,
+  type ExtendedAdversarialSuiteResult,
+} from "./simulation/adversarial-extended.js";
+export {
+  createMulberry32,
+  runStatisticalValidationSuite,
+  sampleBinomial,
+  type StatisticalValidationOptions,
+  type StatisticalValidationReport,
+} from "./simulation/statistical-validation.js";
+export {
+  runLongitudinalSimulation,
+  type LongitudinalSimulationReport,
+  type RunLongitudinalSimulationOptions,
+} from "./simulation/longitudinal.js";
+export {
+  runHuskyTechHistoricalReplay,
+  type HuskyReplayReport,
+  type RunHuskyTechHistoricalReplayOptions,
+} from "./simulation/husky-replay.js";

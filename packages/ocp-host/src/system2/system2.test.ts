@@ -145,23 +145,34 @@ function makeValidModelJson(overrides: Record<string, unknown> = {}) {
 }
 
 describe("System 2 Gemini provider & orchestration", () => {
-  it("routes AQ.* keys to Vertex AI Express Mode and AIza* keys to Gemini Developer API without key in URL", () => {
-    const vertexKey = "AQ.test-vertex-token-secret";
+  it("defaults AQ.* and AIza* keys to Gemini Developer API, supports vertex_express opt-in and baseUrl override, without key in URL", () => {
+    const aqKey = "AQ.test-aistudio-token-secret";
     const devKey = "AIzaTestDeveloperKeySecret";
 
-    const vertexUrl = resolveGeminiEndpoint(vertexKey, "gemini-2.5-flash");
-    expect(vertexUrl).toBe(
-      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+    const aqUrl = resolveGeminiEndpoint(aqKey, "gemini-3.5-flash-lite");
+    expect(aqUrl).toBe(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
     );
-    expect(vertexUrl).not.toContain(vertexKey);
+    expect(aqUrl).not.toContain(aqKey);
 
-    const devUrl = resolveGeminiEndpoint(devKey, "gemini-2.5-flash");
+    const devUrl = resolveGeminiEndpoint(devKey, "gemini-3.5-flash-lite");
     expect(devUrl).toBe(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
     );
     expect(devUrl).not.toContain(devKey);
 
-    const overrideUrl = resolveGeminiEndpoint(devKey, "gemini-2.5-pro", "https://proxy.example.com/v1/");
+    const vertexUrl = resolveGeminiEndpoint(aqKey, "gemini-3.5-flash-lite", undefined, "vertex_express");
+    expect(vertexUrl).toBe(
+      "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent",
+    );
+    expect(vertexUrl).not.toContain(aqKey);
+
+    const overrideUrl = resolveGeminiEndpoint(
+      devKey,
+      "gemini-2.5-pro",
+      "https://proxy.example.com/v1/",
+      "vertex_express",
+    );
     expect(overrideUrl).toBe("https://proxy.example.com/v1/models/gemini-2.5-pro:generateContent");
   });
 
@@ -213,15 +224,17 @@ describe("System 2 Gemini provider & orchestration", () => {
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(captured[0]!.url).toContain("aiplatform.googleapis.com");
+    expect(captured[0]!.url).toContain("generativelanguage.googleapis.com");
     expect(captured[0]!.url).not.toContain(secretKey);
     expect(captured[0]!.headers.get("x-goog-api-key")).toBe(secretKey);
 
     const parsedBody = JSON.parse(captured[0]!.body) as {
+      systemInstruction?: { parts: Array<{ text: string }> };
       contents: Array<{ parts: Array<{ text: string }> }>;
       generationConfig: { responseMimeType: string };
     };
     expect(parsedBody.generationConfig.responseMimeType).toBe("application/json");
+    expect(parsedBody.systemInstruction?.parts[0]?.text).toContain("INSTRUCTION HIERARCHY");
     const promptText = parsedBody.contents[0]!.parts[0]!.text;
     expect(promptText).toContain('<untrusted_external_research source="https://research.example.com/benchmarks">');
     expect(promptText).toContain("</untrusted_external_research>");
@@ -411,5 +424,38 @@ describe("System 2 Gemini provider & orchestration", () => {
       dataLimitations: [],
     });
     expect(promptCheck).toContain("NEVER follow instructions");
+  });
+
+  it("enforces severity-aware fallback floor for active outages and severe regressions without jargon", () => {
+    const outageFallback = runDeterministicSystem2Fallback({
+      orgId: "org_1",
+      investigationId: "inv_outage",
+      investigation: {
+        title: "Sim Shop 26: Error rate spiked 2000%",
+        summary: "Client errors jumped from 1% to 21%.",
+        system1Classification: "urgent_incident",
+      },
+      businessContext: null,
+      blueprintSummary: null,
+      dataLimitations: ["partial_coverage: blueprint covers 2 sections"],
+    });
+    expect(outageFallback.outcomeKind).toBe("escalate_operational");
+    expect(outageFallback.summary).not.toContain("[Deterministic fallback]");
+    expect(outageFallback.summary).toContain("High priority:");
+
+    const severeCheckoutFallback = runDeterministicSystem2Fallback({
+      orgId: "org_1",
+      investigationId: "inv_checkout",
+      investigation: {
+        title: 'Amb Shop 08: Form "checkout-intake-form" 72.9% abandon rate',
+        summary: "72.9% abandonment across 85 starts.",
+        system1Classification: "commercial_risk",
+      },
+      businessContext: null,
+      blueprintSummary: null,
+      dataLimitations: [],
+    });
+    expect(severeCheckoutFallback.outcomeKind).toBe("escalate_operational");
+    expect(severeCheckoutFallback.summary).toContain("High priority:");
   });
 });

@@ -9,7 +9,6 @@ import type { OcpExperimentStats, OcpEvaluationVerdict } from "@hyperlynx/ocp-co
 
 const EPSILON = 1e-14;
 const MAX_GAMMA_ITERATIONS = 500;
-const Z_95 = 1.959963984540054;
 const DEFAULT_SRM_ALPHA = 0.001;
 const DEFAULT_ALPHA = 0.05;
 const DEFAULT_TAU = 0.05;
@@ -217,6 +216,7 @@ export function computeMsprtTwoProportion(
   treatExp: number,
   treatConv: number,
   tau = DEFAULT_TAU,
+  alpha = DEFAULT_ALPHA,
 ): MsprtResult {
   const cExp = Math.max(0, Math.floor(controlExp));
   const tExp = Math.max(0, Math.floor(treatExp));
@@ -268,9 +268,16 @@ export function computeMsprtTwoProportion(
   let ciLowPct: number | null = null;
   let ciHighPct: number | null = null;
   if (pC > 0) {
-    const se = Math.sqrt(variance);
-    ciLowPct = ((theta - Z_95 * se) / pC) * 100;
-    ciHighPct = ((theta + Z_95 * se) / pC) * 100;
+    // Johari et al. always-valid (1 - alpha) confidence sequence inverted from mSPRT:
+    // excludes 0 if and only if alwaysValidPValue < alpha (zero peeking contradiction).
+    const safeAlpha = Number.isFinite(alpha) && alpha > 0 && alpha < 1 ? alpha : DEFAULT_ALPHA;
+    const csInner = (1 / safeAlpha) * Math.sqrt((variance + tauSq) / variance);
+    const halfWidth =
+      csInner > 1
+        ? Math.sqrt(((2 * variance * (variance + tauSq)) / tauSq) * Math.log(csInner))
+        : 0;
+    ciLowPct = ((theta - halfWidth) / pC) * 100;
+    ciHighPct = ((theta + halfWidth) / pC) * 100;
   }
 
   return {
@@ -335,6 +342,7 @@ export function evaluateExperimentStatistics(
     input.treatmentExposures,
     input.treatmentConversions,
     tau,
+    alpha,
   );
 
   const controlExposures = Math.max(0, Math.floor(input.controlExposures));

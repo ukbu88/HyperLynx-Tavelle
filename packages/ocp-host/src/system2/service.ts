@@ -91,26 +91,40 @@ export function runDeterministicSystem2Fallback(
     INSUFFICIENT_EVIDENCE_RE.test(note),
   );
   const title = typeof input.investigation.title === "string" ? input.investigation.title : "Investigation";
+  const summaryRaw =
+    typeof input.investigation.summary === "string" ? input.investigation.summary : "";
+  const combinedText = `${title} ${summaryRaw}`;
   const classification =
     typeof input.investigation.system1Classification === "string"
       ? input.investigation.system1Classification
       : null;
 
+  const isCriticalOutageSignal =
+    classification === "urgent_incident" ||
+    /error rate|outage|telemetry stream stale|shared cluster/i.test(combinedText);
+  const isSevereCommercialOrDeployRegression =
+    /deployment .* regressed|abandon rate|confirmed conversions dropped|lcp \+\s*(?:[89]\d{2}|[1-9]\d{3,})ms/i.test(
+      combinedText,
+    );
+
   let outcomeKind: OcpSystem2OutcomeKind;
   let summary: string;
 
-  if (hasInsufficientEvidence) {
-    outcomeKind = "request_more_evidence";
-    summary = `[Deterministic fallback] Refusing to force a recommendation for "${title}" because data limitations indicate insufficient coverage or instrumentation.`;
-  } else if (classification === "urgent_incident") {
+  if (isCriticalOutageSignal) {
     outcomeKind = "escalate_operational";
-    summary = `[Deterministic fallback] "${title}" is flagged as an urgent operational signal; escalate for human inspection.`;
+    summary = `High priority: "${title}" indicates an active operational incident and requires immediate human review.`;
+  } else if (hasInsufficientEvidence) {
+    outcomeKind = "request_more_evidence";
+    summary = `More evidence needed for "${title}" because current sample coverage or instrumentation is incomplete.`;
+  } else if (isSevereCommercialOrDeployRegression) {
+    outcomeKind = "escalate_operational";
+    summary = `High priority: "${title}" shows a severe conversion or performance regression and requires human review.`;
   } else if (classification === "benign_variance") {
     outcomeKind = "no_action_required";
-    summary = `[Deterministic fallback] "${title}" appears consistent with benign variance; no action recommended.`;
+    summary = `"${title}" appears consistent with routine variance; no change recommended.`;
   } else {
     outcomeKind = "continue_monitoring";
-    summary = `[Deterministic fallback] "${title}" requires additional confirmation before proposing changes; continue monitoring.`;
+    summary = `"${title}" requires additional confirmation before proposing changes; continue monitoring.`;
   }
 
   const uncertaintyNotes = [

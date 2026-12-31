@@ -21,13 +21,18 @@ export interface SourceQualityInput {
 }
 
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]+/g;
+const ZERO_WIDTH_CHARS_RE = /[\u200B-\u200D\uFEFF]+/g;
 const ALL_CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]+/g;
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const URL_QUERY_FRAGMENT_RE = /(https?:\/\/[^\s?#]+)[?#][^\s]*/gi;
-const BEARER_TOKEN_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const BEARER_TOKEN_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;
 const SECRET_PREFIX_CI_RE =
-  /\b(?:tvl_|ocp_|apikey_|tvly-|sk-)[A-Za-z0-9._~+/=-]*/gi;
-const SECRET_PREFIX_AQ_RE = /\bAQ\.[A-Za-z0-9._~+/=-]+/g;
+  /\b(?:tvl_|ocp_|apikey_|tvly-|sk-|ghp_)[A-Za-z0-9._~+/=-]*/gi;
+const SECRET_PREFIX_CS_RE =
+  /\b(?:AQ\.[A-Za-z0-9._~+/=-]+|AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b/g;
+const SSN_RE = /\b\d{3}-\d{2}-\d{4}\b/g;
+const PAYMENT_CARD_RE = /\b(?:\d[ -]?){13,19}\b/g;
 // Matches formatted or long phone numbers while avoiding 4-digit years or short metrics.
 const PHONE_RE =
   /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]\d{3,4}\b|\+\d{8,15}\b/g;
@@ -121,12 +126,16 @@ export function sanitizeExternalQuery(rawQuery: string): string {
   if (typeof rawQuery !== "string") return "";
 
   let cleaned = rawQuery
+    .replace(ZERO_WIDTH_CHARS_RE, "")
     .replace(ALL_CONTROL_CHARS_RE, " ")
     .replace(URL_QUERY_FRAGMENT_RE, "$1")
     .replace(BEARER_TOKEN_RE, " ")
+    .replace(JWT_RE, " ")
     .replace(SECRET_PREFIX_CI_RE, " ")
-    .replace(SECRET_PREFIX_AQ_RE, " ")
+    .replace(SECRET_PREFIX_CS_RE, " ")
     .replace(EMAIL_RE, " ")
+    .replace(SSN_RE, " ")
+    .replace(PAYMENT_CARD_RE, " ")
     .replace(PHONE_RE, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -154,20 +163,24 @@ export function quarantineExternalSnippet(
   const flags = new Set<string>();
   let penalty = 0;
 
-  // Flag unsafe URL schemes (non-http/https).
-  if (typeof url === "string") {
+  // Enforce strict http:/https: URL scheme allowlist.
+  if (typeof url === "string" && url.trim().length > 0) {
     const trimmedUrl = url.trim().toLowerCase();
-    if (
-      trimmedUrl.startsWith("javascript:") ||
-      trimmedUrl.startsWith("data:") ||
-      trimmedUrl.startsWith("vbscript:")
-    ) {
+    const schemeMatch = trimmedUrl.match(/^([a-z][a-z0-9+.-]*):/);
+    if (schemeMatch && schemeMatch[1] !== "http" && schemeMatch[1] !== "https") {
       flags.add("suspicious_url_scheme");
       penalty += 0.35;
     }
   }
 
   let text = typeof rawText === "string" ? rawText : "";
+
+  if (ZERO_WIDTH_CHARS_RE.test(text)) {
+    ZERO_WIDTH_CHARS_RE.lastIndex = 0;
+    flags.add("zero_width_obfuscation");
+    penalty += 0.15;
+    text = text.replace(ZERO_WIDTH_CHARS_RE, "");
+  }
 
   if (CONTROL_CHARS_RE.test(text)) {
     CONTROL_CHARS_RE.lastIndex = 0;

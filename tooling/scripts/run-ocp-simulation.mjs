@@ -3,16 +3,19 @@
  * smoke checks.
  *
  * Flags:
- *   --mode=mock|real     (default: mock)
- *   --smoke              (runs strictly 1 call per configured provider in real mode)
- *   --max-calls=N        (default: 1 in smoke, 5 otherwise)
- *   --max-cost-usd=X     (default: 0.50)
- *   --split=main|held_out|all (default: all)
+ *   --mode=mock|real               (default: mock)
+ *   --smoke                        (runs strictly 1 call per configured provider in real mode)
+ *   --max-calls-per-provider=N     (default: 1 in smoke, 5 otherwise)
+ *   --max-calls=N                  (alias for --max-calls-per-provider=N)
+ *   --max-calls-global=N           (cap across Jev + Tavily + Gemini combined; default: 3 * maxCallsPerProvider)
+ *   --max-cost-usd=X               (default: 0.50)
+ *   --split=main|held_out|ambiguous|all|extended_all (default: all)
+ *   --full-loop                    (enable full end-to-end signal -> S1 -> research -> S2 -> proposal loop)
  *
  * Environment variables read (NEVER printed or logged):
  *   JEV_API_KEY, JEV_API_URL, JEV_MODEL
  *   TAVILY_API_KEY
- *   GEMINI_API_KEY, GEMINI_SYSTEM2_MODEL
+ *   GEMINI_API_KEY, GEMINI_SYSTEM2_MODEL, GEMINI_API_BASE_URL
  */
 
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -25,9 +28,11 @@ function parseArgs(argv) {
   const opts = {
     mode: "mock",
     smoke: false,
-    maxCalls: null,
+    maxCallsPerProvider: null,
+    maxCallsGlobal: null,
     maxCostUsd: 0.5,
     split: "all",
+    fullLoop: false,
   };
   for (const arg of argv) {
     if (arg.startsWith("--mode=")) {
@@ -36,21 +41,43 @@ function parseArgs(argv) {
       else throw new Error(`Invalid --mode=${val}; expected mock or real.`);
     } else if (arg === "--smoke") {
       opts.smoke = true;
+    } else if (arg === "--full-loop") {
+      opts.fullLoop = true;
+    } else if (arg.startsWith("--max-calls-per-provider=")) {
+      const n = Number.parseInt(arg.slice("--max-calls-per-provider=".length), 10);
+      if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --max-calls-per-provider value.`);
+      opts.maxCallsPerProvider = n;
     } else if (arg.startsWith("--max-calls=")) {
       const n = Number.parseInt(arg.slice("--max-calls=".length), 10);
       if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --max-calls value.`);
-      opts.maxCalls = n;
+      opts.maxCallsPerProvider = n;
+    } else if (arg.startsWith("--max-calls-global=")) {
+      const n = Number.parseInt(arg.slice("--max-calls-global=".length), 10);
+      if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --max-calls-global value.`);
+      opts.maxCallsGlobal = n;
     } else if (arg.startsWith("--max-cost-usd=")) {
       const n = Number.parseFloat(arg.slice("--max-cost-usd=".length));
       if (!Number.isFinite(n) || n < 0) throw new Error(`Invalid --max-cost-usd value.`);
       opts.maxCostUsd = n;
     } else if (arg.startsWith("--split=")) {
       const val = arg.slice("--split=".length).trim().toLowerCase();
-      if (val === "main" || val === "held_out" || val === "all") opts.split = val;
-      else throw new Error(`Invalid --split=${val}; expected main, held_out, or all.`);
+      if (
+        val === "main" ||
+        val === "held_out" ||
+        val === "ambiguous" ||
+        val === "all" ||
+        val === "extended_all"
+      ) {
+        opts.split = val;
+      } else {
+        throw new Error(
+          `Invalid --split=${val}; expected main, held_out, ambiguous, all, or extended_all.`,
+        );
+      }
     }
   }
-  opts.maxCalls = opts.maxCalls ?? (opts.smoke ? 1 : 5);
+  opts.maxCallsPerProvider = opts.maxCallsPerProvider ?? (opts.smoke ? 1 : 5);
+  opts.maxCallsGlobal = opts.maxCallsGlobal ?? (opts.smoke ? 3 : opts.maxCallsPerProvider * 3);
   return opts;
 }
 
@@ -185,6 +212,7 @@ async function runRealSmoke(ocpHost, secrets) {
       const provider = ocpHost.createGeminiSystem2Provider({
         apiKey: geminiKey,
         model: geminiModel,
+        baseUrl: process.env.GEMINI_API_BASE_URL?.trim() || undefined,
         timeoutMs: 25_000,
         maxRetries: 0,
       });
@@ -257,14 +285,17 @@ async function main() {
       });
     }
     if (process.env.TAVILY_API_KEY) {
-      providers.research = ocpHost.createTavilyResearchProvider({
-        apiKey: process.env.TAVILY_API_KEY.trim(),
-      });
+      providers.research = ocpHost.toResearchProviderRef(
+        ocpHost.createTavilyResearchProvider({
+          apiKey: process.env.TAVILY_API_KEY.trim(),
+        }),
+      );
     }
     if (process.env.GEMINI_API_KEY) {
       providers.system2 = ocpHost.createGeminiSystem2Provider({
         apiKey: process.env.GEMINI_API_KEY.trim(),
         model: process.env.GEMINI_SYSTEM2_MODEL?.trim() || undefined,
+        baseUrl: process.env.GEMINI_API_BASE_URL?.trim() || undefined,
       });
     }
   }
@@ -272,8 +303,10 @@ async function main() {
   const result = await runSimulationCampaign({
     mode: opts.mode,
     smoke: opts.smoke,
-    maxCallsPerProvider: opts.maxCalls,
+    maxCallsPerProvider: opts.maxCallsPerProvider,
+    maxCallsGlobal: opts.maxCallsGlobal,
     maxCostUsd: opts.maxCostUsd,
+    includeFullLoop: opts.fullLoop ? true : undefined,
     split: opts.split,
     providers,
   });
@@ -283,8 +316,12 @@ async function main() {
       {
         mode: opts.mode,
         split: opts.split,
+        fullLoop: opts.fullLoop,
+        globalCalls: result.globalCalls,
+        providerUsage: result.providerUsage,
         metrics: result.metrics,
         heldOutMetrics: result.heldOutMetrics,
+        ambiguousMetrics: result.ambiguousMetrics,
         adversarial: {
           total: result.adversarial.total,
           passed: result.adversarial.passed,

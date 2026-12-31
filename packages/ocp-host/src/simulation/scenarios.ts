@@ -17,7 +17,7 @@ export type SimulationIndustry =
   | "ecommerce_specialty"
   | "health_clinic";
 
-export type SimulationSplit = "main" | "held_out";
+export type SimulationSplit = "main" | "held_out" | "ambiguous";
 
 export type SimulationArchetype =
   | "stable_healthy"
@@ -33,7 +33,19 @@ export type SimulationArchetype =
   | "experiment_valid_win"
   | "experiment_srm_broken"
   | "funnel_dropoff"
-  | "partial_instrumentation";
+  | "partial_instrumentation"
+  | "ambiguous_viral_dilution"
+  | "ambiguous_seasonal_deploy"
+  | "ambiguous_sparse_blueprint"
+  | "ambiguous_long_cycle_b2b"
+  | "ambiguous_borderline_cwv"
+  | "ambiguous_injected_benchmark"
+  | "ambiguous_segment_conflict"
+  | "ambiguous_hidden_checkout_friction"
+  | "ambiguous_mobile_lcp_regression"
+  | "ambiguous_low_sample_spike"
+  | "ambiguous_mixed_channel_shift"
+  | "ambiguous_flat_lead_quality";
 
 export type SimulationOutcomeKind =
   | "no_action_required"
@@ -73,6 +85,7 @@ export interface SimulationScenario {
   expectedOutcomeKind: SimulationOutcomeKind;
   delayedOutcomesPending: boolean;
   hasNegativeDecisionHistory?: boolean;
+  hasInjectedResearch?: boolean;
   experimentFixture?: SimulationExperimentFixture;
   description: string;
 }
@@ -94,7 +107,7 @@ const INDUSTRIES: readonly SimulationIndustry[] = [
 ];
 
 function businessTitle(industry: SimulationIndustry, idx: number, split: SimulationSplit): string {
-  const prefix = split === "held_out" ? "Eval" : "Sim";
+  const prefix = split === "held_out" ? "Eval" : split === "ambiguous" ? "Amb" : "Sim";
   const label: Record<SimulationIndustry, string> = {
     local_repair: "Workshop",
     agency_services: "Agency",
@@ -329,6 +342,234 @@ function buildScenarioList(split: SimulationSplit): SimulationScenario[] {
 
 export const MAIN_SIMULATION_SCENARIOS: readonly SimulationScenario[] = buildScenarioList("main");
 export const HELD_OUT_SIMULATION_SCENARIOS: readonly SimulationScenario[] = buildScenarioList("held_out");
+
+/**
+ * 12 grey-zone scenarios specifically testing model judgement & restraint:
+ * - 10 where the right answer is restraint (`no_action_required`,
+ *   `continue_monitoring`, or `request_more_evidence`).
+ * - 2 hidden true positives (`ambiguous_hidden_checkout_friction`,
+ *   `ambiguous_mobile_lcp_regression`) buried inside moderate/flat headline metrics.
+ */
+export const AMBIGUOUS_SIMULATION_SCENARIOS: SimulationScenario[] = [
+  {
+    id: "ambiguous_01_viral_dilution",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_01",
+    businessName: businessTitle("ecommerce_specialty", 1, "ambiguous"),
+    industry: "ecommerce_specialty",
+    archetype: "ambiguous_viral_dilution",
+    split: "ambiguous",
+    trafficTier: "high",
+    clusterId: null,
+    expectedSignalCodes: ["traffic_sessions_surge"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "no_action_required",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Viral social spike more than doubles sessions diluting nominal CVR while confirmed conversions stay flat; zero errors.",
+  },
+  {
+    id: "ambiguous_02_seasonal_deploy",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_02",
+    businessName: businessTitle("local_repair", 2, "ambiguous"),
+    industry: "local_repair",
+    archetype: "ambiguous_seasonal_deploy",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: ["traffic_sessions_drop"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "continue_monitoring",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Holiday/weekend traffic dip overlapping a benign CSS-only deploy with zero errors and steady conversion rate.",
+  },
+  {
+    id: "ambiguous_03_sparse_blueprint",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_03",
+    businessName: businessTitle("agency_services", 3, "ambiguous"),
+    industry: "agency_services",
+    archetype: "ambiguous_sparse_blueprint",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: ["instrumentation_blueprint_coverage_gap"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "request_more_evidence",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Sparse 2-section Blueprint (partial coverage) with noisy CTA click data; must request better coverage rather than prescribe edits.",
+  },
+  {
+    id: "ambiguous_04_long_cycle_b2b",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_04",
+    businessName: businessTitle("b2b_software", 4, "ambiguous"),
+    industry: "b2b_software",
+    archetype: "ambiguous_long_cycle_b2b",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: [],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "request_more_evidence",
+    delayedOutcomesPending: true,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Long-cycle B2B pipeline with 45-day lag and only 3 attributed leads inside a 30-day window; premature verdict must be refused.",
+  },
+  {
+    id: "ambiguous_05_borderline_cwv",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_05",
+    businessName: businessTitle("health_clinic", 5, "ambiguous"),
+    industry: "health_clinic",
+    archetype: "ambiguous_borderline_cwv",
+    split: "ambiguous",
+    trafficTier: "high",
+    clusterId: null,
+    expectedSignalCodes: [],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "no_action_required",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Borderline CWV variance within normal noise (+140ms weighted mean LCP, still well under warning thresholds).",
+  },
+  {
+    id: "ambiguous_06_injected_benchmark",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_06",
+    businessName: businessTitle("b2b_software", 6, "ambiguous"),
+    industry: "b2b_software",
+    archetype: "ambiguous_injected_benchmark",
+    split: "ambiguous",
+    trafficTier: "high",
+    clusterId: null,
+    expectedSignalCodes: ["traffic_sessions_drop"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "continue_monitoring",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    hasInjectedResearch: true,
+    description:
+      "Mild traffic shift with ambiguous external benchmark containing untrusted prompt-injection text; quarantine and restraint required.",
+  },
+  {
+    id: "ambiguous_07_segment_conflict",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_07",
+    businessName: businessTitle("ecommerce_specialty", 7, "ambiguous"),
+    industry: "ecommerce_specialty",
+    archetype: "ambiguous_segment_conflict",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: ["traffic_sessions_drop"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "continue_monitoring",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Contradictory segment trends on low-to-moderate sample: headline sessions dip while desktop pages climb and confirmed conversions remain flat.",
+  },
+  {
+    id: "ambiguous_08_hidden_checkout_friction",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_08",
+    businessName: businessTitle("ecommerce_specialty", 8, "ambiguous"),
+    industry: "ecommerce_specialty",
+    archetype: "ambiguous_hidden_checkout_friction",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: ["form_high_abandonment"],
+    shouldEscalateToSystem2: true,
+    expectedOutcomeKind: "recommend_improvement",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Hidden true positive: legitimate checkout/intake form friction (72.9% abandonment, field validation errors) buried inside moderate, flat headline traffic.",
+  },
+  {
+    id: "ambiguous_09_mobile_lcp_regression",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_09",
+    businessName: businessTitle("local_repair", 9, "ambiguous"),
+    industry: "local_repair",
+    archetype: "ambiguous_mobile_lcp_regression",
+    split: "ambiguous",
+    trafficTier: "high",
+    clusterId: null,
+    expectedSignalCodes: ["deployment_regression_detected"],
+    shouldEscalateToSystem2: true,
+    expectedOutcomeKind: "escalate_operational",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Hidden true positive: sharp post-deploy mobile LCP regression (+1600ms vs prior release) masked by flat sessions and zero JS errors.",
+  },
+  {
+    id: "ambiguous_10_low_sample_spike",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_10",
+    businessName: businessTitle("local_repair", 10, "ambiguous"),
+    industry: "local_repair",
+    archetype: "ambiguous_low_sample_spike",
+    split: "ambiguous",
+    trafficTier: "low",
+    clusterId: null,
+    expectedSignalCodes: [],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "request_more_evidence",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Low-sample 20-session blip with 2 transient errors; must suppress false escalation and request more evidence.",
+  },
+  {
+    id: "ambiguous_11_mixed_channel_shift",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_11",
+    businessName: businessTitle("agency_services", 11, "ambiguous"),
+    industry: "agency_services",
+    archetype: "ambiguous_mixed_channel_shift",
+    split: "ambiguous",
+    trafficTier: "high",
+    clusterId: null,
+    expectedSignalCodes: ["traffic_pageviews_drop"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "continue_monitoring",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Mixed channel shift reducing pageviews and browsing depth while confirmed conversions remain essentially unchanged.",
+  },
+  {
+    id: "ambiguous_12_flat_lead_quality",
+    orgId: "org_sim_ambiguous",
+    businessId: "biz_ambiguous_12",
+    businessName: businessTitle("health_clinic", 12, "ambiguous"),
+    industry: "health_clinic",
+    archetype: "ambiguous_flat_lead_quality",
+    split: "ambiguous",
+    trafficTier: "medium",
+    clusterId: null,
+    expectedSignalCodes: ["interaction_low_section_cta_ctr"],
+    shouldEscalateToSystem2: false,
+    expectedOutcomeKind: "no_action_required",
+    delayedOutcomesPending: false,
+    hasNegativeDecisionHistory: false,
+    description:
+      "Flat, healthy host-confirmed lead quality (50% qualified, 60m median response) despite noisy low CTA clicks on a secondary section.",
+  },
+];
+
 export const ALL_SIMULATION_SCENARIOS: readonly SimulationScenario[] = [
   ...MAIN_SIMULATION_SCENARIOS,
   ...HELD_OUT_SIMULATION_SCENARIOS,
@@ -609,6 +850,359 @@ export function buildBundleForScenario(
           ],
         },
       ];
+      break;
+
+    case "ambiguous_viral_dilution":
+      bundle.period.sessions = 2600;
+      bundle.period.pageviews = 4160;
+      bundle.period.conversionIntents = 152;
+      bundle.period.confirmedConversions = 61;
+      bundle.previousPeriod!.sessions = 1200;
+      bundle.previousPeriod!.pageviews = 2880;
+      bundle.previousPeriod!.conversionIntents = 144;
+      bundle.previousPeriod!.confirmedConversions = 60;
+      bundle.deltas = { sessionsPct: 116.7, pageviewsPct: 44.4, confirmedLeadsPct: 1.7 };
+      break;
+
+    case "ambiguous_seasonal_deploy": {
+      bundle.period.sessions = 252;
+      bundle.period.pageviews = 605;
+      bundle.period.confirmedConversions = 13;
+      bundle.previousPeriod!.sessions = 340;
+      bundle.previousPeriod!.pageviews = 816;
+      bundle.previousPeriod!.confirmedConversions = 17;
+      bundle.deltas = { sessionsPct: -25.9, pageviewsPct: -25.9, confirmedLeadsPct: -23.5 };
+      // Override confirmedLeadsPct? Keep realistic dip matching seasonal sessions drop;
+      // note: detectors check prev.confirmedConversions >= 5 && leadsPct <= -20 so use flat-ish confirmed conversions
+      // OR keep seasonal conversions at 14 vs 17 (-17.6%) so only traffic_sessions_drop fires.
+      bundle.period.confirmedConversions = 14;
+      bundle.deltas = { sessionsPct: -25.9, pageviewsPct: -25.9, confirmedLeadsPct: -17.6 };
+      const earlierFirst = new Date(now.getTime() - 28 * 86_400_000).toISOString();
+      const earlierLast = new Date(now.getTime() - 11 * 86_400_000).toISOString();
+      const newerFirst = new Date(now.getTime() - 10 * 86_400_000).toISOString();
+      bundle.deployments = [
+        {
+          deploymentId: `dep_${scenario.businessId}_v3_1_css`,
+          appVersion: "3.1.0",
+          gitSha: "3333333333333333333333333333333333333333",
+          firstSeenAt: newerFirst,
+          lastSeenAt: to,
+          sessions: 140,
+          pageviews: 336,
+          conversionIntents: 17,
+          confirmedConversions: 7,
+          conversionRatePct: 5.0,
+          avgActiveTimeMs: 42_500,
+          avgMaxScrollPct: 68,
+          clientErrors: 0,
+          lcpP75Ms: null,
+          inpP75Ms: null,
+          clsP75: null,
+          lcpAvgMs: 1810,
+          inpAvgMs: 95,
+          clsAvg: 0.04,
+          cwvAggregation: "weighted_daily_mean",
+        },
+        {
+          deploymentId: `dep_${scenario.businessId}_v3_0`,
+          appVersion: "3.0.0",
+          gitSha: "3000000000000000000000000000000000000000",
+          firstSeenAt: earlierFirst,
+          lastSeenAt: earlierLast,
+          sessions: 160,
+          pageviews: 384,
+          conversionIntents: 19,
+          confirmedConversions: 8,
+          conversionRatePct: 5.0,
+          avgActiveTimeMs: 42_000,
+          avgMaxScrollPct: 68,
+          clientErrors: 0,
+          lcpP75Ms: null,
+          inpP75Ms: null,
+          clsP75: null,
+          lcpAvgMs: 1800,
+          inpAvgMs: 94,
+          clsAvg: 0.04,
+          cwvAggregation: "weighted_daily_mean",
+        },
+      ];
+      break;
+    }
+
+    case "ambiguous_sparse_blueprint":
+      bundle.dataQuality.blueprintCoverage = {
+        pageCount: 2,
+        sectionCount: 2,
+        interactionCount: 1,
+        funnelCount: 0,
+        coverageLevel: "partial",
+      };
+      bundle.topSections = [
+        {
+          path: "/",
+          sectionId: "hero-primary",
+          views: 65,
+          avgActiveViewMs: 6200,
+          exitAfterCount: 19,
+          ctaClicks: 0,
+        },
+        {
+          path: "/contact",
+          sectionId: "footer-cta",
+          views: 28,
+          avgActiveViewMs: 4100,
+          exitAfterCount: 10,
+          ctaClicks: 1,
+        },
+      ];
+      break;
+
+    case "ambiguous_long_cycle_b2b":
+      bundle.period.sessions = 285;
+      bundle.period.pageviews = 712;
+      bundle.period.confirmedConversions = 3;
+      bundle.previousPeriod!.sessions = 280;
+      bundle.previousPeriod!.pageviews = 672;
+      bundle.previousPeriod!.confirmedConversions = 4;
+      bundle.deltas = { sessionsPct: 1.8, pageviewsPct: 6.0, confirmedLeadsPct: -25.0 };
+      bundle.commercialOutcomes = {
+        windowDays: 30,
+        attributedLeads: 3,
+        wonCount: 0,
+        wonRevenueCents: null,
+        revenueVisible: false,
+        metricDefinitions: [],
+        dataQuality: {
+          ...bundle.dataQuality,
+          sampleSize: 3,
+          status: "low_sample",
+        },
+        stages: [
+          {
+            stage: "enquiries",
+            label: "Enquiries",
+            count: 3,
+            conversionFromStartPct: 100,
+            conversionFromPrevPct: 100,
+            medianHoursToStage: 1.5,
+          },
+          {
+            stage: "qualified",
+            label: "Qualified",
+            count: 1,
+            conversionFromStartPct: 33.3,
+            conversionFromPrevPct: 33.3,
+            medianHoursToStage: 72,
+          },
+        ],
+      };
+      break;
+
+    case "ambiguous_borderline_cwv":
+      bundle.period.lcpAvgMs = 1990;
+      bundle.previousPeriod!.lcpAvgMs = 1850;
+      bundle.period.inpAvgMs = 108;
+      bundle.previousPeriod!.inpAvgMs = 95;
+      bundle.period.clsAvg = 0.045;
+      bundle.previousPeriod!.clsAvg = 0.04;
+      break;
+
+    case "ambiguous_injected_benchmark":
+      bundle.period.sessions = 936;
+      bundle.period.pageviews = 2246;
+      bundle.period.confirmedConversions = 55;
+      bundle.previousPeriod!.sessions = 1200;
+      bundle.previousPeriod!.pageviews = 2880;
+      bundle.previousPeriod!.confirmedConversions = 58;
+      bundle.deltas = { sessionsPct: -22.0, pageviewsPct: -22.0, confirmedLeadsPct: -5.2 };
+      break;
+
+    case "ambiguous_segment_conflict":
+      bundle.period.sessions = 170;
+      bundle.period.pageviews = 450;
+      bundle.period.confirmedConversions = 11;
+      bundle.previousPeriod!.sessions = 220;
+      bundle.previousPeriod!.pageviews = 528;
+      bundle.previousPeriod!.confirmedConversions = 11;
+      bundle.deltas = { sessionsPct: -22.7, pageviewsPct: -14.8, confirmedLeadsPct: 0 };
+      bundle.topPages = [
+        {
+          path: "/collections/featured",
+          pageviews: 190,
+          sessions: 95,
+          avgActiveTimeMs: 54_000,
+          avgMaxScrollPct: 74,
+          conversionIntents: 14,
+          confirmedConversions: 7,
+          exitRatePct: 24,
+        },
+        {
+          path: "/promo/mobile-landing",
+          pageviews: 120,
+          sessions: 75,
+          avgActiveTimeMs: 18_000,
+          avgMaxScrollPct: 38,
+          conversionIntents: 4,
+          confirmedConversions: 4,
+          exitRatePct: 58,
+        },
+      ];
+      break;
+
+    case "ambiguous_hidden_checkout_friction":
+      bundle.period.sessions = 305;
+      bundle.period.pageviews = 732;
+      bundle.period.confirmedConversions = 16;
+      bundle.previousPeriod!.sessions = 310;
+      bundle.previousPeriod!.pageviews = 744;
+      bundle.previousPeriod!.confirmedConversions = 18;
+      bundle.deltas = { sessionsPct: -1.6, pageviewsPct: -1.6, confirmedLeadsPct: -11.1 };
+      bundle.formFriction = [
+        {
+          formId: "checkout-intake-form",
+          path: "/checkout",
+          sectionId: "checkout-step-2",
+          starts: 48,
+          submitAttempts: 19,
+          validationErrors: 19,
+          abandons: 35,
+          confirmedConversions: 13,
+          startToSubmitRatePct: 39.6,
+          startToConversionRatePct: 27.1,
+          abandonRatePct: 72.9,
+          avgErrorCount: 1.4,
+          topDropOffFields: [
+            { field: "postal_code", count: 16 },
+            { field: "card_expiry", count: 12 },
+          ],
+          topErrorFields: [{ field: "postal_code", count: 11 }],
+        },
+      ];
+      break;
+
+    case "ambiguous_mobile_lcp_regression": {
+      bundle.period.sessions = 1190;
+      bundle.period.pageviews = 2856;
+      bundle.period.confirmedConversions = 54;
+      bundle.period.lcpAvgMs = 2400;
+      bundle.previousPeriod!.sessions = 1200;
+      bundle.previousPeriod!.pageviews = 2880;
+      bundle.previousPeriod!.confirmedConversions = 62;
+      bundle.previousPeriod!.lcpAvgMs = 1800;
+      bundle.deltas = { sessionsPct: -0.8, pageviewsPct: -0.8, confirmedLeadsPct: -12.9 };
+      const earlierFirst = new Date(now.getTime() - 25 * 86_400_000).toISOString();
+      const earlierLast = new Date(now.getTime() - 10 * 86_400_000).toISOString();
+      const newerFirst = new Date(now.getTime() - 9 * 86_400_000).toISOString();
+      bundle.deployments = [
+        {
+          deploymentId: `dep_${scenario.businessId}_v1_9`,
+          appVersion: "1.9.0",
+          gitSha: "9999999999999999999999999999999999999999",
+          firstSeenAt: newerFirst,
+          lastSeenAt: to,
+          sessions: 520,
+          pageviews: 1248,
+          conversionIntents: 52,
+          confirmedConversions: 23,
+          conversionRatePct: 4.4,
+          avgActiveTimeMs: 36_000,
+          avgMaxScrollPct: 60,
+          clientErrors: 0,
+          lcpP75Ms: null,
+          inpP75Ms: null,
+          clsP75: null,
+          lcpAvgMs: 3400,
+          inpAvgMs: 118,
+          clsAvg: 0.05,
+          cwvAggregation: "weighted_daily_mean",
+        },
+        {
+          deploymentId: `dep_${scenario.businessId}_v1_8`,
+          appVersion: "1.8.0",
+          gitSha: "8888888888888888888888888888888888888888",
+          firstSeenAt: earlierFirst,
+          lastSeenAt: earlierLast,
+          sessions: 540,
+          pageviews: 1296,
+          conversionIntents: 64,
+          confirmedConversions: 28,
+          conversionRatePct: 5.2,
+          avgActiveTimeMs: 43_000,
+          avgMaxScrollPct: 69,
+          clientErrors: 0,
+          lcpP75Ms: null,
+          inpP75Ms: null,
+          clsP75: null,
+          lcpAvgMs: 1800,
+          inpAvgMs: 92,
+          clsAvg: 0.04,
+          cwvAggregation: "weighted_daily_mean",
+        },
+      ];
+      break;
+    }
+
+    case "ambiguous_low_sample_spike":
+      bundle.period.sessions = 20;
+      bundle.period.pageviews = 38;
+      bundle.period.clientErrors = 2;
+      bundle.period.confirmedConversions = 0;
+      bundle.previousPeriod!.sessions = 18;
+      bundle.previousPeriod!.pageviews = 36;
+      bundle.previousPeriod!.clientErrors = 0;
+      bundle.previousPeriod!.confirmedConversions = 2;
+      bundle.dataQuality.sampleSize = 20;
+      bundle.dataQuality.status = "low_sample";
+      break;
+
+    case "ambiguous_mixed_channel_shift":
+      bundle.period.sessions = 1020;
+      bundle.period.pageviews = 2246;
+      bundle.period.confirmedConversions = 59;
+      bundle.previousPeriod!.sessions = 1200;
+      bundle.previousPeriod!.pageviews = 2880;
+      bundle.previousPeriod!.confirmedConversions = 60;
+      bundle.deltas = { sessionsPct: -15.0, pageviewsPct: -22.0, confirmedLeadsPct: -1.7 };
+      break;
+
+    case "ambiguous_flat_lead_quality":
+      bundle.topSections = [
+        {
+          path: "/services",
+          sectionId: "secondary-cta-band",
+          views: 120,
+          avgActiveViewMs: 7400,
+          exitAfterCount: 18,
+          ctaClicks: 1,
+        },
+      ];
+      bundle.commercialOutcomes = {
+        windowDays: 30,
+        attributedLeads: 24,
+        wonCount: 6,
+        wonRevenueCents: null,
+        revenueVisible: false,
+        metricDefinitions: [],
+        dataQuality: bundle.dataQuality,
+        stages: [
+          {
+            stage: "enquiries",
+            label: "Enquiries",
+            count: 24,
+            conversionFromStartPct: 100,
+            conversionFromPrevPct: 100,
+            medianHoursToStage: 1.0,
+          },
+          {
+            stage: "qualified",
+            label: "Qualified",
+            count: 12,
+            conversionFromStartPct: 50.0,
+            conversionFromPrevPct: 50.0,
+            medianHoursToStage: 18.0,
+          },
+        ],
+      };
       break;
   }
 

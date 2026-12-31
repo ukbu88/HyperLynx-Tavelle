@@ -9,7 +9,7 @@ import type {
   OcpSystem2ProviderResult,
 } from "../adapters.js";
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const VERTEX_EXPRESS_BASE = "https://aiplatform.googleapis.com/v1/publishers/google";
 const DEVELOPER_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -30,6 +30,7 @@ export interface CreateGeminiSystem2ProviderOptions {
   apiKey: string;
   model?: string;
   baseUrl?: string;
+  endpointMode?: "developer" | "vertex_express";
   timeoutMs?: number;
   maxRetries?: number;
   fetchImpl?: typeof fetch;
@@ -49,38 +50,76 @@ export interface CreateMockSystem2ProviderOptions {
 /**
  * Resolve the Gemini generateContent endpoint.
  * - Explicit `baseUrl` takes precedence.
- * - `AQ.*` keys route to Vertex AI Express Mode.
- * - All other keys route to the Gemini Developer API.
+ * - `endpointMode: "vertex_express"` routes to Vertex AI Express Mode.
+ * - Otherwise defaults to the Gemini Developer API (supports both `AIza*` and
+ *   Google AI Studio `AQ.*` keys).
  * API keys are NEVER appended to the URL.
  */
 export function resolveGeminiEndpoint(
-  apiKey: string,
+  _apiKey: string,
   model: string,
   baseUrl?: string,
+  endpointMode?: "developer" | "vertex_express",
 ): string {
   const safeModel = encodeURIComponent(model.trim() || DEFAULT_GEMINI_MODEL);
   if (baseUrl?.trim()) {
     return `${baseUrl.trim().replace(/\/+$/, "")}/models/${safeModel}:generateContent`;
   }
-  if (apiKey.trim().startsWith("AQ.")) {
+  if (endpointMode === "vertex_express") {
     return `${VERTEX_EXPRESS_BASE}/models/${safeModel}:generateContent`;
   }
   return `${DEVELOPER_API_BASE}/models/${safeModel}:generateContent`;
 }
 
 function escapeUntrustedTag(text: string): string {
-  return text.replace(/<\/?untrusted_external_research\b[^>]*>/gi, "[redacted-tag]");
+  return text.replace(/<\s*\/?\s*untrusted_external_research\b[^>]*>/gi, "[redacted-tag]");
 }
 
 function escapeAttr(value: string): string {
   return value.replace(/["<>]/g, "").slice(0, 240);
 }
 
-/**
- * Build the structured System 2 prompt with explicit untrusted-data delimiters
- * around every external research snippet.
- */
-export function buildSystem2Prompt(input: OcpSystem2PromptInput): string {
+function buildSafePayloadJson(input: OcpSystem2PromptInput): string {
+  // Place critical guardrails/limitations first and truncate large optional fields
+  // instead of slicing JSON mid-object.
+  const basePayload = {
+    investigationId: input.investigationId,
+    orgId: input.orgId,
+    dataLimitations: input.dataLimitations,
+    researchRecordIds: input.researchRecordIds ?? [],
+    investigation: input.investigation,
+    businessContext: input.businessContext,
+    blueprintSummary: input.blueprintSummary,
+    portfolioContext: input.portfolioContext ?? null,
+    knowledgeEntries: input.knowledgeEntries ?? [],
+  };
+  let serialized = escapeUntrustedTag(JSON.stringify(basePayload));
+  if (serialized.length <= 28_000) return serialized;
+
+  const compactPayload = {
+    ...basePayload,
+    portfolioContext: null,
+    knowledgeEntries: (input.knowledgeEntries ?? []).slice(0, 5),
+    blueprintSummary:
+      basePayload.blueprintSummary && typeof basePayload.blueprintSummary === "object"
+        ? { truncated: true }
+        : basePayload.blueprintSummary,
+  };
+  serialized = escapeUntrustedTag(JSON.stringify(compactPayload));
+  if (serialized.length <= 28_000) return serialized;
+
+  return escapeUntrustedTag(
+    JSON.stringify({
+      investigationId: input.investigationId,
+      orgId: input.orgId,
+      dataLimitations: input.dataLimitations,
+      researchRecordIds: input.researchRecordIds ?? [],
+      investigation: { truncated: true },
+    }),
+  );
+}
+
+function buildSystem2UserContent(input: OcpSystem2PromptInput): string {
   const researchBlocks = (input.researchSources ?? []).map((src: OcpResearchSourceItem) => {
     const sourceAttr = escapeAttr(src.url || src.domain || src.id);
     const body = escapeUntrustedTag(
@@ -89,21 +128,7 @@ export function buildSystem2Prompt(input: OcpSystem2PromptInput): string {
     return `<untrusted_external_research source="${sourceAttr}">\n${body}\n</untrusted_external_research>`;
   });
 
-  const payload = {
-    investigationId: input.investigationId,
-    orgId: input.orgId,
-    investigation: input.investigation,
-    businessContext: input.businessContext,
-    blueprintSummary: input.blueprintSummary,
-    portfolioContext: input.portfolioContext ?? null,
-    knowledgeEntries: input.knowledgeEntries ?? [],
-    dataLimitations: input.dataLimitations,
-    researchRecordIds: input.researchRecordIds ?? [],
-  };
-
   return [
-    SYSTEM2_INSTRUCTION_HIERARCHY,
-    "",
     "EXPECTED JSON SCHEMA KEYS:",
     "{",
     '  "id": string,',
@@ -130,12 +155,20 @@ export function buildSystem2Prompt(input: OcpSystem2PromptInput): string {
     "}",
     "",
     "INTERNAL_INVESTIGATION_DATA:",
-    JSON.stringify(payload).slice(0, 28_000),
+    buildSafePayloadJson(input),
     "",
     researchBlocks.length > 0
       ? `EXTERNAL_RESEARCH_SNIPPETS (${researchBlocks.length}):\n${researchBlocks.join("\n\n")}`
       : "EXTERNAL_RESEARCH_SNIPPETS: none",
   ].join("\n");
+}
+
+/**
+ * Build the structured System 2 prompt with explicit untrusted-data delimiters
+ * around every external research snippet.
+ */
+export function buildSystem2Prompt(input: OcpSystem2PromptInput): string {
+  return [SYSTEM2_INSTRUCTION_HIERARCHY, "", buildSystem2UserContent(input)].join("\n");
 }
 
 function redactSecret(text: string, secret: string): string {
@@ -237,7 +270,7 @@ export function createGeminiSystem2Provider(
     throw new Error("Gemini System 2 provider requires a non-empty apiKey.");
   }
   const model = opts.model?.trim() || DEFAULT_GEMINI_MODEL;
-  const endpoint = resolveGeminiEndpoint(apiKey, model, opts.baseUrl);
+  const endpoint = resolveGeminiEndpoint(apiKey, model, opts.baseUrl, opts.endpointMode);
   const timeoutMs = Math.max(1000, Math.min(opts.timeoutMs ?? 25_000, 120_000));
   const maxRetries = Math.max(0, Math.min(opts.maxRetries ?? 2, 5));
   const fetchFn = opts.fetchImpl ?? fetch;
@@ -248,7 +281,7 @@ export function createGeminiSystem2Provider(
     name: "gemini",
     model,
     async analyze(input: OcpSystem2PromptInput): Promise<OcpSystem2ProviderResult> {
-      const prompt = buildSystem2Prompt(input);
+      const userContent = buildSystem2UserContent(input);
       const startedAt = Date.now();
       let lastError = "Gemini System 2 request failed.";
 
@@ -264,7 +297,10 @@ export function createGeminiSystem2Provider(
               "x-goog-api-key": apiKey,
             },
             body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: prompt }] }],
+              systemInstruction: {
+                parts: [{ text: SYSTEM2_INSTRUCTION_HIERARCHY }],
+              },
+              contents: [{ role: "user", parts: [{ text: userContent }] }],
               generationConfig: {
                 responseMimeType: "application/json",
               },
@@ -273,7 +309,34 @@ export function createGeminiSystem2Provider(
           });
 
           if (!response.ok) {
-            lastError = `Gemini System 2 HTTP ${response.status}`;
+            let safeReason = "";
+            try {
+              const rawErrText = await response.text();
+              if (rawErrText.trim()) {
+                let extracted = "";
+                try {
+                  const errJson = JSON.parse(rawErrText) as {
+                    error?: { status?: unknown; message?: unknown };
+                  };
+                  const status =
+                    typeof errJson.error?.status === "string" ? errJson.error.status.trim() : "";
+                  const message =
+                    typeof errJson.error?.message === "string" ? errJson.error.message.trim() : "";
+                  extracted = [status, message].filter(Boolean).join(": ");
+                } catch {
+                  extracted = rawErrText.trim();
+                }
+                if (extracted) {
+                  safeReason = ` — ${redactSecret(extracted, apiKey)}`;
+                }
+              }
+            } catch {
+              // ignore body read failures
+            }
+            lastError = redactSecret(
+              `Gemini System 2 HTTP ${response.status}${safeReason}`,
+              apiKey,
+            ).slice(0, 200);
             if (isRetryableStatus(response.status) && attempt < maxRetries) {
               await delay(Math.min(500 * 2 ** attempt, 2000));
               continue;

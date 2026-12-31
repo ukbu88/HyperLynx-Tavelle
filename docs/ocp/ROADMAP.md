@@ -12,6 +12,8 @@
 | 06 | External research (Tavily quarantine + shared cache) & System 2 (Gemini `AQ.*`/Developer API) contextual reasoning | Complete (local — `3be2d25`) |
 | 07 | Governed decision management (12-state, SHA-256 approval binding) & safe action adapters (`dry_run`/`simulated`) | Complete (local — `0b23b6d`) |
 | 08 | SRM/mSPRT experiments, causal vs observational evaluation, persistent business learning, 7-tab Command Centre, simulation & 16 adversarial cases | Complete (local) |
+| 09 | Independent System Validation (10k Monte Carlo stats + always-valid CI fix, 78-business mock vs live Jev/Tavily/Gemini, 250×90 longitudinal workload, 104 adversarial + 3 live injection probes, Husky 90d replay, 7 blind evaluators) | Complete (local — [`PHASE_09_VALIDATION_REPORT.md`](./PHASE_09_VALIDATION_REPORT.md)) |
+| 10 | Pre-Production Hardening & Rollout (Husky/Dispatch `0.6.0` + 8-section Blueprints, 13 tracked non-OCP security items, `tau`/Jev calibration, paid provider tiers, D1 `0039`–`0042` rollout) | Planned |
 
 ## Outstanding Tavelle-Specific Expected Failures (10 remaining, out of OCP core scope)
 
