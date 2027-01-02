@@ -34,6 +34,7 @@ export function OcpTracker({
 
   useEffect(() => {
     if (!clientRef.current || !pathname) return;
+    if (!clientRef.current.isTrackingEnabled()) return;
     if (lastPathRef.current === pathname) return;
     lastPathRef.current = pathname;
     clientRef.current.trackPageview(pathname);

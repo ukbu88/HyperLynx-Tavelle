@@ -53,8 +53,21 @@ ocpIngestRoutes.post("/ocp/v1/events/:ingestKey", async (c) => {
     }
   }
 
+  // Read Cloudflare edge geolocation transiently (zero IP headers read or stored).
+  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
+  const edgeGeo = cf
+    ? {
+        countryCode: typeof cf.country === "string" ? cf.country : null,
+        regionCode: typeof cf.regionCode === "string" ? cf.regionCode : null,
+        regionName: typeof cf.region === "string" ? cf.region : null,
+        city: typeof cf.city === "string" ? cf.city : null,
+        postalCode: typeof cf.postalCode === "string" ? cf.postalCode : null,
+      }
+    : null;
+
   const result = await host.ingestEvents(envRow, validated.data, originHost, {
     authority: "browser_observed",
+    edgeGeo,
   });
   return c.json(result, 202, INGEST_CORS);
 });

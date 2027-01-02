@@ -1,34 +1,19 @@
-import type { OcpConfigurableFunnelsData, OcpFunnelReport } from "../../lib/api";
-import { DataQualityBadge, MetricDefinitionsDisclosure } from "./DataQualityBadge";
-import { fmtPct } from "./formatters";
+import { useState } from "react";
+import type { OcpConfigurableFunnelsData } from "../../lib/api";
+import { MetricDefinitionsDisclosure } from "./DataQualityBadge";
+import { fmtPct, formatMatcherRule } from "./formatters";
 
-const SOURCE_META: Record<
-  OcpFunnelReport["source"],
-  { label: string; title: string; className: string }
-> = {
-  blueprint: {
-    label: "Blueprint",
-    title: "Derived from the connected site's published Site Blueprint.",
-    className: "ocp-source--blueprint",
-  },
-  configured: {
-    label: "Configured",
-    title: "Explicitly configured funnel definition.",
-    className: "ocp-source--configured",
-  },
-  fallback: {
-    label: "Fallback",
-    title:
-      "Neutral fallback funnel shown because no custom or Blueprint funnels are declared yet.",
-    className: "ocp-source--fallback",
-  },
-};
+export function FunnelsView({
+  data,
+  titleMap,
+}: {
+  data: OcpConfigurableFunnelsData;
+  titleMap?: ReadonlyMap<string, string>;
+}) {
+  const [showRules, setShowRules] = useState(false);
 
-export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
   return (
     <div className="ocp-stack">
-      <DataQualityBadge quality={data.dataQuality} />
-
       {data.funnels.length === 0 ? (
         <div className="frame">
           <div className="frame__state">
@@ -41,9 +26,11 @@ export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
         </div>
       ) : (
         data.funnels.map((funnel) => {
-          const src = SOURCE_META[funnel.source];
           const maxSessions = Math.max(1, ...funnel.steps.map((s) => s.sessions));
           const hasActivity = funnel.steps.some((s) => s.sessions > 0 || s.events > 0);
+          const showStatusWarn =
+            funnel.dataQuality.status === "not_instrumented" ||
+            funnel.dataQuality.status === "no_activity";
 
           return (
             <div key={funnel.id} className="frame">
@@ -51,10 +38,19 @@ export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
                 <div>
                   <div className="ocp-head-row">
                     <h2 className="frame__title">{funnel.name}</h2>
-                    {funnel.primary && <span className="pill">Primary</span>}
-                    <span className={`pill ${src.className}`} title={src.title}>
-                      {src.label}
-                    </span>
+                    {showStatusWarn && (
+                      <span
+                        className={`pill ${
+                          funnel.dataQuality.status === "not_instrumented"
+                            ? "ocp-pill--danger"
+                            : "ocp-pill--warn"
+                        }`}
+                      >
+                        {funnel.dataQuality.status === "not_instrumented"
+                          ? "Needs setup"
+                          : "No activity"}
+                      </span>
+                    )}
                   </div>
                   {funnel.description && (
                     <p className="field__hint" style={{ margin: "4px 0 0" }}>
@@ -64,18 +60,23 @@ export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
                 </div>
                 <div className="ocp-head-meta">
                   <span className="ocp-kpi-inline">
-                    Overall <strong>{fmtPct(funnel.overallConversionRatePct)}</strong>
+                    <strong>{fmtPct(funnel.overallConversionRatePct)}</strong> overall
                   </span>
-                  <DataQualityBadge quality={funnel.dataQuality} variant="compact" />
+                  <button
+                    type="button"
+                    className="ocp-link-btn"
+                    onClick={() => setShowRules((v) => !v)}
+                  >
+                    {showRules ? "Hide rules" : "Rules"}
+                  </button>
                 </div>
               </div>
 
               {!hasActivity ? (
                 <div className="ocp-pad">
                   <p className="field__hint" style={{ margin: 0 }}>
-                    No sessions or host-confirmed events matched this funnel in the last{" "}
-                    {data.rangeDays} days. Step definitions remain listed below so instrumentation
-                    gaps stay visible.
+                    No visits or confirmed leads matched this funnel in the last {data.rangeDays}{" "}
+                    days.
                   </p>
                 </div>
               ) : null}
@@ -93,43 +94,41 @@ export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
                         <div className="ocp-funnel__step-label">
                           <span className="ocp-step-num">{idx + 1}</span>
                           <span>{step.label}</span>
-                          <span
-                            className={`pill ${isHostConfirmed ? "ocp-auth--host" : "ocp-auth--browser"}`}
-                            title={
-                              isHostConfirmed
-                                ? "Strictly verified on the host (lead attributions)."
-                                : "Observed from browser SDK events."
-                            }
-                          >
-                            {isHostConfirmed ? "Host-confirmed" : "Browser-observed"}
-                          </span>
-                          <span className="ocp-step-match" title={`Matcher: ${step.matchKind}`}>
-                            {step.matchKind}: {step.matchValue}
-                          </span>
+                          {isHostConfirmed && (
+                            <span
+                              className="pill ocp-pill--good"
+                              title="Verified on the server by CRM lead attributions."
+                            >
+                              Confirmed
+                            </span>
+                          )}
+                          {showRules && (
+                            <span
+                              className="ocp-row-sub"
+                              style={{ width: "100%", paddingLeft: 27, margin: 0 }}
+                            >
+                              {formatMatcherRule(step.matchKind, step.matchValue, titleMap)} ·{" "}
+                              {isHostConfirmed ? "Host-confirmed" : "Browser-observed"}
+                            </span>
+                          )}
                         </div>
                         <div className="ocp-funnel__nums num">
                           <strong>{step.sessions.toLocaleString()}</strong>
                           <span className="field__hint">
                             {" "}
-                            ({fmtPct(step.conversionFromStartPct)} of start)
+                            ({fmtPct(step.conversionFromStartPct)})
                           </span>
-                          {idx > 0 && step.conversionFromPrevPct !== null && (
-                            <span className="ocp-step-prev">
-                              {fmtPct(step.conversionFromPrevPct)} prev
-                              {step.dropOffFromPrev > 0 && (
-                                <span className="ocp-step-drop">
-                                  {" "}
-                                  · −{step.dropOffFromPrev} ({fmtPct(step.dropOffRatePct)} drop)
-                                </span>
-                              )}
+                          {idx > 0 && step.dropOffRatePct !== null && step.dropOffRatePct > 0 && (
+                            <span className="ocp-step-prev ocp-step-drop">
+                              −{fmtPct(step.dropOffRatePct)}
                             </span>
                           )}
                           {isHostConfirmed && step.events > step.sessions && (
                             <span
                               className="ocp-step-prev"
-                              title="Total host-confirmed attributions matching this step (includes unlinked sessions)."
+                              title="Total confirmed leads matching this step (including unlinked visits)."
                             >
-                              {step.events} total confirmed
+                              {step.events} total
                             </span>
                           )}
                         </div>
@@ -150,6 +149,14 @@ export function FunnelsView({ data }: { data: OcpConfigurableFunnelsData }) {
           );
         })
       )}
+
+      <div className="ocp-foot-meta">
+        <span>
+          {data.dataQuality.sampleSize.toLocaleString()} visits · {data.dataQuality.windowDays}d
+          window
+          {data.dataQuality.status === "low_sample" ? " · Low sample size" : ""}
+        </span>
+      </div>
     </div>
   );
 }

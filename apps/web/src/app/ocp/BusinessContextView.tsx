@@ -7,6 +7,19 @@ import {
 } from "../../lib/api";
 import { fmtDateTime } from "./formatters";
 
+type ObjectiveRow = {
+  title: string;
+  priority: "" | "primary" | "secondary" | "supporting";
+  targetMetric: string;
+};
+
+type MetricRow = {
+  name: string;
+  targetValue: string;
+  unit: string;
+  definition: string;
+};
+
 type FormDraft = {
   industry: string;
   geographicMarkets: string;
@@ -15,10 +28,10 @@ type FormDraft = {
   brandPrinciples: string;
   messagingPrinciples: string;
   notes: string;
-  objectivesText: string;
+  objectives: ObjectiveRow[];
+  metrics: MetricRow[];
   audiencesText: string;
   offeringsText: string;
-  metricsText: string;
   competitorsText: string;
 };
 
@@ -42,37 +55,49 @@ function draftFromContext(ctx: OcpBusinessContext | null): FormDraft {
     brandPrinciples: toLines(ctx?.brandPrinciples),
     messagingPrinciples: toLines(ctx?.messagingPrinciples),
     notes: ctx?.notes ?? "",
-    objectivesText: (ctx?.commercialObjectives ?? [])
-      .map((o) => [o.title, o.priority ?? "", o.targetMetric ?? ""].join(" | "))
-      .join("\n"),
+    objectives: (ctx?.commercialObjectives ?? []).map((o) => ({
+      title: o.title,
+      priority:
+        o.priority === "primary" || o.priority === "secondary" || o.priority === "supporting"
+          ? o.priority
+          : "",
+      targetMetric: o.targetMetric ?? "",
+    })),
+    metrics: (ctx?.successMetrics ?? []).map((m) => ({
+      name: m.name,
+      targetValue: m.targetValue ?? "",
+      unit: m.unit ?? "",
+      definition: m.definition ?? "",
+    })),
     audiencesText: (ctx?.targetAudiences ?? [])
-      .map((a) => [a.name, a.description ?? ""].join(" | "))
+      .map((a) => [a.name, a.description ?? ""].filter(Boolean).join(" | "))
       .join("\n"),
     offeringsText: (ctx?.offerings ?? [])
-      .map((o) => [o.name, o.kind ?? "", o.summary ?? ""].join(" | "))
-      .join("\n"),
-    metricsText: (ctx?.successMetrics ?? [])
-      .map((m) => [m.name, m.targetValue ?? "", m.unit ?? "", m.definition ?? ""].join(" | "))
+      .map((o) => [o.name, o.kind ?? "", o.summary ?? ""].filter(Boolean).join(" | "))
       .join("\n"),
     competitorsText: (ctx?.competitorReferences ?? [])
-      .map((c) => [c.name, c.url ?? "", c.notes ?? ""].join(" | "))
+      .map((c) => [c.name, c.url ?? "", c.notes ?? ""].filter(Boolean).join(" | "))
       .join("\n"),
   };
 }
 
 function buildPayload(draft: FormDraft): OcpBusinessContextInput {
-  const commercialObjectives = splitLines(draft.objectivesText).map((line) => {
-    const [title = "", priorityRaw = "", targetMetric = ""] = line.split("|").map((s) => s.trim());
-    const priority: "primary" | "secondary" | "supporting" | undefined =
-      priorityRaw === "primary" || priorityRaw === "secondary" || priorityRaw === "supporting"
-        ? priorityRaw
-        : undefined;
-    return {
-      title,
-      ...(priority ? { priority } : {}),
-      ...(targetMetric ? { targetMetric } : {}),
-    };
-  });
+  const commercialObjectives = draft.objectives
+    .map((o) => ({
+      title: o.title.trim(),
+      ...(o.priority ? { priority: o.priority } : {}),
+      ...(o.targetMetric.trim() ? { targetMetric: o.targetMetric.trim() } : {}),
+    }))
+    .filter((o) => o.title.length > 0);
+
+  const successMetrics = draft.metrics
+    .map((m) => ({
+      name: m.name.trim(),
+      ...(m.targetValue.trim() ? { targetValue: m.targetValue.trim() } : {}),
+      ...(m.unit.trim() ? { unit: m.unit.trim() } : {}),
+      ...(m.definition.trim() ? { definition: m.definition.trim() } : {}),
+    }))
+    .filter((m) => m.name.length > 0);
 
   const targetAudiences = splitLines(draft.audiencesText).map((line) => {
     const [name = "", description = ""] = line.split("|").map((s) => s.trim());
@@ -88,18 +113,6 @@ function buildPayload(draft: FormDraft): OcpBusinessContextInput {
       name,
       ...(kind ? { kind } : {}),
       ...(summary ? { summary } : {}),
-    };
-  });
-
-  const successMetrics = splitLines(draft.metricsText).map((line) => {
-    const [name = "", targetValue = "", unit = "", definition = ""] = line
-      .split("|")
-      .map((s) => s.trim());
-    return {
-      name,
-      ...(targetValue ? { targetValue } : {}),
-      ...(unit ? { unit } : {}),
-      ...(definition ? { definition } : {}),
     };
   });
 
@@ -120,10 +133,10 @@ function buildPayload(draft: FormDraft): OcpBusinessContextInput {
     brandPrinciples: splitLines(draft.brandPrinciples),
     messagingPrinciples: splitLines(draft.messagingPrinciples),
     ...(draft.notes.trim() ? { notes: draft.notes.trim() } : {}),
-    commercialObjectives: commercialObjectives.filter((o) => o.title.length > 0),
+    commercialObjectives,
     targetAudiences: targetAudiences.filter((a) => a.name.length > 0),
     offerings: offerings.filter((o) => o.name.length > 0),
-    successMetrics: successMetrics.filter((m) => m.name.length > 0),
+    successMetrics,
     competitorReferences: competitorReferences.filter((c) => c.name.length > 0),
   };
 }
@@ -147,7 +160,7 @@ export function BusinessContextView({
   const [draft, setDraft] = useState<FormDraft>(() => draftFromContext(initialContext));
   const [saving, setSaving] = useState(false);
   const [readOnlyReason, setReadOnlyReason] = useState<string | null>(
-    canManage ? null : "Read-only: organisation management permission (org:manage) is required to edit business context.",
+    canManage ? null : "Read-only: organisation management permission is required to edit.",
   );
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
 
@@ -180,13 +193,11 @@ export function BusinessContextView({
     if (res.ok) {
       setFeedback({
         tone: "ok",
-        text: `Saved ${targetEnvId ? "environment override" : "business-wide default"} — active immediately with no website redeploy required.`,
+        text: `Saved ${targetEnvId ? "site override" : "business-wide default"} — active immediately with no redeploy.`,
       });
       onSaved(res.data.context, res.data.environmentId);
     } else if (res.status === 403) {
-      setReadOnlyReason(
-        "Read-only: your role does not have permission to update business context (org:manage required).",
-      );
+      setReadOnlyReason("Read-only: your role cannot edit business context.");
       setFeedback({ tone: "error", text: "Permission denied (403). Switched to read-only view." });
     } else {
       setFeedback({ tone: "error", text: res.error });
@@ -200,8 +211,8 @@ export function BusinessContextView({
           <div>
             <h2 className="frame__title">Business context</h2>
             <p className="field__hint" style={{ margin: "4px 0 0" }}>
-              Editable operator context used alongside the Site Blueprint and analytics bundle.
-              Changes save directly to Tavelle — no website redeploy required.
+              Goals, targets, and positioning used alongside your website data. Saves immediately —
+              no redeploy needed.
             </p>
           </div>
           {initialContext?.updatedAt && (
@@ -209,16 +220,16 @@ export function BusinessContextView({
           )}
         </div>
 
-        <div className="ocp-pad" style={{ display: "grid", gap: 12 }}>
+        <div className="ocp-pad" style={{ display: "grid", gap: 14 }}>
           {readOnlyReason && (
-            <div className="ocp-honesty-callout" role="note">
+            <p className="ocp-note" role="note">
               {readOnlyReason}
-            </div>
+            </p>
           )}
 
           <div className="ocp-scope-row">
             <span className="ocp-micro-label" style={{ margin: 0 }}>
-              Scope
+              Applies to
             </span>
             <div className="ocp-mini-toggle" role="tablist" aria-label="Context scope">
               <button
@@ -228,7 +239,7 @@ export function BusinessContextView({
                 className={scopeMode === "default" ? "is-active" : ""}
                 onClick={() => setScopeMode("default")}
               >
-                Business-wide default
+                All sites
               </button>
               <button
                 type="button"
@@ -239,11 +250,11 @@ export function BusinessContextView({
                 onClick={() => environmentId && setScopeMode("env")}
                 title={
                   environmentId
-                    ? "Save override for the currently selected environment"
-                    : "Select a site environment in the filter bar above to override per-site context"
+                    ? "Save override for the currently selected site"
+                    : "Select a site in Filters above to set a site-specific override"
                 }
               >
-                {activeEnv ? `Override: ${activeEnv.name}` : "Selected environment"}
+                {activeEnv ? `Only: ${activeEnv.name}` : "Selected site"}
               </button>
             </div>
           </div>
@@ -255,17 +266,17 @@ export function BusinessContextView({
                 type="text"
                 value={draft.industry}
                 disabled={isReadOnly}
-                placeholder="e.g. Professional services, SaaS, Ecommerce"
+                placeholder="e.g. Device repairs, Web agency, SaaS"
                 onChange={(e) => setDraft((d) => ({ ...d, industry: e.target.value }))}
               />
             </label>
             <label className="ocp-field">
-              <span>Geographic markets (one per line)</span>
+              <span>Service areas (one per line)</span>
               <textarea
                 rows={2}
                 value={draft.geographicMarkets}
                 disabled={isReadOnly}
-                placeholder={"Australia\nNew Zealand"}
+                placeholder={"Brisbane\nQueensland\nAustralia"}
                 onChange={(e) => setDraft((d) => ({ ...d, geographicMarkets: e.target.value }))}
               />
             </label>
@@ -273,81 +284,263 @@ export function BusinessContextView({
 
           <div className="ocp-two-col">
             <label className="ocp-field">
-              <span>Primary conversions (one per line)</span>
+              <span>Primary conversion actions (one per line)</span>
               <textarea
                 rows={3}
                 value={draft.primaryConversions}
                 disabled={isReadOnly}
-                placeholder={"Confirmed enquiry form\nBooked consultation"}
+                placeholder={"Confirmed booking\nEnquiry form submission"}
                 onChange={(e) => setDraft((d) => ({ ...d, primaryConversions: e.target.value }))}
               />
             </label>
             <label className="ocp-field">
-              <span>Secondary conversions (one per line)</span>
+              <span>Secondary actions (one per line)</span>
               <textarea
                 rows={3}
                 value={draft.secondaryConversions}
                 disabled={isReadOnly}
-                placeholder={"Newsletter signup\nBrochure download"}
+                placeholder={"Phone call tap\nCase study read"}
                 onChange={(e) => setDraft((d) => ({ ...d, secondaryConversions: e.target.value }))}
               />
             </label>
           </div>
 
-          <label className="ocp-field">
-            <span>Commercial objectives (one per line: Title | primary/secondary/supporting | target metric)</span>
-            <textarea
-              rows={3}
-              value={draft.objectivesText}
-              disabled={isReadOnly}
-              placeholder={"Increase qualified enquiries | primary | confirmed_enquiries_per_month"}
-              onChange={(e) => setDraft((d) => ({ ...d, objectivesText: e.target.value }))}
-            />
-          </label>
+          <div className="ocp-field">
+            <div className="ocp-head-row" style={{ justifyContent: "space-between" }}>
+              <span>Business goals</span>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  className="ocp-link-btn"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      objectives: [
+                        ...d.objectives,
+                        { title: "", priority: "primary", targetMetric: "" },
+                      ],
+                    }))
+                  }
+                >
+                  + Add goal
+                </button>
+              )}
+            </div>
+            {draft.objectives.length === 0 ? (
+              <p className="field__hint" style={{ margin: "2px 0 0" }}>
+                No business goals added yet.
+              </p>
+            ) : (
+              <div className="ocp-list-editor">
+                {draft.objectives.map((obj, idx) => (
+                  <div key={idx} className="ocp-list-editor__row ocp-list-editor__row--goal">
+                    <input
+                      type="text"
+                      aria-label={`Goal ${idx + 1} title`}
+                      placeholder="Goal title"
+                      value={obj.title}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          objectives: d.objectives.map((r, i) =>
+                            i === idx ? { ...r, title: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <select
+                      aria-label={`Goal ${idx + 1} priority`}
+                      value={obj.priority}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          objectives: d.objectives.map((r, i) =>
+                            i === idx
+                              ? { ...r, priority: e.target.value as ObjectiveRow["priority"] }
+                              : r,
+                          ),
+                        }))
+                      }
+                    >
+                      <option value="">Priority…</option>
+                      <option value="primary">Primary</option>
+                      <option value="secondary">Secondary</option>
+                      <option value="supporting">Supporting</option>
+                    </select>
+                    <input
+                      type="text"
+                      aria-label={`Goal ${idx + 1} target metric`}
+                      placeholder="Target metric"
+                      value={obj.targetMetric}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          objectives: d.objectives.map((r, i) =>
+                            i === idx ? { ...r, targetMetric: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        aria-label={`Remove goal ${idx + 1}`}
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            objectives: d.objectives.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-          <div className="ocp-two-col">
-            <label className="ocp-field">
-              <span>Target audiences (Name | description)</span>
-              <textarea
-                rows={3}
-                value={draft.audiencesText}
-                disabled={isReadOnly}
-                placeholder={"SMB owners | Seeking fast, reliable delivery"}
-                onChange={(e) => setDraft((d) => ({ ...d, audiencesText: e.target.value }))}
-              />
-            </label>
-            <label className="ocp-field">
-              <span>Offerings (Name | kind | summary)</span>
-              <textarea
-                rows={3}
-                value={draft.offeringsText}
-                disabled={isReadOnly}
-                placeholder={"Core package | service | End-to-end delivery"}
-                onChange={(e) => setDraft((d) => ({ ...d, offeringsText: e.target.value }))}
-              />
-            </label>
+          <div className="ocp-field">
+            <div className="ocp-head-row" style={{ justifyContent: "space-between" }}>
+              <span>Target KPIs</span>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  className="ocp-link-btn"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      metrics: [
+                        ...d.metrics,
+                        { name: "", targetValue: "", unit: "%", definition: "" },
+                      ],
+                    }))
+                  }
+                >
+                  + Add KPI
+                </button>
+              )}
+            </div>
+            {draft.metrics.length === 0 ? (
+              <p className="field__hint" style={{ margin: "2px 0 0" }}>
+                No target KPIs added yet.
+              </p>
+            ) : (
+              <div className="ocp-list-editor">
+                {draft.metrics.map((m, idx) => (
+                  <div key={idx} className="ocp-list-editor__row ocp-list-editor__row--kpi">
+                    <input
+                      type="text"
+                      aria-label={`KPI ${idx + 1} name`}
+                      placeholder="KPI name"
+                      value={m.name}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          metrics: d.metrics.map((r, i) =>
+                            i === idx ? { ...r, name: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      type="text"
+                      aria-label={`KPI ${idx + 1} target`}
+                      placeholder="Target"
+                      value={m.targetValue}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          metrics: d.metrics.map((r, i) =>
+                            i === idx ? { ...r, targetValue: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      type="text"
+                      aria-label={`KPI ${idx + 1} unit`}
+                      placeholder="Unit"
+                      value={m.unit}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          metrics: d.metrics.map((r, i) =>
+                            i === idx ? { ...r, unit: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    <input
+                      type="text"
+                      aria-label={`KPI ${idx + 1} definition`}
+                      placeholder="How it’s measured"
+                      value={m.definition}
+                      disabled={isReadOnly}
+                      onChange={(e) =>
+                        setDraft((d) => ({
+                          ...d,
+                          metrics: d.metrics.map((r, i) =>
+                            i === idx ? { ...r, definition: e.target.value } : r,
+                          ),
+                        }))
+                      }
+                    />
+                    {!isReadOnly && (
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        aria-label={`Remove KPI ${idx + 1}`}
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            metrics: d.metrics.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="ocp-two-col">
             <label className="ocp-field">
-              <span>Success metrics (Name | target | unit | definition)</span>
+              <span>Target audiences</span>
               <textarea
                 rows={3}
-                value={draft.metricsText}
+                value={draft.audiencesText}
                 disabled={isReadOnly}
-                placeholder={"Lead conversion rate | 4.5 | pct | Confirmed leads / sessions"}
-                onChange={(e) => setDraft((d) => ({ ...d, metricsText: e.target.value }))}
+                placeholder={"Local homeowners | Looking for fast repairs"}
+                onChange={(e) => setDraft((d) => ({ ...d, audiencesText: e.target.value }))}
               />
+              <span className="field__hint" style={{ margin: 0 }}>
+                One per line (optional description after |)
+              </span>
             </label>
             <label className="ocp-field">
-              <span>Competitor references (Name | https://url | notes)</span>
+              <span>Key services &amp; offers</span>
               <textarea
                 rows={3}
-                value={draft.competitorsText}
+                value={draft.offeringsText}
                 disabled={isReadOnly}
-                placeholder={"Example Competitor | https://example.com | Strong comparison page"}
-                onChange={(e) => setDraft((d) => ({ ...d, competitorsText: e.target.value }))}
+                placeholder={"Console repair | service | HDMI & board-level repairs"}
+                onChange={(e) => setDraft((d) => ({ ...d, offeringsText: e.target.value }))}
               />
+              <span className="field__hint" style={{ margin: 0 }}>
+                One per line (name | type | summary)
+              </span>
             </label>
           </div>
 
@@ -363,7 +556,7 @@ export function BusinessContextView({
               />
             </label>
             <label className="ocp-field">
-              <span>Messaging principles (one per line)</span>
+              <span>Messaging guidelines (one per line)</span>
               <textarea
                 rows={3}
                 value={draft.messagingPrinciples}
@@ -375,12 +568,23 @@ export function BusinessContextView({
           </div>
 
           <label className="ocp-field">
-            <span>Operator notes</span>
+            <span>Competitors (one per line)</span>
+            <textarea
+              rows={2}
+              value={draft.competitorsText}
+              disabled={isReadOnly}
+              placeholder={"Competitor name | https://example.com | Notes"}
+              onChange={(e) => setDraft((d) => ({ ...d, competitorsText: e.target.value }))}
+            />
+          </label>
+
+          <label className="ocp-field">
+            <span>Notes &amp; seasonal context</span>
             <textarea
               rows={3}
               value={draft.notes}
               disabled={isReadOnly}
-              placeholder="Seasonal context, active campaigns, positioning constraints…"
+              placeholder="Active campaigns, seasonal demand, positioning constraints…"
               onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
             />
           </label>

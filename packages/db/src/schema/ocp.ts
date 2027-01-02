@@ -127,6 +127,11 @@ export const ocpSessions = sqliteTable(
     deviceCategory: text("device_category").notNull().default("unknown"),
     browserFamily: text("browser_family"),
     viewportBucket: text("viewport_bucket").notNull().default("md"),
+    countryCode: text("country_code"),
+    regionCode: text("region_code"),
+    regionName: text("region_name"),
+    city: text("city"),
+    postalCode: text("postal_code"),
     maxScrollPct: integer("max_scroll_pct").notNull().default(0),
     lastSectionId: text("last_section_id"),
     intentCount: integer("intent_count").notNull().default(0),
@@ -762,6 +767,51 @@ export const ocpDailyNavigationMetrics = sqliteTable(
       table.deviceCategory,
     ),
     index("ocp_daily_navigation_metrics_biz_day_idx").on(
+      table.orgId,
+      table.businessId,
+      table.day,
+    ),
+  ],
+);
+
+/**
+ * Daily privacy-safe edge geolocation rollups (no IP addresses or GPS coordinates).
+ */
+export const ocpDailyGeoMetrics = sqliteTable(
+  "ocp_daily_geo_metrics",
+  {
+    id: text("id").primaryKey(),
+    orgId: text("org_id")
+      .notNull()
+      .references(() => organisations.id, { onDelete: "cascade" }),
+    businessId: text("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    environmentId: text("environment_id")
+      .notNull()
+      .references(() => ocpEnvironments.id, { onDelete: "cascade" }),
+    day: text("day").notNull(),
+    countryCode: text("country_code").notNull().default("unknown"),
+    regionCode: text("region_code").notNull().default(""),
+    regionName: text("region_name").notNull().default(""),
+    city: text("city").notNull().default(""),
+    postalCode: text("postal_code").notNull().default(""),
+    sessions: integer("sessions").notNull().default(0),
+    pageviews: integer("pageviews").notNull().default(0),
+    intentClicks: integer("intent_clicks").notNull().default(0),
+    conversions: integer("conversions").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("ocp_daily_geo_metrics_env_day_geo_uidx").on(
+      table.environmentId,
+      table.day,
+      table.countryCode,
+      table.regionCode,
+      table.city,
+      table.postalCode,
+    ),
+    index("ocp_daily_geo_metrics_org_biz_day_idx").on(
       table.orgId,
       table.businessId,
       table.day,

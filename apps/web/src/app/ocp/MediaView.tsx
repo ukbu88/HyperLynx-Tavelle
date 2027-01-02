@@ -1,31 +1,35 @@
 import type { OcpMediaData } from "../../lib/api";
-import { DataQualityBadge, MetricDefinitionsDisclosure } from "./DataQualityBadge";
-import { fmtPct } from "./formatters";
+import { MetricDefinitionsDisclosure } from "./DataQualityBadge";
+import { fmtPct, resolvePageTitle, resolveSectionLabel, resolveTargetLabel } from "./formatters";
 
-export function MediaView({ data }: { data: OcpMediaData }) {
+export function MediaView({
+  data,
+  titleMap,
+}: {
+  data: OcpMediaData;
+  titleMap?: ReadonlyMap<string, string>;
+}) {
   return (
     <div className="ocp-stack">
-      <DataQualityBadge quality={data.dataQuality} />
-
       <div className="frame">
         <div className="frame__head">
           <div>
             <h2 className="frame__title">Media engagement</h2>
             <p className="field__hint" style={{ margin: "4px 0 0" }}>
-              Playback starts and milestone progression (25% / 50% / 75% / 100%)
+              Playback starts and watch completion
             </p>
           </div>
-          <span className="pill">{data.items.length} media item{data.items.length === 1 ? "" : "s"}</span>
+          {data.items.length > 0 && (
+            <span className="pill">
+              {data.items.length} item{data.items.length === 1 ? "" : "s"}
+            </span>
+          )}
         </div>
 
         {data.items.length === 0 ? (
-          <div className="frame__state">
-            <p className="frame__state-title">No media events recorded</p>
-            <p className="field__hint" style={{ margin: 0 }}>
-              Once audio or video players emit play/progress events via the OCP SDK, completion
-              curves appear here.
-            </p>
-          </div>
+          <p className="field__hint ocp-pad">
+            No video or audio playback events recorded in this period yet.
+          </p>
         ) : (
           <div className="ocp-card-grid">
             {data.items.map((item) => {
@@ -43,10 +47,10 @@ export function MediaView({ data }: { data: OcpMediaData }) {
                 >
                   <div className="ocp-subcard__head">
                     <div>
-                      <strong className="mono">{item.mediaId}</strong>
-                      <div className="field__hint mono" style={{ margin: 0 }}>
-                        {item.path ?? "—"}
-                        {item.sectionId ? ` #${item.sectionId}` : ""}
+                      <strong>{resolveTargetLabel(item.mediaId)}</strong>
+                      <div className="field__hint" style={{ margin: 0 }}>
+                        {item.path ? resolvePageTitle(item.path, titleMap) : "—"}
+                        {item.sectionId ? ` · ${resolveSectionLabel(item.sectionId)}` : ""}
                       </div>
                     </div>
                     <span className="pill">{fmtPct(item.completionRatePct)} completed</span>
@@ -85,6 +89,13 @@ export function MediaView({ data }: { data: OcpMediaData }) {
         )}
 
         <MetricDefinitionsDisclosure definitions={data.metricDefinitions} />
+      </div>
+
+      <div className="ocp-foot-meta">
+        <span>
+          {data.dataQuality.sampleSize.toLocaleString()} visits · {data.dataQuality.windowDays}d
+          window
+        </span>
       </div>
     </div>
   );

@@ -327,6 +327,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   let started = false;
   let isAutomatedBrowser = false;
   let pageviewTracked = false;
+  let lastTrackedPath: string | null = null;
   let lastLabelControlClick: { control: Element; at: number } | null = null;
   let currentPath = "/";
   let maxScrollPct = 0;
@@ -373,6 +374,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   let clsSeen = false;
   let inpValue: number | null = null;
   let ttfbSent = false;
+  let vitalsStarted = false;
   const vitalsObservers: PerformanceObserver[] = [];
 
   let onVisibility: (() => void) | null = null;
@@ -767,7 +769,8 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   }
 
   function startVitalsObservers() {
-    if (!collectHealth || typeof PerformanceObserver === "undefined") return;
+    if (!collectHealth || vitalsStarted || typeof PerformanceObserver === "undefined") return;
+    vitalsStarted = true;
     const supported =
       (PerformanceObserver as unknown as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes ?? [];
     try {
@@ -819,6 +822,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
   }
 
   function stopVitalsObservers() {
+    vitalsStarted = false;
     while (vitalsObservers.length > 0) {
       try {
         vitalsObservers.pop()?.disconnect();
@@ -911,6 +915,7 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     }
 
     pageviewTracked = true;
+    lastTrackedPath = cleanPath;
     emit({
       eventId: makeId("evt"),
       occurredAt: new Date().toISOString(),
@@ -1452,7 +1457,9 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
       };
       window.addEventListener("error", onError);
       window.addEventListener("unhandledrejection", onRejection);
-      startVitalsObservers();
+      if (enabled()) {
+        startVitalsObservers();
+      }
     }
 
     document.addEventListener("visibilitychange", onVisibility);
@@ -1608,28 +1615,41 @@ export function createOcpClient(config: OcpClientConfig): OcpClient {
     };
   }
 
+  function revokeConsent() {
+    writeStoredConsent(false);
+    disconnectSectionObserver();
+    stopVitalsObservers();
+    transport.clear();
+  }
+
+  function grantConsent() {
+    const wasEnabled = enabled();
+    writeStoredConsent(true);
+    if (!enabled()) return;
+    if (!wasEnabled && started && !isAutomatedBrowser && typeof window !== "undefined") {
+      if (collectHealth) startVitalsObservers();
+      const winPath = sanitizePath(window.location.pathname);
+      if (!pageviewTracked || lastTrackedPath !== winPath) {
+        trackPageview(window.location.pathname);
+        return;
+      }
+    }
+    scheduleSectionScan();
+  }
+
   clientApi = {
     start,
     stop,
     isTrackingEnabled: enabled,
     setConsent: (granted: boolean) => {
-      writeStoredConsent(granted);
       if (!granted) {
-        disconnectSectionObserver();
-        transport.clear();
+        revokeConsent();
       } else {
-        scheduleSectionScan();
+        grantConsent();
       }
     },
-    optOut: () => {
-      writeStoredConsent(false);
-      disconnectSectionObserver();
-      transport.clear();
-    },
-    optIn: () => {
-      writeStoredConsent(true);
-      scheduleSectionScan();
-    },
+    optOut: revokeConsent,
+    optIn: grantConsent,
     flush: () => transport.flush(),
     trackPageview,
     trackIntent,

@@ -4,13 +4,15 @@ import {
   type OcpBlueprintDetail,
   type OcpBlueprintListItem,
 } from "../../lib/api";
-import { fmtDateTime, fmtShortDate, shortHash } from "./formatters";
+import { fmtDateTime, fmtShortDate, resolvePageTitle, shortHash } from "./formatters";
 
 export function BlueprintInspectorView({
   blueprints,
+  titleMap,
   onRefresh,
 }: {
   blueprints: OcpBlueprintListItem[];
+  titleMap?: ReadonlyMap<string, string>;
   onRefresh?: () => void;
 }) {
   const [selectedId, setSelectedId] = useState<string>(blueprints[0]?.id ?? "");
@@ -55,9 +57,8 @@ export function BlueprintInspectorView({
         <div className="frame__state">
           <p className="frame__state-title">No Site Blueprints uploaded yet</p>
           <p className="field__hint" style={{ margin: "4px 0 0", maxWidth: 480 }}>
-            When a connected website emits a signed Site Blueprint during handshake or CI publish,
-            historical releases, structural diffs, routes, funnels, and permitted change targets
-            appear here.
+            When a connected website emits a signed Site Blueprint during handshake or publish,
+            routes, funnels, offers, and release diffs appear here.
           </p>
           {onRefresh && (
             <button type="button" className="btn btn--ghost btn--sm" onClick={onRefresh}>
@@ -94,14 +95,14 @@ export function BlueprintInspectorView({
                     <span className="field__hint">{fmtShortDate(item.createdAt)}</span>
                   </div>
                   <div className="ocp-row-sub">
-                    <span className="mono field__hint">{shortHash(item.contentHash, 10)}</span>
+                    <span>{shortHash(item.contentHash, 10)}</span>
                     {item.gitSha && (
                       <span className="ocp-tag mono">{shortHash(item.gitSha, 7)}</span>
                     )}
                   </div>
                   <div className="field__hint" style={{ margin: "4px 0 0" }}>
-                    {item.pageCount}p · {item.sectionCount}s · {item.interactionCount}i ·{" "}
-                    {item.funnelCount}f
+                    {item.pageCount} pages · {item.sectionCount} sections · {item.funnelCount}{" "}
+                    funnels
                   </div>
                 </button>
               </li>
@@ -139,14 +140,13 @@ export function BlueprintInspectorView({
                     {bp.generator?.framework && (
                       <span className="pill">{bp.generator.framework}</span>
                     )}
-                    <span className="pill">{bp.generator.mode}</span>
                   </div>
                   <p className="field__hint" style={{ margin: "4px 0 0" }}>
                     Extracted {fmtDateTime(bp.generator.extractedAt)} · Schema {detail.schemaVersion}
                   </p>
                 </div>
                 <span className="pill mono" title={detail.contentHash}>
-                  sha256:{shortHash(detail.contentHash, 12)}
+                  sha256:{shortHash(detail.contentHash, 10)}
                 </span>
               </div>
 
@@ -210,108 +210,92 @@ export function BlueprintInspectorView({
               <div className="frame__head">
                 <h2 className="frame__title">Routes &amp; pages ({bp.pages.length})</h2>
               </div>
-              <div style={{ overflowX: "auto" }}>
-                <table className="ocp-table">
-                  <thead>
-                    <tr>
-                      <th>Path / Title</th>
-                      <th>Mode</th>
-                      <th className="num">Words</th>
-                      <th className="num">Sections</th>
-                      <th className="num">Interactions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bp.pages.map((page) => {
-                      const isExpanded = expandedPage === page.id;
-                      const totalInteractions =
-                        page.interactions.length +
-                        page.sections.reduce((s, sec) => s + sec.interactions.length, 0);
-                      return (
-                        <tr
-                          key={page.id}
-                          onClick={() => setExpandedPage(isExpanded ? null : page.id)}
-                          style={{ cursor: "pointer" }}
-                        >
-                          <td>
-                            <div className="mono">
-                              <strong>{page.path}</strong>
-                            </div>
-                            <div className="ocp-row-sub">
-                              {page.title && <span>{page.title}</span>}
-                              {page.kind && <span className="ocp-tag">{page.kind}</span>}
-                              {page.technicalMeta.hasStructuredData && (
-                                <span className="ocp-tag">JSON-LD</span>
-                              )}
-                              {page.technicalMeta.hasOpenGraph && (
-                                <span className="ocp-tag">OG</span>
-                              )}
-                            </div>
-                            {isExpanded && (
-                              <div className="ocp-page-expand" onClick={(e) => e.stopPropagation()}>
-                                {page.technicalMeta.description && (
-                                  <p className="field__hint" style={{ margin: "0 0 6px" }}>
-                                    {page.technicalMeta.description}
-                                  </p>
-                                )}
-                                {page.headings.length > 0 && (
-                                  <div style={{ marginBottom: 6 }}>
-                                    <div className="ocp-micro-label">Headings</div>
-                                    <div className="ocp-tag-wrap">
-                                      {page.headings.map((h, i) => (
-                                        <span key={i} className="ocp-tag">
-                                          {h}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  </div>
-                                )}
-                                {page.sections.length > 0 && (
-                                  <div>
-                                    <div className="ocp-micro-label">Sections</div>
-                                    <ul className="ocp-field-list">
-                                      {page.sections.map((sec) => (
-                                        <li key={sec.id}>
-                                          <span className="mono">
-                                            #{sec.id}
-                                            {sec.heading || sec.label
-                                              ? ` — ${sec.heading || sec.label}`
-                                              : ""}
-                                          </span>
-                                          <span className="field__hint">
-                                            {sec.interactions.length} int
-                                            {sec.wordCount !== undefined
-                                              ? ` · ${sec.wordCount}w`
-                                              : ""}
-                                          </span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
+              <ul className="ocp-bar-list">
+                {bp.pages.map((page) => {
+                  const isExpanded = expandedPage === page.id;
+                  const totalInteractions =
+                    page.interactions.length +
+                    page.sections.reduce((s, sec) => s + sec.interactions.length, 0);
+                  const rawTitle = page.title?.trim();
+                  const title =
+                    rawTitle && !rawTitle.includes("${") && rawTitle.length <= 52
+                      ? rawTitle
+                      : resolvePageTitle(page.path, titleMap);
+
+                  return (
+                    <li key={page.id}>
+                      <button
+                        type="button"
+                        className="ocp-bar-row ocp-bar-row--button"
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedPage(isExpanded ? null : page.id)}
+                      >
+                        <div className="ocp-bar-row__top">
+                          <span className="ocp-bar-row__title">{title}</span>
+                          <span className="ocp-bar-row__val num">
+                            {page.sections.length}s · {totalInteractions}i
+                            <span className="ocp-row-chev" aria-hidden="true">
+                              {isExpanded ? "▾" : "▸"}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="ocp-bar-row__sub">
+                          <span>{page.path}</span>
+                          <span>{page.wordCount} words</span>
+                          {page.technicalMeta.renderingMode && (
+                            <span>{page.technicalMeta.renderingMode}</span>
+                          )}
+                          {page.technicalMeta.hasStructuredData && (
+                            <span className="ocp-tag">JSON-LD</span>
+                          )}
+                          {page.technicalMeta.hasOpenGraph && <span className="ocp-tag">OG</span>}
+                        </div>
+
+                        {isExpanded && (
+                          <div className="ocp-bar-row__expand" style={{ gridTemplateColumns: "1fr" }}>
+                            {page.technicalMeta.description && (
+                              <p className="field__hint" style={{ margin: 0 }}>
+                                {page.technicalMeta.description}
+                              </p>
+                            )}
+                            {page.headings.length > 0 && (
+                              <div>
+                                <div className="ocp-micro-label">Headings</div>
+                                <div className="ocp-tag-wrap">
+                                  {page.headings.map((h, i) => (
+                                    <span key={i} className="ocp-tag">
+                                      {h}
+                                    </span>
+                                  ))}
+                                </div>
                               </div>
                             )}
-                          </td>
-                          <td data-label="Mode">
-                            <span className="pill">
-                              {page.technicalMeta.renderingMode ?? "unknown"}
-                            </span>
-                          </td>
-                          <td className="num" data-label="Words">
-                            {page.wordCount}
-                          </td>
-                          <td className="num" data-label="Sections">
-                            {page.sections.length}
-                          </td>
-                          <td className="num" data-label="Interactions">
-                            {totalInteractions}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            {page.sections.length > 0 && (
+                              <div>
+                                <div className="ocp-micro-label">Sections</div>
+                                <ul className="ocp-field-list">
+                                  {page.sections.map((sec) => (
+                                    <li key={sec.id}>
+                                      <span>
+                                        {sec.heading || sec.label || sec.id}{" "}
+                                        <span className="field__hint mono">#{sec.id}</span>
+                                      </span>
+                                      <span className="field__hint">
+                                        {sec.interactions.length} int
+                                        {sec.wordCount !== undefined ? ` · ${sec.wordCount}w` : ""}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
             {bp.funnels.length > 0 && (
@@ -335,7 +319,7 @@ export function BlueprintInspectorView({
                         {f.steps.map((s) => (
                           <li key={s.id}>
                             <span>{s.label}</span>{" "}
-                            <span className="field__hint mono">
+                            <span className="field__hint" style={{ wordBreak: "break-word" }}>
                               ({s.match.kind}: {s.match.value})
                             </span>
                           </li>
@@ -368,7 +352,7 @@ export function BlueprintInspectorView({
                           </p>
                         )}
                         {o.routePath && (
-                          <div className="mono field__hint" style={{ marginTop: 4 }}>
+                          <div className="field__hint" style={{ marginTop: 4 }}>
                             {o.routePath}
                           </div>
                         )}
@@ -393,13 +377,13 @@ export function BlueprintInspectorView({
                     {bp.permittedChangeTargets.map((t) => (
                       <div key={t.id} className="ocp-subcard">
                         <div className="ocp-subcard__head">
-                          <strong className="mono">{t.id}</strong>
-                          <span className="pill ocp-auth--host">Human approval required</span>
+                          <strong style={{ wordBreak: "break-word" }}>{t.id}</strong>
+                          <span className="pill ocp-pill--good">Approval required</span>
                         </div>
                         <div className="ocp-row-sub" style={{ marginTop: 4 }}>
                           <span className="ocp-tag">{t.kind}</span>
-                          {t.routePath && <span className="mono field__hint">{t.routePath}</span>}
-                          {t.sectionId && <span className="mono field__hint">#{t.sectionId}</span>}
+                          {t.routePath && <span className="field__hint">{t.routePath}</span>}
+                          {t.sectionId && <span className="field__hint">#{t.sectionId}</span>}
                         </div>
                         {t.description && (
                           <p className="field__hint" style={{ margin: "4px 0 0" }}>

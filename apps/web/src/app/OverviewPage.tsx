@@ -952,8 +952,45 @@ export function OverviewPage() {
   }));
   const chartTitle = `${TREND_LABEL[tab]} over the last ${period} months`;
   const waitRows = waitView === "you" ? onYou : onCustomers;
-  const nothingWaitingOrSoon =
-    onYou.length === 0 && (!hasPortal || onCustomers.length === 0) && comingUp.length === 0;
+  const hasWaiting = onYou.length > 0 || (hasPortal && onCustomers.length > 0);
+  const hasComingUp = comingUp.length > 0;
+  const hasRecent = latest.length > 0;
+  const pairSingleRailWithRecent = !showTrends && hasRecent && hasWaiting !== hasComingUp;
+  const nothingWaitingOrSoon = !hasWaiting && !hasComingUp;
+
+  const recentSection = hasRecent ? (
+    <section className="frame dash__recent" aria-labelledby="recent-heading">
+      <div className="frame__head dash__head">
+        <h2 id="recent-heading" className="frame__title">
+          Recent enquiries &amp; customers
+        </h2>
+        <Link className="link-btn link-btn--sm" to="/app/customers">
+          View all
+        </Link>
+      </div>
+      <ul className="rows">
+        {latest.map((c) => {
+          const job = c.openJobTitle ? splitJobTitle(c.openJobTitle) : null;
+          return (
+            <li key={c.id}>
+              <Link className="rows__link rows__link--recent" to={`/app/customers/${c.id}`}>
+                <span className="rows__stack">
+                  <span className="rows__name">{c.name}</span>
+                  <span className="rows__sub">
+                    {job
+                      ? `${job.title}${c.openJobStage ? ` · ${c.openJobStage}` : ""}`
+                      : c.primaryPhone ?? c.primaryEmail ?? formatDate(c.updatedAt)}
+                  </span>
+                </span>
+                <StatusBadge status={c.status} />
+                <Icon name="chevronRight" className="row-link__chev" />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  ) : null;
 
   return (
     <PageGate ready={ready}>
@@ -1086,7 +1123,7 @@ export function OverviewPage() {
           </div>
         ) : (
         <div className="dash__rail">
-        {(onYou.length > 0 || (hasPortal && onCustomers.length > 0)) && (
+        {hasWaiting && (
         <section
           className={onYou.length > 0 ? "frame frame--attention dash__waiting" : "frame dash__waiting"}
           aria-labelledby="waiting-heading"
@@ -1162,7 +1199,7 @@ export function OverviewPage() {
         </section>
         )}
 
-        {comingUp.length > 0 && (
+        {hasComingUp && (
         <section className="frame dash__soon" aria-labelledby="soon-heading">
           <div className="frame__head dash__head">
             <h2 id="soon-heading" className="frame__title">
@@ -1228,42 +1265,11 @@ export function OverviewPage() {
           )}
         </section>
         )}
+        {pairSingleRailWithRecent && recentSection}
         </div>
         )}
 
-        {latest.length > 0 && (
-          <section className="frame dash__recent" aria-labelledby="recent-heading">
-            <div className="frame__head dash__head">
-              <h2 id="recent-heading" className="frame__title">
-                Recent enquiries &amp; customers
-              </h2>
-              <Link className="link-btn link-btn--sm" to="/app/customers">
-                View all
-              </Link>
-            </div>
-            <ul className="rows">
-              {latest.map((c) => {
-                const job = c.openJobTitle ? splitJobTitle(c.openJobTitle) : null;
-                return (
-                  <li key={c.id}>
-                    <Link className="rows__link rows__link--recent" to={`/app/customers/${c.id}`}>
-                      <span className="rows__stack">
-                        <span className="rows__name">{c.name}</span>
-                        <span className="rows__sub">
-                          {job
-                            ? `${job.title}${c.openJobStage ? ` · ${c.openJobStage}` : ""}`
-                            : c.primaryPhone ?? c.primaryEmail ?? formatDate(c.updatedAt)}
-                        </span>
-                      </span>
-                      <StatusBadge status={c.status} />
-                      <Icon name="chevronRight" className="row-link__chev" />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
+        {!pairSingleRailWithRecent && recentSection}
 
         {activeBusiness.modules.includes("crm") && (
           <WebsiteAnalyticsCard

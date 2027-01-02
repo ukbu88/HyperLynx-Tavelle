@@ -15,6 +15,7 @@ import {
 import {
   defaultOcpClock,
   defaultOcpIdGenerator,
+  type OcpEdgeGeo,
   type OcpEnvironmentRecord,
   type OcpHostDeps,
 } from "./adapters.js";
@@ -296,6 +297,31 @@ export interface IngestBatchResult {
   dropReason?: string;
 }
 
+interface NormalizedEdgeGeo {
+  countryCode: string;
+  regionCode: string;
+  regionName: string;
+  city: string;
+  postalCode: string;
+}
+
+function sanitizeEdgeGeo(raw?: OcpEdgeGeo | null): NormalizedEdgeGeo | null {
+  if (!raw) return null;
+  const countryCode = (raw.countryCode ?? "").trim().toUpperCase().slice(0, 8);
+  const regionCode = (raw.regionCode ?? "").trim().toUpperCase().slice(0, 16);
+  const regionName = (raw.regionName ?? "").trim().slice(0, 80);
+  const city = (raw.city ?? "").trim().slice(0, 80);
+  const postalCode = (raw.postalCode ?? "").trim().slice(0, 20);
+  if (!countryCode && !regionCode && !regionName && !city) return null;
+  return {
+    countryCode: countryCode || "UNKNOWN",
+    regionCode,
+    regionName,
+    city,
+    postalCode,
+  };
+}
+
 /**
  * Ingests an OCP event batch idempotently through the host storage adapter.
  * Enforces origin guards, event authority boundaries, PII redaction, and
@@ -306,13 +332,14 @@ export async function ingestOcpEventBatch(
   envRow: OcpEnvironmentRecord,
   batch: OcpEventBatchInput,
   originHost?: string | null,
-  opts?: { authority?: OcpEventAuthority },
+  opts?: { authority?: OcpEventAuthority; edgeGeo?: OcpEdgeGeo | null },
 ): Promise<IngestBatchResult> {
   const clock = deps.clock ?? defaultOcpClock;
   const ids = deps.ids ?? defaultOcpIdGenerator;
   const maxCustomPerDay =
     deps.maxDistinctCustomEventsPerDay ?? DEFAULT_MAX_DISTINCT_CUSTOM_EVENTS_PER_DAY;
   const authority: OcpEventAuthority = opts?.authority ?? "browser_observed";
+  const edgeGeo = sanitizeEdgeGeo(opts?.edgeGeo);
 
   const allEventsAreAiAgents =
     batch.events.length > 0 && batch.events.every((e) => e.type === "ai_agent_hit");
@@ -464,6 +491,11 @@ export async function ingestOcpEventBatch(
         deviceCategory: batch.deviceCategory,
         browserFamily: batch.browserFamily ?? null,
         viewportBucket: batch.viewportBucket,
+        countryCode: edgeGeo?.countryCode ?? null,
+        regionCode: edgeGeo?.regionCode || null,
+        regionName: edgeGeo?.regionName || null,
+        city: edgeGeo?.city || null,
+        postalCode: edgeGeo?.postalCode || null,
         maxScrollPct: 0,
         lastSectionId: null,
         intentCount: 0,
@@ -526,6 +558,11 @@ export async function ingestOcpEventBatch(
         exitPath: path,
         pageCount: nextPageCount,
         pageSequenceJson: JSON.stringify(seq),
+        countryCode: sessionRow.countryCode || edgeGeo?.countryCode || null,
+        regionCode: sessionRow.regionCode || edgeGeo?.regionCode || null,
+        regionName: sessionRow.regionName || edgeGeo?.regionName || null,
+        city: sessionRow.city || edgeGeo?.city || null,
+        postalCode: sessionRow.postalCode || edgeGeo?.postalCode || null,
         maxScrollPct: nextMaxScroll,
         lastSectionId: nextLastSection,
         intentCount: nextIntentCount,
@@ -604,6 +641,43 @@ export async function ingestOcpEventBatch(
       },
       now,
     );
+
+    const geoForRollup: NormalizedEdgeGeo | null =
+      edgeGeo ??
+      (sessionRow.countryCode
+        ? {
+            countryCode: sessionRow.countryCode,
+            regionCode: sessionRow.regionCode ?? "",
+            regionName: sessionRow.regionName ?? "",
+            city: sessionRow.city ?? "",
+            postalCode: sessionRow.postalCode ?? "",
+          }
+        : null);
+    if (geoForRollup && deps.storage.incrementDailyGeoMetric) {
+      const geoSessions = isNewSession ? 1 : 0;
+      const geoPageviews = sanitizedEvent.type === "pageview" ? 1 : 0;
+      const geoIntents = sanitizedEvent.type === "conversion_intent" ? 1 : 0;
+      const geoConversions = isConfirmedConversion ? 1 : 0;
+      if (geoSessions || geoPageviews || geoIntents || geoConversions) {
+        await deps.storage.incrementDailyGeoMetric({
+          id: ids.newId(),
+          orgId: envRow.orgId,
+          businessId: envRow.businessId,
+          environmentId: envRow.id,
+          day,
+          countryCode: geoForRollup.countryCode,
+          regionCode: geoForRollup.regionCode,
+          regionName: geoForRollup.regionName,
+          city: geoForRollup.city,
+          postalCode: geoForRollup.postalCode,
+          sessions: geoSessions,
+          pageviews: geoPageviews,
+          intentClicks: geoIntents,
+          conversions: geoConversions,
+          updatedAt: now,
+        });
+      }
+    }
 
     if (sanitizedEvent.type === "conversion_intent") {
       const category = resolveIntentCategory(

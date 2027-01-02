@@ -513,4 +513,363 @@ describe("@hyperlynx/ocp-host (storage- & framework-independent)", () => {
     expect(fallbackCtx?.commercialObjectives[0]?.title).toBe("Increase booked demos");
     expect(fallbackCtx?.updatedBy).toBe("user_1");
   });
+
+  it("auto-resolves stale instrumentation signals on healthy handshake and Blueprint upload", async () => {
+    const fixedNow = new Date("2027-01-02T03:00:00.000Z");
+    const earlier = new Date("2027-01-01T00:00:00.000Z");
+    const { host, storage } = createMemoryOcpHost({
+      clock: { now: () => fixedNow },
+    });
+    const scope = { orgId: "org_sig", businessId: "biz_sig" };
+
+    const envA = await host.environments.create(scope, {
+      appId: "sig-site-a",
+      name: "Sig Site A",
+      kind: "website",
+      platform: "ocp",
+      environment: "production",
+      origin: "https://siga.example.test",
+      appVersion: "1.0.0",
+      sdkVersion: "0.7.0",
+      capabilities: ["observability.traffic"],
+    });
+    const envB = await host.environments.create(scope, {
+      appId: "sig-site-b",
+      name: "Sig Site B",
+      kind: "website",
+      platform: "ocp",
+      environment: "production",
+      origin: "https://sigb.example.test",
+      appVersion: "1.0.0",
+      sdkVersion: "0.7.0",
+      capabilities: ["observability.traffic"],
+    });
+
+    const hsSecret = (await host.environments.rotateHandshakeSecret(scope, envA.environment.id))!
+      .handshakeSecret;
+
+    const makeSignal = (overrides: {
+      id: string;
+      businessId: string;
+      environmentId: string | null;
+      signalCode: string;
+      status: "new" | "ongoing" | "acknowledged" | "snoozed";
+    }) => ({
+      id: overrides.id,
+      orgId: scope.orgId,
+      scopeKind: "business" as const,
+      scopeTargetId: overrides.businessId,
+      businessId: overrides.businessId,
+      environmentId: overrides.environmentId,
+      clusterId: null,
+      signalCode: overrides.signalCode,
+      fingerprint: `fp_${overrides.id}`,
+      evidenceHash: `ev_${overrides.id}`,
+      category: "instrumentation_gap" as const,
+      direction: "data_quality" as const,
+      severity: "medium" as const,
+      status: overrides.status,
+      priorityScore: 40,
+      commercialRelevance: 40,
+      confidence: 0.9,
+      urgency: 30,
+      estimatedImpact: 40,
+      humanEffortRequired: 35,
+      title: `Signal ${overrides.id}`,
+      summary: "Synthetic instrumentation gap",
+      observationWindowJson: JSON.stringify({
+        from: earlier.toISOString(),
+        to: fixedNow.toISOString(),
+        windowDays: 30,
+        cadence: "statistical_performance",
+      }),
+      evidenceJson: "[]",
+      dataQualityJson: JSON.stringify({ sampleSize: 0, windowDays: 30, status: "not_instrumented" }),
+      groupId: null,
+      isNewIssue: overrides.status === "new",
+      investigationEligible: false,
+      system1SummaryJson: null,
+      dismissalReason: null,
+      suppressionReason: null,
+      snoozedUntil: overrides.status === "snoozed" ? new Date(fixedNow.getTime() + 86_400_000) : null,
+      occurrenceCount: 1,
+      materialChangeCount: 0,
+      firstSeenAt: earlier,
+      lastSeenAt: earlier,
+      resolvedAt: null,
+      updatedAt: earlier,
+    });
+
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_cap_env_a",
+        businessId: scope.businessId,
+        environmentId: envA.environment.id,
+        signalCode: "instrumentation_missing_capabilities",
+        status: "ongoing",
+      }),
+    );
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_cap_legacy",
+        businessId: scope.businessId,
+        environmentId: null,
+        signalCode: "instrumentation_missing_capabilities",
+        status: "acknowledged",
+      }),
+    );
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_cap_env_b",
+        businessId: scope.businessId,
+        environmentId: envB.environment.id,
+        signalCode: "instrumentation_missing_capabilities",
+        status: "new",
+      }),
+    );
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_cap_other_biz",
+        businessId: "biz_other",
+        environmentId: null,
+        signalCode: "instrumentation_missing_capabilities",
+        status: "new",
+      }),
+    );
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_bp_env_a",
+        businessId: scope.businessId,
+        environmentId: envA.environment.id,
+        signalCode: "instrumentation_blueprint_coverage_gap",
+        status: "new",
+      }),
+    );
+    await storage.upsertSignal(
+      makeSignal({
+        id: "sig_bp_legacy",
+        businessId: scope.businessId,
+        environmentId: null,
+        signalCode: "instrumentation_blueprint_coverage_gap",
+        status: "ongoing",
+      }),
+    );
+
+    const signHs = async (payload: Record<string, unknown>) => {
+      const body = JSON.stringify(payload);
+      const ts = fixedNow.toISOString();
+      const sig = await signOcpPayload(ts, body, hsSecret);
+      const headers = new Headers({
+        authorization: `Bearer ${hsSecret}`,
+        "x-tavelle-timestamp": ts,
+        "x-tavelle-signature": sig,
+        "x-tavelle-protocol-version": "2026-03",
+        ...(typeof payload.nonce === "string" ? { "x-tavelle-nonce": payload.nonce } : {}),
+      });
+      return { body, headers };
+    };
+
+    // 1. Partial capabilities handshake -> does NOT resolve missing_capabilities or blueprint gap
+    const partialPayload = {
+      protocolVersion: "2026-03",
+      appId: "sig-site-a",
+      name: "Sig Site A",
+      kind: "website" as const,
+      platform: "ocp" as const,
+      environment: "production" as const,
+      origin: "https://siga.example.test",
+      appVersion: "1.1.0",
+      sdkVersion: "0.7.0",
+      nonce: "nonce_sig_partial_1",
+      capabilities: ["observability.traffic" as const, "observability.events" as const],
+    };
+    const partialReq = await signHs(partialPayload);
+    const partialRes = await host.handshake(partialReq.headers, partialReq.body, partialPayload);
+    expect(partialRes.ok).toBe(true);
+    expect((await storage.getSignalById(scope.orgId, "sig_cap_env_a"))?.status).toBe("ongoing");
+    expect((await storage.getSignalById(scope.orgId, "sig_cap_legacy"))?.status).toBe("acknowledged");
+    expect((await storage.getSignalById(scope.orgId, "sig_bp_env_a"))?.status).toBe("new");
+
+    // 2. Full core capabilities handshake (without Blueprint) -> resolves missing_capabilities only
+    const healthyPayload = {
+      ...partialPayload,
+      appVersion: "1.2.0",
+      nonce: "nonce_sig_healthy_1",
+      capabilities: [
+        "observability.traffic" as const,
+        "observability.engagement" as const,
+        "observability.events" as const,
+      ],
+    };
+    const healthyReq = await signHs(healthyPayload);
+    const healthyRes = await host.handshake(healthyReq.headers, healthyReq.body, healthyPayload);
+    expect(healthyRes.ok).toBe(true);
+
+    const resolvedEnvA = await storage.getSignalById(scope.orgId, "sig_cap_env_a");
+    expect(resolvedEnvA?.status).toBe("resolved");
+    expect(resolvedEnvA?.resolvedAt?.toISOString()).toBe(fixedNow.toISOString());
+    expect(resolvedEnvA?.updatedAt.toISOString()).toBe(fixedNow.toISOString());
+
+    const resolvedLegacy = await storage.getSignalById(scope.orgId, "sig_cap_legacy");
+    expect(resolvedLegacy?.status).toBe("resolved");
+    expect(resolvedLegacy?.resolvedAt?.toISOString()).toBe(fixedNow.toISOString());
+    expect(resolvedLegacy?.updatedAt.toISOString()).toBe(fixedNow.toISOString());
+
+    // Other env, other business, and blueprint gap remain untouched
+    expect((await storage.getSignalById(scope.orgId, "sig_cap_env_b"))?.status).toBe("new");
+    expect((await storage.getSignalById(scope.orgId, "sig_cap_other_biz"))?.status).toBe("new");
+    expect((await storage.getSignalById(scope.orgId, "sig_bp_env_a"))?.status).toBe("new");
+    expect((await storage.getSignalById(scope.orgId, "sig_bp_legacy"))?.status).toBe("ongoing");
+
+    // 3. Handshake with valid Blueprint -> resolves instrumentation_blueprint_coverage_gap
+    const bpBase: Omit<OcpSiteBlueprint, "contentHash"> = {
+      schemaVersion: "1.0",
+      appId: "sig-site-a",
+      appVersion: "1.3.0",
+      environment: "production",
+      generator: {
+        name: "test-extractor",
+        version: "0.7.0",
+        framework: "nextjs",
+        extractedAt: fixedNow.toISOString(),
+        mode: "build_extract",
+      },
+      technical: { framework: "nextjs", router: "app" },
+      pages: [
+        {
+          id: "home",
+          path: "/",
+          title: "Home",
+          kind: "landing",
+          headings: ["Home"],
+          wordCount: 80,
+          contentHash: "a".repeat(64),
+          technicalMeta: {},
+          sections: [{ id: "hero", label: "Hero", order: 0, interactions: [] }],
+          interactions: [],
+        },
+      ],
+      funnels: [],
+      offers: [],
+      designConstraints: {},
+      permittedChangeTargets: [],
+      experiments: [],
+    };
+    const bp: OcpSiteBlueprint = {
+      ...bpBase,
+      contentHash: await computeBlueprintCanonicalHash(bpBase),
+    };
+    const bpPayload = {
+      ...healthyPayload,
+      appVersion: "1.3.0",
+      nonce: "nonce_sig_bp_1",
+      capabilities: [
+        "observability.traffic" as const,
+        "observability.engagement" as const,
+        "observability.events" as const,
+        "context.blueprint" as const,
+      ],
+      blueprint: bp,
+    };
+    const bpReq = await signHs(bpPayload);
+    const bpRes = await host.handshake(bpReq.headers, bpReq.body, bpPayload);
+    expect(bpRes.ok).toBe(true);
+    if (!bpRes.ok) return;
+    expect(bpRes.response.blueprintStatus).toBe("stored");
+
+    const resolvedBp = await storage.getSignalById(scope.orgId, "sig_bp_env_a");
+    expect(resolvedBp?.status).toBe("resolved");
+    expect(resolvedBp?.resolvedAt?.toISOString()).toBe(fixedNow.toISOString());
+    expect(resolvedBp?.updatedAt.toISOString()).toBe(fixedNow.toISOString());
+
+    const resolvedBpLegacy = await storage.getSignalById(scope.orgId, "sig_bp_legacy");
+    expect(resolvedBpLegacy?.status).toBe("resolved");
+    expect(resolvedBpLegacy?.resolvedAt?.toISOString()).toBe(fixedNow.toISOString());
+    expect(resolvedBpLegacy?.updatedAt.toISOString()).toBe(fixedNow.toISOString());
+  });
+
+  it("captures privacy-safe edgeGeo on sessions and daily geo rollups without storing IPs", async () => {
+    const { host, storage } = createMemoryOcpHost();
+    const scope = { orgId: "org_geo", businessId: "biz_geo" };
+    const { environment } = await host.environments.create(scope, {
+      appId: "geo-site",
+      name: "Geo Site",
+      kind: "website",
+      platform: "ocp",
+      environment: "production",
+      origin: "https://geo.example.test",
+      appVersion: "1.0.0",
+      sdkVersion: "0.7.0",
+      capabilities: ["observability.traffic", "observability.events"],
+    });
+    const envRow = await storage.getEnvironmentById(scope, environment.id);
+    expect(envRow).not.toBeNull();
+
+    const now = new Date("2027-01-02T01:00:00.000Z");
+    const res = await host.ingestEvents(
+      envRow!,
+      {
+        schemaVersion: "1.0",
+        sessionId: "sess_geo_1",
+        siteVersion: "1.0.0",
+        deviceCategory: "mobile",
+        viewportBucket: "sm",
+        environment: "production",
+        events: [
+          {
+            eventId: "evt_geo_pv_1",
+            type: "pageview",
+            path: "/",
+            occurredAt: now.toISOString(),
+          },
+          {
+            eventId: "evt_geo_pv_2",
+            type: "pageview",
+            path: "/book",
+            occurredAt: now.toISOString(),
+          },
+          {
+            eventId: "evt_geo_int_1",
+            type: "conversion_intent",
+            path: "/book",
+            intent: "booking_click",
+            occurredAt: now.toISOString(),
+          },
+        ],
+      },
+      "geo.example.test",
+      {
+        authority: "browser_observed",
+        edgeGeo: {
+          countryCode: "au",
+          regionCode: "qld",
+          regionName: "Queensland",
+          city: "Brisbane",
+          postalCode: "4152",
+        },
+      },
+    );
+
+    expect(res.accepted).toBe(3);
+    const sess = await storage.getSession(environment.id, "sess_geo_1");
+    expect(sess?.countryCode).toBe("AU");
+    expect(sess?.regionCode).toBe("QLD");
+    expect(sess?.regionName).toBe("Queensland");
+    expect(sess?.city).toBe("Brisbane");
+    expect(sess?.postalCode).toBe("4152");
+
+    const geoRows = await storage.listDailyGeoMetrics!(scope, { sinceDay: "2027-01-01" });
+    expect(geoRows).toHaveLength(1);
+    expect(geoRows[0]).toMatchObject({
+      countryCode: "AU",
+      regionCode: "QLD",
+      regionName: "Queensland",
+      city: "Brisbane",
+      postalCode: "4152",
+      sessions: 1,
+      pageviews: 2,
+      intentClicks: 1,
+      conversions: 0,
+    });
+  });
 });

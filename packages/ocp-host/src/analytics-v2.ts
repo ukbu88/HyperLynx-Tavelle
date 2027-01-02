@@ -67,6 +67,15 @@ export function pct(numerator: number, denominator: number, clampMax?: number): 
   return Math.max(0, raw);
 }
 
+function clampScrollPct(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function computeAvgScrollPct(maxScrollSum: number, exits: number, pageviews = 0): number | null {
+  const denom = exits > 0 ? exits : pageviews;
+  return denom > 0 ? clampScrollPct(maxScrollSum / denom) : null;
+}
+
 export function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -1121,7 +1130,7 @@ export async function getPageAndSectionReport(
         sessions: p.sessions,
         entries: p.entries,
         exits: p.exits,
-        avgScrollPct: p.exits > 0 ? Math.round(p.maxScrollSum / p.exits) : null,
+        avgScrollPct: computeAvgScrollPct(p.maxScrollSum, p.exits, p.pageviews),
         exitRatePct: pct(p.exits, p.pageviews, 100),
         intentClicks: p.intentClicks,
         confirmedLeads: p.confirmedLeads,
@@ -1316,7 +1325,9 @@ export async function getDeploymentComparisons(
         : null;
     const avgMaxScrollPct =
       depSessions.length > 0
-        ? Math.round(depSessions.reduce((sum, s) => sum + s.maxScrollPct, 0) / depSessions.length)
+        ? clampScrollPct(
+            depSessions.reduce((sum, s) => sum + s.maxScrollPct, 0) / depSessions.length,
+          )
         : null;
 
     const avgLcpMs = lcpCount > 0 ? Math.round(lcpSumMs / lcpCount) : null;
@@ -1605,7 +1616,8 @@ export async function getExperimentComparisons(
             wonDeals: v.wonDeals,
             attributedRevenueCents: canSeeFinance ? v.revenueCents : null,
             avgActiveTimeMs: v.sessions > 0 ? Math.round(v.activeTimeSum / v.sessions) : null,
-            avgMaxScrollPct: v.sessions > 0 ? Math.round(v.maxScrollSum / v.sessions) : null,
+            avgMaxScrollPct:
+              v.sessions > 0 ? clampScrollPct(v.maxScrollSum / v.sessions) : null,
             sampleStatus: variantSampleStatus(v.sessions),
           };
         })

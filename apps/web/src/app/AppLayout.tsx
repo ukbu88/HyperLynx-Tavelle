@@ -665,6 +665,7 @@ export function AppLayout() {
   }
 
   function onBack() {
+    if (!showBack) return;
     if (historyStackRef.current.length > 1) {
       navigate(-1);
     } else {
@@ -702,17 +703,16 @@ export function AppLayout() {
             <Icon name="menu" />
           </button>
 
-          {showBack && (
-            <button
-              type="button"
-              className="appbar__back"
-              aria-label="Go back"
-              onClick={onBack}
-            >
-              <Icon name="chevronLeft" />
-              <span className="appbar__back-label">Back</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="appbar__back"
+            aria-label="Go back"
+            title={showBack ? "Go back" : undefined}
+            disabled={!showBack}
+            onClick={onBack}
+          >
+            <Icon name="chevronLeft" />
+          </button>
 
           <Link className="appbar__mark" to="/app" aria-label="Tavelle, go to the overview">
             <span className="tavelle-mark" aria-hidden="true" />

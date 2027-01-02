@@ -26,6 +26,7 @@ import {
   defaultOcpClock,
   defaultOcpIdGenerator,
   type OcpAuthPolicy,
+  type OcpEdgeGeo,
   type OcpEnvironmentRecord,
   type OcpHostDeps,
   type OcpListSignalsOptions,
@@ -171,7 +172,7 @@ export function createOcpHost(deps: OcpHostDeps) {
       envRow: OcpEnvironmentRecord,
       batch: OcpEventBatchInput,
       originHost?: string | null,
-      opts?: { authority?: OcpEventAuthority },
+      opts?: { authority?: OcpEventAuthority; edgeGeo?: OcpEdgeGeo | null },
     ) => ingestOcpEventBatch(deps, envRow, batch, originHost, opts),
     recordAttribution: (input: RecordLeadAttributionInput) =>
       recordLeadAttribution(deps, input),

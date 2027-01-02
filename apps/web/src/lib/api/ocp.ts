@@ -789,6 +789,51 @@ export function saveOcpBusinessContext(input: {
   });
 }
 
+export type OcpLocationsData = {
+  rangeDays: 7 | 30 | 90;
+  byState: Array<{
+    countryCode: string;
+    regionCode: string;
+    regionName: string;
+    sessions: number;
+    pageviews: number;
+    intentClicks: number;
+    conversions: number;
+    sharePct: number;
+  }>;
+  byArea: Array<{
+    countryCode: string;
+    regionCode: string;
+    regionName: string;
+    city: string;
+    postalCode: string;
+    sessions: number;
+    pageviews: number;
+    intentClicks: number;
+    conversions: number;
+    sharePct: number;
+  }>;
+  confirmedSuburbs: Array<{
+    suburb: string;
+    state: string;
+    postcode: string;
+    count: number;
+  }>;
+  totals: {
+    sessionsWithGeo: number;
+    totalSessions: number;
+    geoCoveragePct: number;
+    uniqueStates: number;
+    uniqueAreas: number;
+    confirmedSuburbCount: number;
+  };
+  accuracyNote: string;
+};
+
+export function getOcpLocations(params: OcpFilterParams = {}) {
+  return api<OcpLocationsData>(`/api/ocp/v1/observability/locations${toQs(params)}`);
+}
+
 export function getOcpIntelligenceBundle(params: { days?: 7 | 30 | 90; environmentId?: string } = {}) {
   const qs = new URLSearchParams();
   if (params.days) qs.set("days", String(params.days));

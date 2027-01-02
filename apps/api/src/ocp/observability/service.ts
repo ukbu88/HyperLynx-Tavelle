@@ -1,8 +1,11 @@
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import {
+  clients,
   contentItems,
+  ocpDailyGeoMetrics,
   ocpDailyPageMetrics,
   ocpLeadAttributions,
+  ocpSessions,
   publications,
   repairRecords,
   type TavelleDb,
@@ -440,5 +443,242 @@ export async function getContentPerformance(
       .sort((a, b) => b.pageviews - a.pageviews || b.attributedLeads - a.attributedLeads)
       .slice(0, 20),
     timeline: [...daySeriesMap.values()],
+  };
+}
+
+const AU_STATE_RE = /\b(QLD|NSW|VIC|WA|SA|TAS|ACT|NT)\b/i;
+const AU_POSTCODE_RE = /\b(0[289]\d{2}|[1-9]\d{3})\b/;
+
+function parseSuburbFromAddress(raw: string | null | undefined): {
+  suburb: string;
+  state: string;
+  postcode: string;
+} | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return null;
+  const stateMatch = AU_STATE_RE.exec(cleaned);
+  const postcodeMatch = AU_POSTCODE_RE.exec(cleaned);
+  const state = stateMatch?.[1]?.toUpperCase() ?? "";
+  const postcode = postcodeMatch?.[1] ?? "";
+
+  // Common formats: "Carina, QLD 4152", "12 Main St, Carina QLD 4152", "Carina QLD", "Carina"
+  let suburbPart = "";
+  const commaParts = cleaned.split(",").map((p) => p.trim()).filter(Boolean);
+  if (stateMatch) {
+    const beforeState = cleaned.slice(0, stateMatch.index).replace(/[,\s]+$/g, "").trim();
+    const segments = beforeState.split(",").map((p) => p.trim()).filter(Boolean);
+    suburbPart = segments[segments.length - 1] ?? "";
+  } else if (commaParts.length >= 2) {
+    suburbPart = commaParts[commaParts.length - 1] ?? "";
+  } else {
+    suburbPart = cleaned;
+  }
+
+  suburbPart = suburbPart
+    .replace(AU_POSTCODE_RE, "")
+    .replace(/\bAustralia\b/gi, "")
+    .replace(/[,\s]+$/g, "")
+    .trim();
+
+  // Filter out pure street numbers or noisy full street lines when no state marker was matched.
+  if (!suburbPart || suburbPart.length < 2 || suburbPart.length > 48) return null;
+  if (/^\d+$/.test(suburbPart)) return null;
+  if (!state && /\d/.test(suburbPart)) return null;
+  if (/\b(?:street|st|road|rd|avenue|ave|drive|dr|lane|ln|court|ct|unit|suite|po box)\b/i.test(suburbPart)) {
+    return null;
+  }
+
+  return {
+    suburb: suburbPart
+      .toLowerCase()
+      .replace(/\b([a-z])/g, (m) => m.toUpperCase()),
+    state,
+    postcode,
+  };
+}
+
+export async function getLocationsReport(
+  db: TavelleDb,
+  scope: OcpScope,
+  filters: ObservabilityFilters,
+) {
+  const sinceDay = startDayIso(filters.days);
+  const sinceDate = startDateMs(filters.days);
+
+  const geoConds = [
+    eq(ocpDailyGeoMetrics.orgId, scope.orgId),
+    eq(ocpDailyGeoMetrics.businessId, scope.businessId),
+    gte(ocpDailyGeoMetrics.day, sinceDay),
+  ];
+  if (filters.environmentId) {
+    geoConds.push(eq(ocpDailyGeoMetrics.environmentId, filters.environmentId));
+  }
+
+  const sessConds = [
+    eq(ocpSessions.orgId, scope.orgId),
+    eq(ocpSessions.businessId, scope.businessId),
+    gte(ocpSessions.startedAt, sinceDate),
+  ];
+  if (filters.environmentId) {
+    sessConds.push(eq(ocpSessions.environmentId, filters.environmentId));
+  }
+
+  const [geoRows, sessionRows, clientRows] = await Promise.all([
+    db.select().from(ocpDailyGeoMetrics).where(and(...geoConds)).all(),
+    db
+      .select({
+        id: ocpSessions.id,
+        countryCode: ocpSessions.countryCode,
+      })
+      .from(ocpSessions)
+      .where(and(...sessConds))
+      .all(),
+    db
+      .select({
+        businessAddress: clients.businessAddress,
+        billingAddress: clients.billingAddress,
+      })
+      .from(clients)
+      .where(
+        and(
+          eq(clients.orgId, scope.orgId),
+          eq(clients.businessId, scope.businessId),
+          isNull(clients.deletedAt),
+        ),
+      )
+      .all(),
+  ]);
+
+  const stateMap = new Map<
+    string,
+    {
+      countryCode: string;
+      regionCode: string;
+      regionName: string;
+      sessions: number;
+      pageviews: number;
+      intentClicks: number;
+      conversions: number;
+    }
+  >();
+  const areaMap = new Map<
+    string,
+    {
+      countryCode: string;
+      regionCode: string;
+      regionName: string;
+      city: string;
+      postalCode: string;
+      sessions: number;
+      pageviews: number;
+      intentClicks: number;
+      conversions: number;
+    }
+  >();
+
+  let geoSessionTotal = 0;
+  for (const row of geoRows) {
+    const cc = row.countryCode || "UNKNOWN";
+    const rc = row.regionCode || "";
+    const rn = row.regionName || rc || cc;
+    const city = row.city || "";
+    const pc = row.postalCode || "";
+    geoSessionTotal += row.sessions;
+
+    const sk = `${cc}|${rc || rn}`;
+    const sEntry = stateMap.get(sk) ?? {
+      countryCode: cc,
+      regionCode: rc,
+      regionName: rn,
+      sessions: 0,
+      pageviews: 0,
+      intentClicks: 0,
+      conversions: 0,
+    };
+    sEntry.sessions += row.sessions;
+    sEntry.pageviews += row.pageviews;
+    sEntry.intentClicks += row.intentClicks;
+    sEntry.conversions += row.conversions;
+    stateMap.set(sk, sEntry);
+
+    if (city || pc) {
+      const ak = `${cc}|${rc}|${city.toLowerCase()}|${pc}`;
+      const aEntry = areaMap.get(ak) ?? {
+        countryCode: cc,
+        regionCode: rc,
+        regionName: rn,
+        city: city || "Unknown area",
+        postalCode: pc,
+        sessions: 0,
+        pageviews: 0,
+        intentClicks: 0,
+        conversions: 0,
+      };
+      aEntry.sessions += row.sessions;
+      aEntry.pageviews += row.pageviews;
+      aEntry.intentClicks += row.intentClicks;
+      aEntry.conversions += row.conversions;
+      areaMap.set(ak, aEntry);
+    }
+  }
+
+  const totalSessions = sessionRows.length;
+  const sessionsWithGeo = Math.max(
+    geoSessionTotal,
+    sessionRows.filter((s) => Boolean(s.countryCode)).length,
+  );
+  const denom = Math.max(1, geoSessionTotal);
+
+  const byState = [...stateMap.values()]
+    .map((s) => ({
+      ...s,
+      sharePct: geoSessionTotal > 0 ? Math.round((s.sessions / denom) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.sessions - a.sessions || b.pageviews - a.pageviews)
+    .slice(0, 25);
+
+  const byArea = [...areaMap.values()]
+    .map((a) => ({
+      ...a,
+      sharePct: geoSessionTotal > 0 ? Math.round((a.sessions / denom) * 1000) / 10 : 0,
+    }))
+    .sort((a, b) => b.sessions - a.sessions || b.pageviews - a.pageviews)
+    .slice(0, 40);
+
+  // Aggregate confirmed customer suburbs (zero PII returned — counts only).
+  const suburbMap = new Map<
+    string,
+    { suburb: string; state: string; postcode: string; count: number }
+  >();
+  for (const c of clientRows) {
+    const parsed = parseSuburbFromAddress(c.businessAddress) ?? parseSuburbFromAddress(c.billingAddress);
+    if (!parsed) continue;
+    const key = `${parsed.suburb.toLowerCase()}|${parsed.state}|${parsed.postcode}`;
+    const entry = suburbMap.get(key) ?? { ...parsed, count: 0 };
+    entry.count += 1;
+    suburbMap.set(key, entry);
+  }
+
+  const confirmedSuburbs = [...suburbMap.values()]
+    .sort((a, b) => b.count - a.count || a.suburb.localeCompare(b.suburb))
+    .slice(0, 30);
+
+  return {
+    rangeDays: filters.days,
+    byState,
+    byArea,
+    confirmedSuburbs,
+    totals: {
+      sessionsWithGeo,
+      totalSessions,
+      geoCoveragePct:
+        totalSessions > 0 ? Math.min(100, Math.round((sessionsWithGeo / totalSessions) * 100)) : 0,
+      uniqueStates: byState.length,
+      uniqueAreas: byArea.length,
+      confirmedSuburbCount: confirmedSuburbs.reduce((sum, s) => sum + s.count, 0),
+    },
+    accuracyNote:
+      "Visitor locations are estimated from Cloudflare edge network routing (no IP addresses stored). State and country are reliable; mobile carriers may route traffic through a capital-city hub rather than an exact suburb. Confirmed customer suburbs come directly from CRM addresses.",
   };
 }

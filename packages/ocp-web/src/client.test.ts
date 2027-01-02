@@ -8,6 +8,7 @@ import {
   sanitizePath,
   setActiveOcpClient,
 } from "./index.js";
+import { resetInMemoryConsentForTests } from "./privacy.js";
 
 describe("@hyperlynx/ocp-web SDK (framework-agnostic)", () => {
   it("sanitizes paths, whitelists UTMs, excludes private paths, and redacts errors", () => {
@@ -741,6 +742,171 @@ describe("@hyperlynx/ocp-web SDK (framework-agnostic)", () => {
       client.stop();
       expect(videoEl.listeners.get("play")).toHaveLength(0);
     } finally {
+      setActiveOcpClient(null);
+      Object.assign(globals, prev);
+      vi.useRealTimers();
+    }
+  });
+
+  it("emits deferred pageview, activates vitals observers, and preserves scroll tracking on optIn() under explicit_opt_in without duplicates", () => {
+    vi.useFakeTimers();
+    resetInMemoryConsentForTests();
+    const sentBodies: Array<{ events: Array<Record<string, unknown>> }> = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sentBodies.push(JSON.parse(String(init?.body)));
+      return new Response("{}", { status: 202 });
+    });
+
+    const observedTypes: string[] = [];
+    let observerDisconnectCount = 0;
+    const observerInstances: MockPerformanceObserver[] = [];
+
+    class MockPerformanceObserver {
+      static supportedEntryTypes = ["largest-contentful-paint", "layout-shift", "event"];
+      cb: (list: { getEntries: () => Array<Record<string, unknown>> }) => void;
+      constructor(cb: (list: { getEntries: () => Array<Record<string, unknown>> }) => void) {
+        this.cb = cb;
+        observerInstances.push(this);
+      }
+      observe(opts: { type: string }) {
+        observedTypes.push(opts.type);
+      }
+      disconnect() {
+        observerDisconnectCount += 1;
+      }
+    }
+
+    const storage = new Map<string, string>();
+    const docListeners = new Map<string, Array<() => void>>();
+    const winListeners = new Map<string, Array<() => void>>();
+    const sectionNodes = [{ getAttribute: (name: string) => (name === "data-ocp-section" ? "hero" : null) }];
+    let ioInstances = 0;
+    class MockIO {
+      constructor() {
+        ioInstances += 1;
+      }
+      observe() {}
+      disconnect() {}
+    }
+
+    const fakeDoc = {
+      visibilityState: "visible",
+      referrer: "https://google.com/search?q=test",
+      hasFocus: () => true,
+      documentElement: { scrollWidth: 1200, scrollHeight: 2000 },
+      querySelectorAll: (sel: string) => (sel === "[data-ocp-section]" ? sectionNodes : []),
+      addEventListener: (ev: string, fn: () => void) => {
+        docListeners.set(ev, [...(docListeners.get(ev) ?? []), fn]);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        docListeners.set(ev, (docListeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+    const fakeWin = {
+      innerWidth: 1200,
+      innerHeight: 800,
+      scrollY: 0,
+      location: { pathname: "/services", search: "?utm_source=search" },
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => void storage.set(k, v),
+      },
+      sessionStorage: {
+        getItem: (k: string) => storage.get(`s:${k}`) ?? null,
+        setItem: (k: string, v: string) => void storage.set(`s:${k}`, v),
+      },
+      addEventListener: (ev: string, fn: () => void) => {
+        winListeners.set(ev, [...(winListeners.get(ev) ?? []), fn]);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        winListeners.set(ev, (winListeners.get(ev) ?? []).filter((f) => f !== fn));
+      },
+    };
+
+    const globals = globalThis as Record<string, unknown>;
+    const prev = {
+      window: globals.window,
+      document: globals.document,
+      IntersectionObserver: globals.IntersectionObserver,
+      PerformanceObserver: globals.PerformanceObserver,
+    };
+    globals.window = fakeWin;
+    globals.document = fakeDoc;
+    globals.IntersectionObserver = MockIO;
+    globals.PerformanceObserver = MockPerformanceObserver;
+
+    try {
+      const client = createOcpClient({
+        endpoint: "https://ocp.example.com/api/ocp/v1/events/ocp_pub_demo",
+        consentMode: "explicit_opt_in",
+        collectEngagement: true,
+        collectHealth: true,
+        maxBatchSize: 20,
+        fetchImpl: fetchMock as typeof fetch,
+      });
+
+      client.start();
+      // Initial mount under explicit_opt_in is blocked
+      client.trackPageview("/services");
+      vi.advanceTimersByTime(10);
+      client.flush();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(observerInstances).toHaveLength(0);
+      expect(ioInstances).toBe(0);
+
+      // Scroll while disabled does nothing
+      fakeWin.scrollY = 400;
+      for (const fn of winListeners.get("scroll") ?? []) fn();
+      client.flush();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Transition disabled -> enabled via optIn()
+      client.optIn();
+      vi.advanceTimersByTime(10);
+      expect(observerInstances).toHaveLength(3);
+      expect(observedTypes).toEqual(["largest-contentful-paint", "layout-shift", "event"]);
+      expect(ioInstances).toBe(1);
+
+      // Repeated optIn() / setConsent(true) does not duplicate observers or pageviews
+      client.optIn();
+      client.setConsent(true);
+      expect(observerInstances).toHaveLength(3);
+
+      // Deliver a buffered LCP entry, trigger scroll milestone, and end session
+      observerInstances[0]?.cb({ getEntries: () => [{ startTime: 1234 }] });
+      fakeWin.scrollY = 600; // 600 / (2000 - 800) = 50%
+      for (const fn of winListeners.get("scroll") ?? []) fn();
+      fakeDoc.visibilityState = "hidden";
+      for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+      client.flush();
+
+      const allEvents = sentBodies.flatMap((b) => b.events);
+      const pageviews = allEvents.filter((e) => e.type === "pageview");
+      expect(pageviews).toHaveLength(1);
+      expect(pageviews[0]).toMatchObject({
+        type: "pageview",
+        path: "/services",
+        referrer: "https://google.com",
+        utm: { source: "search" },
+      });
+      const vitals = allEvents.filter((e) => e.type === "web_vital");
+      expect(vitals.some((v) => v.metric === "LCP" && v.value === 1234)).toBe(true);
+      const scrolls = allEvents.filter((e) => e.type === "scroll_milestone");
+      expect(scrolls.map((s) => s.depthPct)).toEqual([25, 50]);
+
+      // Toggling off stops vitals; toggling back on on the same path restarts vitals without re-emitting pageview
+      client.setConsent(false);
+      expect(observerDisconnectCount).toBe(3);
+      sentBodies.length = 0;
+      client.setConsent(true);
+      vi.advanceTimersByTime(10);
+      expect(observerInstances).toHaveLength(6);
+      client.flush();
+      expect(sentBodies.flatMap((b) => b.events).filter((e) => e.type === "pageview")).toHaveLength(0);
+
+      client.stop();
+    } finally {
+      resetInMemoryConsentForTests();
       setActiveOcpClient(null);
       Object.assign(globals, prev);
       vi.useRealTimers();

@@ -85,6 +85,7 @@ export {
   ocpDailyCtaMetrics,
   ocpDailyMediaMetrics,
   ocpDailyNavigationMetrics,
+  ocpDailyGeoMetrics,
   ocpBusinessContexts,
   ocpBusinessClusters,
   ocpMonitoringConfigs,

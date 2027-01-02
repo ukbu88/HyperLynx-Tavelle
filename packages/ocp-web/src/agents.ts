@@ -60,11 +60,16 @@ const STATIC_EXT_RE =
 
 /**
  * Skips framework bundles/images while explicitly keeping AI discovery endpoints
- * such as `/robots.txt`, `/sitemap.xml`, and `/llms.txt`.
+ * such as `/robots.txt`, `/sitemap.xml`, `/llms.txt`, and `/llms-full.txt`.
  */
 export function isStaticAssetPath(rawPath: string): boolean {
   const clean = sanitizePath(rawPath).toLowerCase();
-  if (clean === "/robots.txt" || clean === "/sitemap.xml" || clean === "/llms.txt") {
+  if (
+    clean === "/robots.txt" ||
+    clean === "/sitemap.xml" ||
+    clean === "/llms.txt" ||
+    clean === "/llms-full.txt"
+  ) {
     return false;
   }
   if (STATIC_PREFIXES.some((prefix) => clean.startsWith(prefix))) {

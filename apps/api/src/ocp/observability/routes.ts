@@ -17,6 +17,7 @@ import {
   getHeatmapReport,
   getIntelligenceContextBundle,
   getInteractionsReport,
+  getLocationsReport,
   getMediaReport,
   getObservabilityOverview,
   getPageAndSectionReport,
@@ -103,6 +104,13 @@ ocpObservabilityRoutes.get("/ocp/v1/observability/ai-agents", async (c) => {
   const g = guardBusiness(c, CRM_GUARD);
   if ("status" in g) return c.json(g.body, g.status);
   const data = await getAiAgentsReport(getDb(c.env), g.tenant, parseFilters(c.req.query()));
+  return c.json(data);
+});
+
+ocpObservabilityRoutes.get("/ocp/v1/observability/locations", async (c) => {
+  const g = guardBusiness(c, CRM_GUARD);
+  if ("status" in g) return c.json(g.body, g.status);
+  const data = await getLocationsReport(getDb(c.env), g.tenant, parseFilters(c.req.query()));
   return c.json(data);
 });
 

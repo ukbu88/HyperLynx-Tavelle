@@ -176,6 +176,50 @@ export interface OcpRawEventRecord {
   receivedAt: Date;
 }
 
+export interface OcpEdgeGeo {
+  countryCode?: string | null;
+  regionCode?: string | null;
+  regionName?: string | null;
+  city?: string | null;
+  postalCode?: string | null;
+}
+
+export interface OcpDailyGeoMetricRecord {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  countryCode: string;
+  regionCode: string;
+  regionName: string;
+  city: string;
+  postalCode: string;
+  sessions: number;
+  pageviews: number;
+  intentClicks: number;
+  conversions: number;
+  updatedAt: Date;
+}
+
+export interface OcpDailyGeoMetricDelta {
+  id: string;
+  orgId: string;
+  businessId: string;
+  environmentId: string;
+  day: string;
+  countryCode: string;
+  regionCode: string;
+  regionName: string;
+  city: string;
+  postalCode: string;
+  sessions: number;
+  pageviews: number;
+  intentClicks: number;
+  conversions: number;
+  updatedAt: Date;
+}
+
 export interface OcpSessionRecord {
   id: string;
   orgId: string;
@@ -194,6 +238,11 @@ export interface OcpSessionRecord {
   deviceCategory: string;
   browserFamily: string | null;
   viewportBucket: string;
+  countryCode?: string | null;
+  regionCode?: string | null;
+  regionName?: string | null;
+  city?: string | null;
+  postalCode?: string | null;
   maxScrollPct: number;
   lastSectionId: string | null;
   intentCount: number;
@@ -623,6 +672,13 @@ export interface OcpStorageAdapter {
     now: Date,
   ): Promise<void>;
   listDailyNavigationMetrics(scope: OcpTenantScope, sinceDay: string): Promise<OcpDailyNavigationMetricRecord[]>;
+
+  // Privacy-safe edge geolocation rollups (optional for backwards compatibility)
+  incrementDailyGeoMetric?(delta: OcpDailyGeoMetricDelta): Promise<void>;
+  listDailyGeoMetrics?(
+    scope: OcpTenantScope,
+    opts: { sinceDay: string; environmentId?: string },
+  ): Promise<OcpDailyGeoMetricRecord[]>;
 
   // Business context
   getBusinessContext(scope: OcpTenantScope, environmentId: string): Promise<OcpBusinessContextRecord | null>;

@@ -998,4 +998,149 @@ describe("Deployments, experiments, commercial funnel, and intelligence bundle",
     );
     expect(JSON.stringify(bundleHidden)).not.toContain("must_not_appear_in_bundle");
   });
+
+  it("clamps avgMaxScrollPct/avgScrollPct to 0..100 and falls back to pageviews when exits is 0", async () => {
+    const { host, storage } = makeHost();
+    const env = makeEnv("env_scroll", ["observability.traffic", "observability.engagement"]);
+    await storage.insertEnvironment(env);
+
+    // Case 1: maxScrollSum / exits > 100 -> clamped to 100
+    await storage.incrementDailyPageMetric(
+      {
+        id: "m_scroll_over",
+        ...SCOPE,
+        environmentId: env.id,
+        day: dayOffset(1),
+        path: "/over",
+        deviceCategory: "desktop",
+        sourceChannel: "organic",
+      },
+      {
+        pageviews: 4,
+        sessions: 2,
+        entries: 2,
+        exits: 1,
+        scroll25: 1,
+        scroll50: 1,
+        scroll75: 1,
+        scroll100: 1,
+        maxScrollSum: 250,
+        callClicks: 0,
+        whatsappClicks: 0,
+        bookingClicks: 0,
+        formStarts: 0,
+        enquiries: 0,
+        bookings: 0,
+        lcpSumMs: 0,
+        lcpCount: 0,
+        inpSumMs: 0,
+        inpCount: 0,
+        clsSumMilli: 0,
+        clsCount: 0,
+        jsErrors: 0,
+        failedRequests: 0,
+      },
+      FIXED_NOW,
+    );
+
+    // Case 2: exits === 0 and pageviews > 0 -> falls back to pageviews denominator
+    await storage.incrementDailyPageMetric(
+      {
+        id: "m_scroll_fallback",
+        ...SCOPE,
+        environmentId: env.id,
+        day: dayOffset(1),
+        path: "/fallback",
+        deviceCategory: "desktop",
+        sourceChannel: "organic",
+      },
+      {
+        pageviews: 4,
+        sessions: 2,
+        entries: 2,
+        exits: 0,
+        scroll25: 2,
+        scroll50: 1,
+        scroll75: 0,
+        scroll100: 0,
+        maxScrollSum: 260,
+        callClicks: 0,
+        whatsappClicks: 0,
+        bookingClicks: 0,
+        formStarts: 0,
+        enquiries: 0,
+        bookings: 0,
+        lcpSumMs: 0,
+        lcpCount: 0,
+        inpSumMs: 0,
+        inpCount: 0,
+        clsSumMilli: 0,
+        clsCount: 0,
+        jsErrors: 0,
+        failedRequests: 0,
+      },
+      FIXED_NOW,
+    );
+
+    // Case 3: both exits === 0 and pageviews === 0 -> null
+    await storage.incrementDailyPageMetric(
+      {
+        id: "m_scroll_zero",
+        ...SCOPE,
+        environmentId: env.id,
+        day: dayOffset(1),
+        path: "/empty",
+        deviceCategory: "desktop",
+        sourceChannel: "organic",
+      },
+      {
+        pageviews: 0,
+        sessions: 0,
+        entries: 0,
+        exits: 0,
+        scroll25: 0,
+        scroll50: 0,
+        scroll75: 0,
+        scroll100: 0,
+        maxScrollSum: 100,
+        callClicks: 0,
+        whatsappClicks: 0,
+        bookingClicks: 0,
+        formStarts: 0,
+        enquiries: 0,
+        bookings: 0,
+        lcpSumMs: 0,
+        lcpCount: 0,
+        inpSumMs: 0,
+        inpCount: 0,
+        clsSumMilli: 0,
+        clsCount: 0,
+        jsErrors: 0,
+        failedRequests: 0,
+      },
+      FIXED_NOW,
+    );
+
+    // Heatmaps report
+    const hmOver = await host.analytics.heatmaps(SCOPE, { days: 30, path: "/over" });
+    expect(hmOver.scrollFunnel.avgMaxScrollPct).toBe(100);
+
+    const hmFallback = await host.analytics.heatmaps(SCOPE, { days: 30, path: "/fallback" });
+    expect(hmFallback.scrollFunnel.avgMaxScrollPct).toBe(65);
+
+    const hmZero = await host.analytics.heatmaps(SCOPE, { days: 30, path: "/empty" });
+    expect(hmZero.scrollFunnel.avgMaxScrollPct).toBeNull();
+
+    // Overview report topPages
+    const overview = await host.analytics.overview(SCOPE, { days: 30 });
+    expect(overview.topPages.find((p) => p.path === "/over")?.avgScrollPct).toBe(100);
+    expect(overview.topPages.find((p) => p.path === "/fallback")?.avgScrollPct).toBe(65);
+    expect(overview.topPages.find((p) => p.path === "/empty")?.avgScrollPct).toBeNull();
+
+    // Pages & sections report (analytics-v2)
+    const pagesReport = await host.analytics.pagesAndSections(SCOPE, { days: 30 });
+    expect(pagesReport.pages.find((p) => p.path === "/over")?.avgScrollPct).toBe(100);
+    expect(pagesReport.pages.find((p) => p.path === "/fallback")?.avgScrollPct).toBe(65);
+    expect(pagesReport.pages.find((p) => p.path === "/empty")?.avgScrollPct).toBeNull();
+  });
 });

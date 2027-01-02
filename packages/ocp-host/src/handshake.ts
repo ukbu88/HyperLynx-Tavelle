@@ -19,6 +19,7 @@ import {
   type OcpPrivacyConfig,
   type OcpProtocolErrorCode,
   type OcpRegistrySnapshot,
+  type OcpSignalLifecycleStatus,
 } from "@hyperlynx/ocp-contracts";
 import {
   defaultOcpClock,
@@ -100,6 +101,73 @@ export const DEFAULT_OCP_ARCHITECTURAL_RULES = [
 const HANDSHAKE_MAX_SKEW_MS = 5 * 60 * 1000;
 const HANDSHAKE_REPLAY_TTL_MS = 10 * 60 * 1000;
 const NONCE_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+
+const ACTIVE_INSTRUMENTATION_SIGNAL_STATUSES: readonly OcpSignalLifecycleStatus[] = [
+  "new",
+  "ongoing",
+  "acknowledged",
+  "investigating",
+  "reopened",
+];
+const ACTIVE_INSTRUMENTATION_SIGNAL_STATUS_SET = new Set<OcpSignalLifecycleStatus>(
+  ACTIVE_INSTRUMENTATION_SIGNAL_STATUSES,
+);
+const CORE_OBSERVABILITY_CAPABILITIES = [
+  "observability.traffic",
+  "observability.engagement",
+  "observability.events",
+] as const;
+
+async function autoResolveStaleInstrumentationSignals(
+  deps: OcpHostDeps,
+  opts: {
+    orgId: string;
+    businessId: string;
+    environmentId: string;
+    resolveMissingCapabilities: boolean;
+    resolveBlueprintGap: boolean;
+    now: Date;
+  },
+): Promise<void> {
+  if (!opts.resolveMissingCapabilities && !opts.resolveBlueprintGap) return;
+  if (
+    typeof deps.storage.listSignals !== "function" ||
+    typeof deps.storage.upsertSignal !== "function"
+  ) {
+    return;
+  }
+
+  const codesToResolve = new Set<string>();
+  if (opts.resolveMissingCapabilities) {
+    codesToResolve.add("instrumentation_missing_capabilities");
+  }
+  if (opts.resolveBlueprintGap) {
+    codesToResolve.add("instrumentation_blueprint_coverage_gap");
+  }
+
+  const activeSignals = await deps.storage.listSignals(opts.orgId, {
+    businessId: opts.businessId,
+    statuses: ACTIVE_INSTRUMENTATION_SIGNAL_STATUSES,
+    limit: 500,
+  });
+
+  for (const signal of activeSignals) {
+    if (!ACTIVE_INSTRUMENTATION_SIGNAL_STATUS_SET.has(signal.status)) continue;
+    if (!codesToResolve.has(signal.signalCode)) continue;
+    if (signal.businessId !== opts.businessId) continue;
+    if (signal.environmentId !== opts.environmentId && signal.environmentId !== null) {
+      continue;
+    }
+    await deps.storage.upsertSignal({
+      ...signal,
+      status: "resolved",
+      snoozedUntil: null,
+      isNewIssue: false,
+      resolvedAt: opts.now,
+      updatedAt: opts.now,
+    });
+  }
+}
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -693,6 +761,23 @@ export async function processOcpHandshake(
       blueprintHash = normalizedHash;
     }
   }
+
+  // 7b. Auto-resolve stale instrumentation signals once capabilities/Blueprint are verified.
+  const declaredCaps = new Set<string>(payload.capabilities);
+  const hasCoreObservabilityCapabilities = CORE_OBSERVABILITY_CAPABILITIES.every((cap) =>
+    declaredCaps.has(cap),
+  );
+  const blueprintStored =
+    Boolean(payload.blueprint) &&
+    (blueprintStatus === "stored" || blueprintStatus === "unchanged");
+  await autoResolveStaleInstrumentationSignals(deps, {
+    orgId: matchedScope.orgId,
+    businessId: matchedScope.businessId,
+    environmentId: envId,
+    resolveMissingCapabilities: hasCoreObservabilityCapabilities,
+    resolveBlueprintGap: blueprintStored,
+    now,
+  });
 
   // 8. Deployment idempotency (volatile nonce & full blueprint excluded from manifestHash).
   const { nonce: _volatileNonce, blueprint: _fullBlueprint, ...stablePayload } = payload;

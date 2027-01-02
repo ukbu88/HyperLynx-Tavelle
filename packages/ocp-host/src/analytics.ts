@@ -80,6 +80,15 @@ function extractSlugFromPath(path: string, prefixes: readonly string[]): string 
   return null;
 }
 
+function clampScrollPct(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function computeAvgScrollPct(maxScrollSum: number, exits: number, pageviews = 0): number | null {
+  const denom = exits > 0 ? exits : pageviews;
+  return denom > 0 ? clampScrollPct(maxScrollSum / denom) : null;
+}
+
 function rateVital(
   metric: "LCP" | "INP" | "CLS",
   value: number | null,
@@ -285,7 +294,7 @@ export async function getObservabilityOverview(
         device: d.device,
         sessions: d.sessions,
         pageviews: d.pageviews,
-        avgMaxScrollPct: d.sessions > 0 ? Math.round(d.maxScrollSum / d.sessions) : 0,
+        avgMaxScrollPct: d.sessions > 0 ? clampScrollPct(d.maxScrollSum / d.sessions) : 0,
       }))
       .sort((a, b) => b.pageviews - a.pageviews),
     topPages: [...pageMap.values()]
@@ -294,7 +303,7 @@ export async function getObservabilityOverview(
         pageviews: p.pageviews,
         entries: p.entries,
         exits: p.exits,
-        avgScrollPct: p.scrollSamples > 0 ? Math.round(p.maxScrollSum / p.scrollSamples) : null,
+        avgScrollPct: computeAvgScrollPct(p.maxScrollSum, p.scrollSamples, p.pageviews),
         intentClicks: p.intentClicks,
         confirmedLeads: p.confirmedLeads,
       }))
@@ -435,6 +444,7 @@ export async function getHeatmapReport(
   let depth100 = 0;
   let maxScrollSum = 0;
   let exits = 0;
+  let pageviews = 0;
   for (const p of pageRows) {
     if (p.path !== selectedPath) continue;
     if (!filterDailyMetricRow(p, { ...filters, path: undefined })) continue;
@@ -444,6 +454,7 @@ export async function getHeatmapReport(
     depth100 += p.scroll100;
     maxScrollSum += p.maxScrollSum;
     exits += p.exits;
+    pageviews += p.pageviews;
   }
 
   const sectionMap = new Map<string, { sectionId: string; impressions: number; activeViewMsSum: number; exitsAfter: number; ctaClicks: number }>();
@@ -476,7 +487,7 @@ export async function getHeatmapReport(
       depth50,
       depth75,
       depth100,
-      avgMaxScrollPct: exits > 0 ? Math.round(maxScrollSum / exits) : null,
+      avgMaxScrollPct: computeAvgScrollPct(maxScrollSum, exits, pageviews),
     },
     sections: [...sectionMap.values()]
       .map((s) => ({

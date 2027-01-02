@@ -108,6 +108,7 @@ describe("@hyperlynx/ocp-web AI agent detection & reporting", () => {
     expect(isStaticAssetPath("/_next/static/chunks/app.js")).toBe(true);
     expect(isStaticAssetPath("/images/hero.webp")).toBe(true);
     expect(isStaticAssetPath("/llms.txt")).toBe(false);
+    expect(isStaticAssetPath("/llms-full.txt")).toBe(false);
     expect(isStaticAssetPath("/robots.txt")).toBe(false);
     expect(isStaticAssetPath("/sitemap.xml")).toBe(false);
     expect(isStaticAssetPath("/work/ps5-hdmi")).toBe(false);

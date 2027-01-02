@@ -1,6 +1,6 @@
 import { formatAud } from "@tavelle/contracts";
 import type { OcpCommercialFunnelData, OcpExperimentsData } from "../../lib/api";
-import { DataQualityBadge, MetricDefinitionsDisclosure } from "./DataQualityBadge";
+import { MetricDefinitionsDisclosure } from "./DataQualityBadge";
 import {
   CHANNEL_LABELS,
   fmtAttributionPath,
@@ -8,6 +8,7 @@ import {
   fmtPct,
   fmtShortDate,
   isUnattributedPath,
+  resolvePageTitle,
 } from "./formatters";
 
 const SAMPLE_STATUS_LABELS: Record<string, string> = {
@@ -19,27 +20,29 @@ const SAMPLE_STATUS_LABELS: Record<string, string> = {
 export function CommercialAttributionView({
   commercial,
   experiments,
+  titleMap,
 }: {
   commercial: OcpCommercialFunnelData;
   experiments: OcpExperimentsData | null;
+  titleMap?: ReadonlyMap<string, string>;
 }) {
   const maxStage = Math.max(1, ...commercial.stages.map((s) => s.count));
+  const maxChannel = Math.max(1, ...commercial.byChannel.map((c) => c.enquiries));
+  const maxEntry = Math.max(1, ...commercial.byEntryPath.map((ep) => ep.enquiries));
+  const maxCampaign = Math.max(1, ...commercial.byCampaign.map((c) => c.enquiries));
+  const hasExperiments = Boolean(experiments && experiments.experiments.length > 0);
 
   return (
     <div className="ocp-stack">
-      <DataQualityBadge quality={commercial.dataQuality} />
-
       <div className="frame">
         <div className="frame__head">
           <div>
-            <h2 className="frame__title">Commercial outcomes (host-confirmed)</h2>
+            <h2 className="frame__title">Leads &amp; revenue</h2>
             <p className="field__hint" style={{ margin: "4px 0 0" }}>
-              Enquiries → qualified → opportunities → confirmed bookings → won customers
+              From enquiry through to won customer
             </p>
           </div>
-          <span className="pill">
-            {commercial.revenueVisible ? "Finance visible" : "Revenue restricted"}
-          </span>
+          <span className="pill ocp-pill--good">Confirmed by CRM</span>
         </div>
 
         <dl className="analytics-grid">
@@ -47,11 +50,11 @@ export function CommercialAttributionView({
             <dt className="analytics-stat__label">Enquiries</dt>
             <dd className="analytics-stat__val num">{commercial.enquiries.toLocaleString()}</dd>
             <dd className="analytics-stat__sub">
-              {commercial.qualified} qualified · {commercial.opportunities} opportunities
+              {commercial.qualified} qualified · {commercial.opportunities} open
             </dd>
           </div>
           <div className="analytics-stat">
-            <dt className="analytics-stat__label">Bookings &amp; wins</dt>
+            <dt className="analytics-stat__label">Won customers</dt>
             <dd className="analytics-stat__val num">{commercial.wonCustomers.toLocaleString()}</dd>
             <dd className="analytics-stat__sub">
               {commercial.confirmedBookings} confirmed booking
@@ -63,7 +66,7 @@ export function CommercialAttributionView({
             <dd className="analytics-stat__val num">
               {fmtMins(commercial.medianResponseMinutes)}
             </dd>
-            <dd className="analytics-stat__sub">Submit to first reply/note</dd>
+            <dd className="analytics-stat__sub">Submit to first reply</dd>
           </div>
           <div className="analytics-stat">
             <dt className="analytics-stat__label">Won revenue</dt>
@@ -79,12 +82,11 @@ export function CommercialAttributionView({
         </dl>
 
         {commercial.unknownAttributionCount > 0 && (
-          <div className="ocp-honesty-callout" role="note">
-            <strong>Unknown attribution honesty notice:</strong>{" "}
-            {commercial.unknownAttributionCount} of {commercial.enquiries} host-confirmed enquir
-            {commercial.enquiries === 1 ? "y" : "ies"} had a missing channel or unlinked browser
-            session and are never silently merged into Direct.
-          </div>
+          <p className="ocp-note ocp-pad" role="note">
+            {commercial.unknownAttributionCount} of {commercial.enquiries} submission
+            {commercial.enquiries === 1 ? "" : "s"} couldn’t be linked to a browser visit (direct
+            contact, phone, or privacy-blocked).
+          </p>
         )}
 
         <div className="ocp-funnel">
@@ -100,7 +102,7 @@ export function CommercialAttributionView({
                     {stage.conversionFromStartPct !== null && (
                       <span className="field__hint">
                         {" "}
-                        ({fmtPct(stage.conversionFromStartPct)} of enquiries)
+                        ({fmtPct(stage.conversionFromStartPct)})
                       </span>
                     )}
                     {stage.conversionFromPrevPct !== null && stage.stage !== "enquiries" && (
@@ -111,7 +113,10 @@ export function CommercialAttributionView({
                   </span>
                 </div>
                 <div className="ocp-funnel__track">
-                  <div className="ocp-funnel__fill ocp-funnel__fill--host" style={{ width: `${width}%` }} />
+                  <div
+                    className="ocp-funnel__fill ocp-funnel__fill--host"
+                    style={{ width: `${width}%` }}
+                  />
                 </div>
               </div>
             );
@@ -124,30 +129,23 @@ export function CommercialAttributionView({
       {commercial.pipelineStages.length > 0 && (
         <div className="frame">
           <div className="frame__head">
-            <h2 className="frame__title">Opportunities by pipeline &amp; stage</h2>
+            <h2 className="frame__title">Opportunities by stage</h2>
           </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Pipeline</th>
-                  <th>Stage</th>
-                  <th className="num">Opportunities</th>
-                </tr>
-              </thead>
-              <tbody>
-                {commercial.pipelineStages.map((ps, idx) => (
-                  <tr key={`${ps.pipelineName}-${ps.stageName}-${idx}`}>
-                    <td>{ps.pipelineName}</td>
-                    <td data-label="Stage">{ps.stageName}</td>
-                    <td className="num" data-label="Opportunities">
-                      {ps.count}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ul className="ocp-bar-list">
+            {commercial.pipelineStages.map((ps, idx) => (
+              <li key={`${ps.pipelineName}-${ps.stageName}-${idx}`} className="ocp-bar-row">
+                <div className="ocp-bar-row__top">
+                  <span className="ocp-bar-row__title">{ps.stageName}</span>
+                  <span className="ocp-bar-row__val num">
+                    {ps.count} {ps.count === 1 ? "deal" : "deals"}
+                  </span>
+                </div>
+                <div className="ocp-bar-row__sub">
+                  <span>{ps.pipelineName}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -156,87 +154,82 @@ export function CommercialAttributionView({
           <div className="frame__head">
             <h2 className="frame__title">By channel</h2>
           </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Channel</th>
-                  <th className="num">Enquiries</th>
-                  <th className="num">Won</th>
-                  {commercial.revenueVisible && <th className="num">Revenue</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {commercial.byChannel.length === 0 ? (
-                  <tr>
-                    <td colSpan={commercial.revenueVisible ? 4 : 3} className="field__hint">
-                      No attributed channels in this range.
-                    </td>
-                  </tr>
-                ) : (
-                  commercial.byChannel.map((c) => (
-                    <tr key={c.channel}>
-                      <td>{CHANNEL_LABELS[c.channel] ?? c.channel}</td>
-                      <td className="num" data-label="Enquiries">
-                        {c.enquiries}
-                      </td>
-                      <td className="num" data-label="Won">
-                        {c.wonCustomers}
-                      </td>
-                      {commercial.revenueVisible && (
-                        <td className="num" data-label="Revenue">
-                          {c.revenueCents !== null ? formatAud(c.revenueCents) : "—"}
-                        </td>
+          {commercial.byChannel.length === 0 ? (
+            <p className="field__hint ocp-pad">No attributed leads in this period yet.</p>
+          ) : (
+            <ul className="ocp-bar-list">
+              {commercial.byChannel.map((c) => {
+                const fill = Math.max(5, Math.round((c.enquiries / maxChannel) * 100));
+                return (
+                  <li key={c.channel} className="ocp-bar-row">
+                    <div className="ocp-bar-row__track" aria-hidden="true">
+                      <div
+                        className="ocp-bar-row__fill ocp-bar-row__fill--accent"
+                        style={{ width: `${fill}%` }}
+                      />
+                    </div>
+                    <div className="ocp-bar-row__top">
+                      <span className="ocp-bar-row__title">
+                        {CHANNEL_LABELS[c.channel] ?? c.channel}
+                      </span>
+                      <span className="ocp-bar-row__val num">
+                        {c.enquiries} {c.enquiries === 1 ? "lead" : "leads"}
+                      </span>
+                    </div>
+                    <div className="ocp-bar-row__sub">
+                      <span>{c.wonCustomers} won</span>
+                      {commercial.revenueVisible && c.revenueCents !== null && (
+                        <span>{formatAud(c.revenueCents)}</span>
                       )}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
 
         <div className="frame">
           <div className="frame__head">
-            <h2 className="frame__title">By entry path</h2>
+            <h2 className="frame__title">By entry page</h2>
           </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Entry path</th>
-                  <th className="num">Enquiries</th>
-                  <th className="num">Won</th>
-                </tr>
-              </thead>
-              <tbody>
-                {commercial.byEntryPath.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="field__hint">
-                      No entry paths attributed yet.
-                    </td>
-                  </tr>
-                ) : (
-                  commercial.byEntryPath.map((ep) => (
-                    <tr key={ep.path}>
-                      <td
-                        className={isUnattributedPath(ep.path) ? "ocp-path-unattributed" : "mono"}
-                        title={isUnattributedPath(ep.path) ? "Origin page was not captured for this conversion" : undefined}
+          {commercial.byEntryPath.length === 0 ? (
+            <p className="field__hint ocp-pad">No entry pages attributed yet.</p>
+          ) : (
+            <ul className="ocp-bar-list">
+              {commercial.byEntryPath.map((ep) => {
+                const fill = Math.max(5, Math.round((ep.enquiries / maxEntry) * 100));
+                return (
+                  <li key={ep.path} className="ocp-bar-row">
+                    <div className="ocp-bar-row__track" aria-hidden="true">
+                      <div
+                        className="ocp-bar-row__fill ocp-bar-row__fill--accent"
+                        style={{ width: `${fill}%` }}
+                      />
+                    </div>
+                    <div className="ocp-bar-row__top">
+                      <span
+                        className={
+                          isUnattributedPath(ep.path)
+                            ? "ocp-bar-row__title ocp-path-unattributed"
+                            : "ocp-bar-row__title"
+                        }
                       >
-                        {fmtAttributionPath(ep.path)}
-                      </td>
-                      <td className="num" data-label="Enquiries">
-                        {ep.enquiries}
-                      </td>
-                      <td className="num" data-label="Won">
-                        {ep.wonCustomers}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                        {resolvePageTitle(ep.path, titleMap)}
+                      </span>
+                      <span className="ocp-bar-row__val num">
+                        {ep.enquiries} {ep.enquiries === 1 ? "lead" : "leads"}
+                      </span>
+                    </div>
+                    <div className="ocp-bar-row__sub">
+                      {!isUnattributedPath(ep.path) && <span>{fmtAttributionPath(ep.path)}</span>}
+                      <span>{ep.wonCustomers} won</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
 
@@ -245,135 +238,94 @@ export function CommercialAttributionView({
           <div className="frame__head">
             <h2 className="frame__title">By campaign</h2>
           </div>
-          <div style={{ overflowX: "auto" }}>
-            <table className="ocp-table">
-              <thead>
-                <tr>
-                  <th>Campaign</th>
-                  <th>Source / Medium</th>
-                  <th className="num">Enquiries</th>
-                  <th className="num">Won</th>
-                  {commercial.revenueVisible && <th className="num">Revenue</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {commercial.byCampaign.map((c, idx) => (
-                  <tr key={`${c.campaign}-${idx}`}>
-                    <td>{c.campaign}</td>
-                    <td data-label="Source / Medium">
+          <ul className="ocp-bar-list">
+            {commercial.byCampaign.map((c, idx) => {
+              const fill = Math.max(5, Math.round((c.enquiries / maxCampaign) * 100));
+              return (
+                <li key={`${c.campaign}-${idx}`} className="ocp-bar-row">
+                  <div className="ocp-bar-row__track" aria-hidden="true">
+                    <div
+                      className="ocp-bar-row__fill ocp-bar-row__fill--accent"
+                      style={{ width: `${fill}%` }}
+                    />
+                  </div>
+                  <div className="ocp-bar-row__top">
+                    <span className="ocp-bar-row__title">{c.campaign}</span>
+                    <span className="ocp-bar-row__val num">
+                      {c.enquiries} {c.enquiries === 1 ? "lead" : "leads"}
+                    </span>
+                  </div>
+                  <div className="ocp-bar-row__sub">
+                    <span>
                       {c.utmSource ?? "—"} / {c.utmMedium ?? "—"}
-                    </td>
-                    <td className="num" data-label="Enquiries">
-                      {c.enquiries}
-                    </td>
-                    <td className="num" data-label="Won">
-                      {c.wonCustomers}
-                    </td>
-                    {commercial.revenueVisible && (
-                      <td className="num" data-label="Revenue">
-                        {c.revenueCents !== null ? formatAud(c.revenueCents) : "—"}
-                      </td>
+                    </span>
+                    <span>{c.wonCustomers} won</span>
+                    {commercial.revenueVisible && c.revenueCents !== null && (
+                      <span>{formatAud(c.revenueCents)}</span>
                     )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
-      {experiments && (
+      {hasExperiments && experiments && (
         <div className="frame">
           <div className="frame__head">
             <div>
-              <h2 className="frame__title">Experiment variant comparisons</h2>
+              <h2 className="frame__title">Experiments</h2>
               <p className="field__hint" style={{ margin: "4px 0 0" }}>
-                Sample sufficiency is evaluated per variant before comparing conversion rates.
+                Variant comparison checked for sample size
               </p>
             </div>
-            <DataQualityBadge quality={experiments.dataQuality} variant="compact" />
           </div>
 
-          {experiments.experiments.length === 0 ? (
-            <p className="field__hint ocp-pad">
-              No active or observed experiments recorded in this window.
-            </p>
-          ) : (
-            <div className="ocp-card-grid">
-              {experiments.experiments.map((exp) => (
-                <div key={exp.experimentId} className="ocp-subcard">
-                  <div className="ocp-subcard__head">
-                    <div>
-                      <strong>{exp.name || exp.experimentKey}</strong>
-                      <div className="field__hint mono" style={{ margin: 0 }}>
-                        {exp.experimentKey}
-                        {exp.primaryMetric ? ` · metric: ${exp.primaryMetric}` : ""}
+          <div className="ocp-card-grid">
+            {experiments.experiments.map((exp) => (
+              <div key={exp.experimentId} className="ocp-subcard">
+                <div className="ocp-subcard__head">
+                  <div>
+                    <strong>{exp.name || exp.experimentKey}</strong>
+                    {exp.primaryMetric && (
+                      <div className="field__hint" style={{ margin: 0 }}>
+                        Metric: {exp.primaryMetric}
                       </div>
-                    </div>
-                    <div className="ocp-head-row">
-                      {exp.status && <span className="pill">{exp.status}</span>}
-                      <span
-                        className={`pill ${exp.sampleSufficient ? "ocp-dq--sufficient" : "ocp-dq--low_sample"}`}
-                      >
-                        {exp.sampleSufficient ? "Sufficient" : "Needs more data"}
-                      </span>
-                    </div>
+                    )}
                   </div>
-                  <div style={{ overflowX: "auto", marginTop: 8 }}>
-                    <table className="ocp-table">
-                      <thead>
-                        <tr>
-                          <th>Variant</th>
-                          <th>Sample</th>
-                          <th className="num">Sessions</th>
-                          <th className="num">Leads</th>
-                          <th className="num">Conv.</th>
-                          {experiments.revenueVisible && <th className="num">Revenue</th>}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {exp.variants.map((v) => (
-                          <tr key={v.variant}>
-                            <td className="mono">{v.variant}</td>
-                            <td data-label="Sample">
-                              <span
-                                className={`pill ocp-dq-pill ${
-                                  v.sampleStatus === "sufficient"
-                                    ? "ocp-dq--sufficient"
-                                    : v.sampleStatus === "low_sample"
-                                      ? "ocp-dq--low_sample"
-                                      : "ocp-dq--no_activity"
-                                }`}
-                              >
-                                <span className="ocp-dq-dot" aria-hidden="true" />
-                                {SAMPLE_STATUS_LABELS[v.sampleStatus] ?? v.sampleStatus}
-                              </span>
-                            </td>
-                            <td className="num" data-label="Sessions">
-                              {v.sessions}
-                            </td>
-                            <td className="num" data-label="Leads">
-                              {v.confirmedLeads}
-                            </td>
-                            <td className="num" data-label="Conv.">
-                              {fmtPct(v.conversionRatePct)}
-                            </td>
-                            {experiments.revenueVisible && (
-                              <td className="num" data-label="Revenue">
-                                {v.attributedRevenueCents !== null
-                                  ? formatAud(v.attributedRevenueCents)
-                                  : "—"}
-                              </td>
-                            )}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="ocp-head-row">
+                    {exp.status && <span className="pill">{exp.status}</span>}
+                    <span
+                      className={`pill ${exp.sampleSufficient ? "ocp-pill--good" : "ocp-pill--warn"}`}
+                    >
+                      {exp.sampleSufficient ? "Sufficient" : "Needs more data"}
+                    </span>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
+                <ul className="ocp-bar-list" style={{ padding: "10px 0 0" }}>
+                  {exp.variants.map((v) => (
+                    <li key={v.variant} className="ocp-bar-row">
+                      <div className="ocp-bar-row__top">
+                        <span className="ocp-bar-row__title">{v.variant}</span>
+                        <span className="ocp-bar-row__val num">{fmtPct(v.conversionRatePct)}</span>
+                      </div>
+                      <div className="ocp-bar-row__sub">
+                        <span className="pill">
+                          {SAMPLE_STATUS_LABELS[v.sampleStatus] ?? v.sampleStatus}
+                        </span>
+                        <span>{v.sessions} visits</span>
+                        <span>{v.confirmedLeads} leads</span>
+                        {experiments.revenueVisible && v.attributedRevenueCents !== null && (
+                          <span>{formatAud(v.attributedRevenueCents)}</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
 
           <MetricDefinitionsDisclosure definitions={experiments.metricDefinitions} />
         </div>
@@ -381,77 +333,66 @@ export function CommercialAttributionView({
 
       <div className="frame">
         <div className="frame__head">
-          <h2 className="frame__title">Recent attributed submissions</h2>
+          <h2 className="frame__title">Recent submissions</h2>
         </div>
-        <div style={{ overflowX: "auto" }}>
-          <table className="ocp-table">
-            <thead>
-              <tr>
-                <th>Submitted</th>
-                <th>Channel</th>
-                <th>Entry → Conversion</th>
-                <th>Pipeline / Stage</th>
-                <th className="num">Response</th>
-                {commercial.revenueVisible && <th className="num">Value</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {commercial.recentAttributions.length === 0 ? (
-                <tr>
-                  <td colSpan={commercial.revenueVisible ? 6 : 5} className="field__hint">
-                    No attributed submissions recorded in this window.
-                  </td>
-                </tr>
-              ) : (
-                commercial.recentAttributions.map((row) => (
-                  <tr key={row.id}>
-                    <td className="num">{fmtShortDate(row.submittedAt)}</td>
-                    <td data-label="Channel">
+        {commercial.recentAttributions.length === 0 ? (
+          <p className="field__hint ocp-pad">No attributed submissions in this period yet.</p>
+        ) : (
+          <ul className="ocp-bar-list">
+            {commercial.recentAttributions.map((row) => {
+              const statusLabel =
+                row.pipelineName || row.stageName
+                  ? row.stageName ?? row.pipelineName ?? "Enquiry"
+                  : row.wonCustomer
+                    ? "Won"
+                    : row.confirmedBooking
+                      ? "Booked"
+                      : row.qualified
+                        ? "Qualified"
+                        : row.status ?? "Enquiry";
+              const entryTitle = resolvePageTitle(row.entryPath, titleMap);
+              const convTitle = resolvePageTitle(row.conversionPath, titleMap);
+              return (
+                <li key={row.id} className="ocp-bar-row">
+                  <div className="ocp-bar-row__top">
+                    <span className="ocp-bar-row__title">
                       {CHANNEL_LABELS[row.sourceChannel] ?? row.sourceChannel}
-                      {!row.sessionKey && (
-                        <span className="field__hint" style={{ display: "block", margin: 0 }}>
-                          unlinked session
-                        </span>
-                      )}
-                    </td>
-                    <td className="mono" data-label="Path">
-                      <span
-                        className={isUnattributedPath(row.entryPath) ? "ocp-path-unattributed" : undefined}
-                      >
-                        {fmtAttributionPath(row.entryPath)}
-                      </span>{" "}
-                      →{" "}
-                      <span
-                        className={isUnattributedPath(row.conversionPath) ? "ocp-path-unattributed" : undefined}
-                      >
-                        {fmtAttributionPath(row.conversionPath)}
+                      <span className="field__hint" style={{ fontWeight: 400, marginLeft: 8 }}>
+                        {fmtShortDate(row.submittedAt)}
                       </span>
-                    </td>
-                    <td data-label="Pipeline / Stage">
-                      {row.pipelineName || row.stageName
-                        ? `${row.pipelineName ?? "—"} / ${row.stageName ?? "—"}`
-                        : row.wonCustomer
-                          ? "Won"
-                          : row.confirmedBooking
-                            ? "Booked"
-                            : row.qualified
-                              ? "Qualified"
-                              : row.status ?? "Enquiry"}
-                    </td>
-                    <td className="num" data-label="Response">
-                      {fmtMins(row.responseMinutes)}
-                    </td>
-                    {commercial.revenueVisible && (
-                      <td className="num" data-label="Value">
-                        {row.valueCents !== null ? formatAud(row.valueCents) : "—"}
-                      </td>
+                    </span>
+                    <span className="ocp-bar-row__badges">
+                      <span className={`pill ${row.wonCustomer ? "ocp-pill--good" : ""}`}>
+                        {statusLabel}
+                      </span>
+                      {commercial.revenueVisible && row.valueCents !== null && (
+                        <strong className="num" style={{ fontSize: 13 }}>
+                          {formatAud(row.valueCents)}
+                        </strong>
+                      )}
+                    </span>
+                  </div>
+                  <div className="ocp-bar-row__sub">
+                    <span>
+                      {entryTitle} → {convTitle}
+                    </span>
+                    {row.responseMinutes !== null && (
+                      <span>{fmtMins(row.responseMinutes)} response</span>
                     )}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                    {!row.sessionKey && <span>Unlinked visit</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <div className="ocp-foot-meta">
+        <span>
+          {commercial.dataQuality.sampleSize.toLocaleString()} submissions ·{" "}
+          {commercial.dataQuality.windowDays}d window
+        </span>
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import type {
   OcpDailyCtaMetricRecord,
   OcpDailyCustomEventRecord,
   OcpDailyFormMetricRecord,
+  OcpDailyGeoMetricRecord,
   OcpDailyIntentMetricRecord,
   OcpDailyMediaMetricRecord,
   OcpDailyNavigationMetricRecord,
@@ -91,6 +92,7 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
   const dailyCtas = new Map<string, OcpDailyCtaMetricRecord>();
   const dailyMedia = new Map<string, OcpDailyMediaMetricRecord>();
   const dailyNav = new Map<string, OcpDailyNavigationMetricRecord>();
+  const dailyGeo = new Map<string, OcpDailyGeoMetricRecord>();
   const businessContexts = new Map<string, OcpBusinessContextRecord>();
   const heatmaps = new Map<string, OcpHeatmapBucketRecord>();
   const attributions = new Map<string, OcpLeadAttributionRecord>();
@@ -209,6 +211,7 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
         for (const [k, v] of dailyCtas) if (v.environmentId === envId) dailyCtas.delete(k);
         for (const [k, v] of dailyMedia) if (v.environmentId === envId) dailyMedia.delete(k);
         for (const [k, v] of dailyNav) if (v.environmentId === envId) dailyNav.delete(k);
+        for (const [k, v] of dailyGeo) if (v.environmentId === envId) dailyGeo.delete(k);
         for (const [k, v] of heatmaps) if (v.environmentId === envId) heatmaps.delete(k);
         const env = environments.get(envId);
         if (env) {
@@ -563,6 +566,30 @@ export function createInMemoryOcpStorage(): OcpStorageAdapter & {
     async listDailyNavigationMetrics(scope, sinceDay) {
       return [...dailyNav.values()].filter(
         (r) => r.orgId === scope.orgId && r.businessId === scope.businessId && r.day >= sinceDay,
+      );
+    },
+
+    async incrementDailyGeoMetric(delta) {
+      const mapKey = `${delta.environmentId}|${delta.day}|${delta.countryCode}|${delta.regionCode}|${delta.city}|${delta.postalCode}`;
+      const existing = dailyGeo.get(mapKey);
+      if (existing) {
+        existing.sessions += delta.sessions;
+        existing.pageviews += delta.pageviews;
+        existing.intentClicks += delta.intentClicks;
+        existing.conversions += delta.conversions;
+        if (!existing.regionName && delta.regionName) existing.regionName = delta.regionName;
+        existing.updatedAt = delta.updatedAt;
+      } else {
+        dailyGeo.set(mapKey, { ...delta });
+      }
+    },
+    async listDailyGeoMetrics(scope, opts) {
+      return [...dailyGeo.values()].filter(
+        (r) =>
+          r.orgId === scope.orgId &&
+          r.businessId === scope.businessId &&
+          r.day >= opts.sinceDay &&
+          (!opts.environmentId || r.environmentId === opts.environmentId),
       );
     },
 

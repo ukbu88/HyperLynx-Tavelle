@@ -302,6 +302,13 @@
       "when": 1798950000000,
       "tag": "0042_ocp_phase6_7_8_intelligence_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1799050000000,
+      "tag": "0043_ocp_geo_locations",
+      "breakpoints": true
     }
   ]
 }

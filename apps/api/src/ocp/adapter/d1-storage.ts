@@ -11,6 +11,7 @@ import {
   ocpDailyCtaMetrics,
   ocpDailyCustomEvents,
   ocpDailyFormMetrics,
+  ocpDailyGeoMetrics,
   ocpDailyIntentMetrics,
   ocpDailyMediaMetrics,
   ocpDailyNavigationMetrics,
@@ -1114,6 +1115,11 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
           ...(patch.exitPath !== undefined ? { exitPath: patch.exitPath } : {}),
           ...(patch.pageCount !== undefined ? { pageCount: patch.pageCount } : {}),
           ...(patch.pageSequenceJson !== undefined ? { pageSequenceJson: patch.pageSequenceJson } : {}),
+          ...(patch.countryCode !== undefined ? { countryCode: patch.countryCode } : {}),
+          ...(patch.regionCode !== undefined ? { regionCode: patch.regionCode } : {}),
+          ...(patch.regionName !== undefined ? { regionName: patch.regionName } : {}),
+          ...(patch.city !== undefined ? { city: patch.city } : {}),
+          ...(patch.postalCode !== undefined ? { postalCode: patch.postalCode } : {}),
           ...(patch.maxScrollPct !== undefined ? { maxScrollPct: patch.maxScrollPct } : {}),
           ...(patch.lastSectionId !== undefined ? { lastSectionId: patch.lastSectionId } : {}),
           ...(patch.intentCount !== undefined ? { intentCount: patch.intentCount } : {}),
@@ -1631,6 +1637,50 @@ export function createD1OcpStorageAdapter(db: TavelleDb): OcpStorageAdapter {
             gte(ocpDailyNavigationMetrics.day, sinceDay),
           ),
         )
+        .all();
+    },
+
+    async incrementDailyGeoMetric(delta) {
+      await db
+        .insert(ocpDailyGeoMetrics)
+        .values(delta)
+        .onConflictDoUpdate({
+          target: [
+            ocpDailyGeoMetrics.environmentId,
+            ocpDailyGeoMetrics.day,
+            ocpDailyGeoMetrics.countryCode,
+            ocpDailyGeoMetrics.regionCode,
+            ocpDailyGeoMetrics.city,
+            ocpDailyGeoMetrics.postalCode,
+          ],
+          set: {
+            sessions: sql`${ocpDailyGeoMetrics.sessions} + ${delta.sessions}`,
+            pageviews: sql`${ocpDailyGeoMetrics.pageviews} + ${delta.pageviews}`,
+            intentClicks: sql`${ocpDailyGeoMetrics.intentClicks} + ${delta.intentClicks}`,
+            conversions: sql`${ocpDailyGeoMetrics.conversions} + ${delta.conversions}`,
+            ...(delta.regionName
+              ? {
+                  regionName: sql`CASE WHEN ${ocpDailyGeoMetrics.regionName} = '' THEN ${delta.regionName} ELSE ${ocpDailyGeoMetrics.regionName} END`,
+                }
+              : {}),
+            updatedAt: delta.updatedAt,
+          },
+        });
+    },
+
+    async listDailyGeoMetrics(scope, opts) {
+      const conds = [
+        eq(ocpDailyGeoMetrics.orgId, scope.orgId),
+        eq(ocpDailyGeoMetrics.businessId, scope.businessId),
+        gte(ocpDailyGeoMetrics.day, opts.sinceDay),
+      ];
+      if (opts.environmentId) {
+        conds.push(eq(ocpDailyGeoMetrics.environmentId, opts.environmentId));
+      }
+      return db
+        .select()
+        .from(ocpDailyGeoMetrics)
+        .where(and(...conds))
         .all();
     },
 
